@@ -19,11 +19,10 @@ Matplotlib is available. To regenerate the figure from a saved JSON or gzip
 JSON report, use `python3 tools/run_matcher_bench.py --plot-report matcher-exploration.json --figure matcher.svg`.
 Larger runs store every fill in the JSON evidence.
 
-The command uses the same matcher, list, lookup and fill recording for both
-allocators on a pinned Simplx worker. A separate process runs each trial.
-The wrapper alternates actor/system and system/actor execution order.
-The binary SHA-256 identifies the exact executable. The trace digest records
-the prefill and the work pattern.
+The [runner](../tools/run_matcher_bench.py) starts each trial in its own
+process on the selected CPU and alternates the allocator order. Each
+pair identifies the executable by SHA-256 and the workload by a digest
+of its prefill and command pattern.
 
 Every starting order is a one-unit sell at one price. A sweep executes against
 the oldest makers and the same number of one-unit sell orders restores the
@@ -34,14 +33,14 @@ case value counts bytes in the live order records and excludes links, index
 storage, and allocator metadata. Treat it as the approximate scale of the
 live record working set.
 
-The timer covers matching preparation, commits for the crossing and restoration
-commands, and copying fills into reused batch storage. The program constructs
-the book and runs one full FIFO rotation as a warm-up before rebuilding the
-initial state. It records timer overhead separately. The run excludes TCP,
-SBE decoding, reply encoding, publication, private notice work, and statistics
-aggregation. Reported samples are whole-batch times in nanoseconds. Divide by
-`sweeps_per_sample` for the time per sweep and restoration. The verifier
-compares exact ordered fills, visit counts and output counts within each pair.
+The default `match` mode measures one sweep plus restoration, including
+copying the ordered fills. Prefill and warm-up are outside the timed region.
+TCP, SBE, publication, replay and statistics are outside this experiment.
+Raw samples are whole-batch times in nanoseconds. Divide by
+`sweeps_per_sample` for time per sweep and restoration. Timer overhead is
+recorded separately. The [benchmark implementation](../src/matcher_bench.cpp)
+defines the timing boundaries and the [validator](../tests/acceptance/evidence.py)
+checks work equivalence within each pair.
 
 Run hardware observations separately. The generated report identifies the
 ordinary scheduling configuration and records timings only. Allocator results
@@ -60,20 +59,13 @@ python3 tools/run_matcher_bench.py --executable build/release/bin/ct_matcher_ben
 python3 tests/acceptance/evidence.py matcher --runs matcher-recycle.json
 ```
 
-`prepare` prebuilds one price per instrument and exactly `--fills` one-unit
-FIFO makers per price. It rotates through the instruments and calls the
-production `Matcher::prepare` on a const book. All nodes and scratch storage
-exist before the clock starts. Each operation visits the same number of
-makers, visits one eligible price and copies prospective fills in the same
-order. The control measures preparation including live-node traversal, instrument
-and price lookup, and output copying. The size sweep also changes the number of
-instruments and indexed levels.
+`prepare` measures live-node traversal, lookup and prospective fill copying
+without book mutation. Each preparation visits one price with exactly
+`--fills` makers. The size sweep also changes the number of instruments
+and indexed prices.
 
-`recycle` times removal and append using the production
-`std::list<BookOrder>` node type and the chosen allocator. It preserves
-depth, checks the sequence of removed order IDs outside the timed
-interval, and exercises allocation and recycling without matching or indexes.
-The chart reports time per recycled node.
+`recycle` measures allocation and recycling in the production list node type.
+It holds depth constant. The chart reports time per recycled node.
 
 The controls help locate which effects warrant a targeted experiment. Their
 layouts and timed work differ from `match`, so subtracting the control timings

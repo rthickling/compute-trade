@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file
+# @brief CPU and boot-plan helper used by the [RedZone recipes](../docs/redzone.md#just-recipes).
 """Choose two RedZone CPUs and general-purpose housekeeping from this host.
 
 RedZone uses two physical cores (matcher + publisher). Everything else stays
@@ -21,6 +23,7 @@ from pathlib import Path
 CPU = Path("/sys/devices/system/cpu")
 
 
+## @brief Expands Linux comma-separated CPU IDs and inclusive ranges into a set.
 def cpu_set(value: str) -> set[int]:
     cpus: set[int] = set()
     for segment in (value or "").split(","):
@@ -31,6 +34,7 @@ def cpu_set(value: str) -> set[int]:
     return cpus
 
 
+## @brief Returns stripped sysfs text or None when the file cannot be read.
 def read(path: Path) -> str | None:
     try:
         return path.read_text().strip()
@@ -38,10 +42,12 @@ def read(path: Path) -> str | None:
         return None
 
 
+## @brief Returns configured Linux CPU IDs in order, with CPU zero as the fallback.
 def present_cpus() -> list[int]:
     return sorted(cpu_set(read(CPU / "present") or "0"))
 
 
+## @brief Returns the kernel online mask or uses the present IDs when the mask is unavailable.
 def online_cpus() -> set[int]:
     text = read(CPU / "online")
     if text:
@@ -49,6 +55,7 @@ def online_cpus() -> set[int]:
     return set(present_cpus())
 
 
+## @brief Groups present CPUs by package and core, retaining offline siblings for layout planning.
 def physical_cores(online: set[int]) -> dict[tuple[int, int], list[int]]:
     cores: dict[tuple[int, int], list[int]] = {}
     for cpu in present_cpus():
@@ -66,6 +73,7 @@ def physical_cores(online: set[int]) -> dict[tuple[int, int], list[int]]:
     return cores
 
 
+## @brief Chooses the first online CPU in a sorted sibling group, falling back to its first listed CPU.
 def primary(cpus: list[int], online: set[int]) -> int | None:
     for cpu in cpus:
         if cpu in online:
@@ -73,10 +81,12 @@ def primary(cpus: list[int], online: set[int]) -> int | None:
     return cpus[0] if cpus else None
 
 
+## @brief Reads the boot isolation CPU set from sysfs.
 def isolated_cpus() -> set[int]:
     return cpu_set(read(CPU / "isolated") or "")
 
 
+## @brief Returns the package/core containing CPU zero when it can be identified.
 def boot_core(cores: dict[tuple[int, int], list[int]]) -> tuple[int, int] | None:
     for key, cpus in cores.items():
         if 0 in cpus:
@@ -84,6 +94,8 @@ def boot_core(cores: dict[tuple[int, int], list[int]]) -> tuple[int, int] | None
     return None
 
 
+## @brief Selects worker CPUs and derives current and post-nosmt housekeeping sets.
+# @details The boot command line uses post-nosmt primaries for interrupt affinity. The result remains a plan, with effective isolation checked by redzone_status.
 def layout(matcher=None, publisher=None, blue=None) -> dict:
     online = online_cpus()
     cores = physical_cores(online)
@@ -158,11 +170,13 @@ def layout(matcher=None, publisher=None, blue=None) -> dict:
     }
 
 
+## @brief Reads an optional decimal CPU override from the environment.
 def env_int(name: str):
     value = os.environ.get(name)
     return int(value) if value not in (None, "") else None
 
 
+## @brief Prints the layout as JSON, shell assignments or a kernel command-line fragment.
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matcher", type=int, default=env_int("REDZONE_MATCHER"))

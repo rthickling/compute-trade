@@ -1,5 +1,6 @@
-// Dedicated evidence builds only. Capture malloc calls from proven machine
-// return addresses in the fresh-backing branch of Simplx's Event allocator.
+/// @file
+/// @brief Dedicated-build malloc probe for fresh Simplx Event allocator backing.
+
 #include <sched.h>
 #include <time.h>
 #include <unistd.h>
@@ -14,6 +15,7 @@
 
 namespace {
 
+/// @brief One successful backing allocation at a verified machine return address.
 struct Record {
   std::uint64_t monotonic_ns;
   std::size_t bytes;
@@ -22,13 +24,16 @@ struct Record {
   int tid;
 };
 
+/// @brief Preallocated trace buffer. Overflow is counted separately.
 std::array<Record, 16384> rows;
+/// @brief Allowlist of return addresses for the instrumented binary.
 std::array<std::uintptr_t, 32> sites;
 std::atomic<std::size_t> observed{};
 std::size_t site_count{};
 bool valid{};
 const char *output{};
 
+/// @brief Reads the log destination and a bounded list of hexadecimal return addresses at startup.
 __attribute__((constructor)) void configure() noexcept {
   output = std::getenv("CT_EVENT_PAGE_LOG");
   const auto *value = std::getenv("CT_EVENT_PAGE_SITES");
@@ -51,6 +56,7 @@ __attribute__((constructor)) void configure() noexcept {
   }
 }
 
+/// @brief Emits captured allocations and any loss count at process exit.
 __attribute__((destructor)) void report() noexcept {
   if (!output)
     return;
@@ -80,8 +86,11 @@ __attribute__((destructor)) void report() noexcept {
 
 } // namespace
 
+/// @brief Real allocator symbol supplied by the linker's malloc wrapping option.
 extern "C" void *__real_malloc(std::size_t bytes);
 
+/// @brief Calls the real allocator and samples successful calls at configured return addresses.
+/// @details Captures into preallocated storage to avoid recursively allocating during recording.
 extern "C" void *__wrap_malloc(std::size_t bytes) {
   auto *result = __real_malloc(bytes);
   if (!result || !valid)

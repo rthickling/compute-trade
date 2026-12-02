@@ -1,9 +1,8 @@
-# RedZone recipes (docs/redzone.md). Imported by the root justfile.
-# Two physical cores for matcher/publisher; everything else is general-purpose.
-# Defaults: tools/redzone_layout.py (isolcpus if set, else two highest non-boot cores).
-# Override CPUs positionally, e.g. `just redzone-layout 14 12 10`, or with
-# REDZONE_MATCHER / REDZONE_PUBLISHER / REDZONE_BLUE in the environment.
+## @file
+# @brief Imported operations for planning, running and rolling back a RedZone boot.
+# @see docs/redzone.md for topology, argument overrides and evidence collection.
 
+# Print the selected worker layout and proposed boot parameters.
 redzone-layout matcher="" publisher="" blue="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -13,9 +12,11 @@ redzone-layout matcher="" publisher="" blue="":
     [[ -n "{{ blue }}" ]] && args+=(--blue "{{ blue }}")
     python3 tools/redzone_layout.py "${args[@]}"
 
+# Install the opt-in boot menu entry for the host layout.
 redzone-grub:
     ./tools/install_redzone_grub.sh
 
+# Save the layout and observe kernel isolation before starting the exchange.
 redzone-preflight matcher="" publisher="" blue="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -29,6 +30,7 @@ redzone-preflight matcher="" publisher="" blue="":
     python3 tools/redzone_status.py --matcher "$matcher_cpu" --publisher "$publisher_cpu" \
         --blue "$blue_cpu" | tee build/redzone/preflight.json
 
+# Run the unprivileged exchange with FIFO priority through a transient systemd unit.
 redzone-exchange matcher="" publisher="" blue="" config="config/local.json" mode="release" port="9000" market_port="9001":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -51,6 +53,7 @@ redzone-exchange matcher="" publisher="" blue="" config="config/local.json" mode
         --core "$matcher_cpu" --publisher-core "$publisher_cpu" \
         --blue-core "$blue_cpu" --redzone --placement-file "$workers"
 
+# Start the market reader on housekeeping and save its PID for placement and cleanup.
 redzone-subscribe housekeeping="" port="9001":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -70,8 +73,7 @@ redzone-subscribe housekeeping="" port="9001":
     taskset -c "$hk" python3 tools/market_subscriber.py --port "{{ port }}" --quiet &
     echo $! | tee build/redzone/subscriber.pid
 
-# residual: comma-separated IRQ numbers, or set REDZONE_RESIDUAL.
-# Example: REDZONE_RESIDUAL=82,84 just redzone-placement
+# Check live worker placement and allow explicitly supplied residual IRQs.
 redzone-placement matcher="" publisher="" blue="" workers="build/redzone/workers.json" residual="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -89,6 +91,7 @@ redzone-placement matcher="" publisher="" blue="" workers="build/redzone/workers
         kill -0 "$pid" 2>/dev/null || continue
         sub_args+=(--"${role}-pid" "$pid")
     done
+    # The explicit comma-separated IRQ list takes precedence over the environment.
     residual_spec="{{ residual }}"
     if [[ -z "$residual_spec" ]]; then
         residual_spec="${REDZONE_RESIDUAL:-}"
@@ -106,7 +109,7 @@ redzone-placement matcher="" publisher="" blue="" workers="build/redzone/workers
         --placement "{{ workers }}" "${sub_args[@]}" "${residual_args[@]}" \
         | tee build/redzone/placement.json
 
-# Stop RedZone processes; reboot separately to clear nosmt/isolcpus.
+# Stop the saved subscriber and transient exchange and restore any saved runtime masks.
 redzone-stop:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -147,15 +150,14 @@ redzone-stop:
         echo "Kernel cmdline is already normal." >&2
     fi
 
-# Stop RedZone processes and reboot into the default (normal) GRUB entry.
+# Clean up the runtime and reboot through the default GRUB entry.
 redzone-reboot: redzone-stop
     #!/usr/bin/env bash
     set -euo pipefail
     echo "Rebooting to the default (non-RedZone) GRUB entry…" >&2
     exec sudo reboot
 
-# Scheduling and affinity checks. Requires isolated CPUs and permission to use SCHED_FIFO.
-# `just test` runs this under sudo when isolated CPUs are present.
+# Run the scheduling and affinity test with FIFO priority available.
 test-isolation mode="debug":
     #!/usr/bin/env bash
     set -euo pipefail

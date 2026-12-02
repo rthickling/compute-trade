@@ -1,3 +1,6 @@
+/// @file
+/// @brief Byte-offset verification of the market update encoder.
+
 #include "market_wire.hpp"
 
 #include <cstring>
@@ -8,12 +11,14 @@
 namespace {
 using compute_trade::MarketUpdate;
 
+/// @brief Reports a mismatched field using its source assertion location.
 #define CHECK(condition)                                                        \
   do {                                                                          \
     if (!(condition))                                                           \
       throw std::runtime_error("line " + std::to_string(__LINE__) + ": " #condition); \
   } while (false)
 
+/// @brief Loads a field from its expected byte offset independently of the encoder.
 template <class T>
 T load(const std::array<std::byte, 64> &bytes, std::size_t offset) {
   T value{};
@@ -21,6 +26,7 @@ T load(const std::array<std::byte, 64> &bytes, std::size_t offset) {
   return value;
 }
 
+/// @brief Checks encoded frame size, alignment, template header and every update field.
 void update_frame_matches_the_published_layout() {
   static_assert(sizeof(compute_trade::market_wire::UpdateFrame) == 64);
   static_assert(alignof(compute_trade::market_wire::UpdateFrame) == 64);
@@ -52,6 +58,7 @@ void update_frame_matches_the_published_layout() {
 }
 } // namespace
 
+/// @brief Reports wire-layout assertion failures to CTest.
 int main() {
   try {
     update_frame_matches_the_published_layout();

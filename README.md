@@ -3,10 +3,8 @@
 Compute Trade is a local demonstration exchange for physical GPUs. Instrument
 IDs identify separate GPU models. The exchange supports visible limit orders,
 cancellation, and cancel-replace over TCP using a subset of Optiq OEG SBE v354.
-It matches at the best eligible price and in FIFO order within that price.
-Trades execute at the resting order's price. The market data stream publishes
-order-level changes using a [demo SBE schema](schema/market-data.xml) over TCP.
-A subscriber can reconstruct the Level 3 book.
+The market data stream publishes order-level changes over TCP so a subscriber
+can reconstruct the Level 3 book. [Demo SBE schema](schema/market-data.xml)
 
 The exchange is for local experimentation. Session identities and permitted
 firms come from its startup configuration. Access to the loopback listener is
@@ -18,8 +16,8 @@ Use Linux, CMake 3.28 or newer, Ninja, a C++26 compiler, Python 3.10 or newer,
 and the json-c development package. On Ubuntu the CMake dependencies include
 `pkg-config` and `libjson-c-dev`. The baseline Simplx revision is
 `a4030196bb010c0e69797c2ad45d6bd3d44d8dde`. It includes the alignment fix and
-the startup fixes for sparse Linux CPU IDs on RedZone boots. Keep a sibling checkout or point
-at another checkout with `-DSIMPLX_SOURCE_DIR=/path/to/simplx`.
+the startup fixes for sparse Linux CPU IDs on RedZone boots. Keep a sibling
+checkout or point at one with `-DSIMPLX_SOURCE_DIR=/path/to/simplx`.
 
 ```sh
 git clone https://github.com/rthickling/simplx.git ../simplx
@@ -29,13 +27,12 @@ cmake --build --preset acceptance --parallel
 ctest --test-dir build/acceptance --output-on-failure
 ```
 
-The application needs three allowed CPUs. It uses distinct physical cores when they exist, and distinct logical CPUs otherwise. The tests launch
-ordinary pinned workers and ephemeral loopback sockets. Allow a few seconds
-for the test run after the build. The `debug` and `release` presets run matcher,
-Simplx, and Optiq startup checks along with framework self-tests. The
-`acceptance` preset adds the live Optiq scenarios. See the
-[acceptance guide](tests/acceptance/README.md) for individual scenarios and
-evidence validators.
+The application needs three allowed CPUs. Automatic ordinary placement
+prefers distinct physical cores and can fall back to logical CPUs. The
+tests launch ordinary pinned workers and ephemeral loopback sockets. The
+`acceptance` preset adds live Optiq scenarios. Use the
+[acceptance guide](tests/acceptance/README.md) to select individual cases
+and validate run evidence.
 
 ASan and UBSan use the same Simplx revision. The focused `simplx_alignment`
 test exercises startup, handler registration and actual Simplx Event delivery.
@@ -47,14 +44,23 @@ cmake --build --preset sanitizers --parallel
 UBSAN_OPTIONS=print_stacktrace=1 ctest --preset sanitizers
 ```
 
-The Optiq subset codec is maintained in
-[`optiq.hpp`](include/compute_trade/optiq.hpp). The wire oracle uses
-independent fixtures derived from the
-[published v354 XML](https://connect.euronext.com/sites/default/files/it-documentation/oeg_binary_sbe_input_354.xml).
+The [CMake build](CMakeLists.txt) defines targets and test registration.
+[CMakePresets.json](CMakePresets.json) defines the Ninja build directories,
+build types and test selections. The acceptance test preset selects the
+live cases, while the `ctest --test-dir` command above runs the whole suite.
+
+For editor setup, [clangd](.clangd) uses the debug compile database and
+[Pyright](pyrightconfig.json) resolves the Python acceptance helpers under
+`tests`. The [VS Code launch profiles](.vscode/launch.json) start the debug
+exchange with the local config or attach GDB to a running process. The launch
+profile uses the debug [build tasks](.vscode/tasks.json). The
+[workspace settings](.vscode/settings.json) include machine-specific tool paths.
 
 ## Run
 
 Start the exchange from the repository root and pass its configuration file.
+See the [configuration reference](docs/architecture.md#configured-limits)
+for instruments, sessions and capacity overrides.
 
 ```sh
 ./build/acceptance/bin/ct_exchange --config config/local.json
@@ -82,10 +88,12 @@ An injector disconnect cancels its live orders and publishes those removals.
 Stop the exchange with Ctrl-C and then stop the subscriber. A stream gap or
 subscriber loss requires a fresh run with an empty book.
 
-See [Exchange architecture and limits](docs/architecture.md) for request
-correlation, limits, recovery and overload handling. The [workload guide](docs/workloads.md)
-and [matcher benchmark](docs/matcher-benchmark.md) describe reproducible
-measurements.
+See [Exchange architecture and limits](docs/architecture.md) for matching,
+request correlation, recovery and overload handling. The
+[order-entry codec](include/compute_trade/optiq.hpp) documents supported
+fields and validation, and the [market schema](schema/market-data.xml)
+defines the public feed. The [workload guide](docs/workloads.md) and
+[matcher benchmark](docs/matcher-benchmark.md) describe reproducible measurements.
 
 ### RedZone
 

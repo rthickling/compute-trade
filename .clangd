@@ -1,4 +1,6 @@
 # yaml-language-server: $schema=
+# Use the debug build's compilation database for editor analysis. Supply
+# fallback project and Simplx headers and remove the GCC reflection flag.
 CompileFlags:
   CompilationDatabase: build/debug
   Remove: [-freflection]

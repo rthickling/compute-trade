@@ -1,3 +1,6 @@
+/// @file
+/// @brief Command-line entry point for ct_exchange.
+
 #include "compute_trade/app.hpp"
 
 #include <charconv>
@@ -7,8 +10,11 @@
 #include <string_view>
 
 namespace {
+/// @brief Signal-safe flag polled by the exchange supervisor.
 volatile std::sig_atomic_t stopping = 0;
+/// @brief Requests orderly shutdown without performing work in the signal handler.
 void stop(int) { stopping = 1; }
+/// @brief Parses a complete bounded decimal CLI value.
 unsigned number(std::string_view value, unsigned maximum) {
   unsigned result{};
   const auto [end, error] =
@@ -20,6 +26,7 @@ unsigned number(std::string_view value, unsigned maximum) {
 }
 } // namespace
 
+/// @brief Parses exchange CLI options and reports startup or runtime failures on stderr.
 int main(int argc, char **argv) {
   try {
     compute_trade::AppOptions app;

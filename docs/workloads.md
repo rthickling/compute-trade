@@ -8,8 +8,9 @@ The calibration uses 10:00–10:30 New York time, within the regular session.
 Download the listed archive locally. Its SHA-256 is
 `326839316d67d7819ca0541ffdf73cdb044d6ae4105cce0ef9c615e8848e9d43`.
 Keep the source archive and CSV rows local. LOBSTER publishes the sample as a
-download, and subscription terms are issued separately. The repository contains
-the summary and generation code. [Publisher sample and archive](https://php.lobsterdata.com/info/DataSamples.php) ·
+download, and subscription terms are issued separately. The
+[calibration script](../tools/workload.py) summarizes the local archive and
+generates the traces. [Publisher sample and archive](https://php.lobsterdata.com/info/DataSamples.php) ·
 [LOBSTER terms](https://php.lobsterdata.com/termsAndConditions.php)
 
 The sample covers changes within ten occupied prices per side. The message
@@ -95,13 +96,13 @@ python3 tests/acceptance/evidence.py workload --trace build/workload/frozen.json
 
 Each run starts a fresh exchange on ephemeral loopback ports, connects a
 Level 3 subscriber before prefill, and uses the normal Optiq request entry
-point. The generator and subscriber inherit an affinity mask excluding the
-two worker physical cores. The script records the role placement, build
-hash, trace hash, command timings, matcher durations by operation and phase,
+point. The client and subscriber use an affinity mask excluding the matcher
+and publisher physical cores. The [runner](../tools/paced_load.py) records
+the role placement, build hash, trace hash, command timings, matcher durations by operation and phase,
 ordered fills, market update count, and final subscriber book parity. The
-matcher duration covers book preparation and commit. Diagnostics are enabled
-and included in the application environment. Use the matcher-only experiment
-for cache comparisons.
+matcher duration covers book preparation and commit. The runner enables
+exchange diagnostics to verify completed work. For the isolated allocator
+experiment, see the [matcher benchmark](matcher-benchmark.md).
 
 Independent due requests can go out while acknowledgements remain
 outstanding. If a cancel or amend needs an earlier acknowledgement's
@@ -113,13 +114,14 @@ or short writes, to complete decode and correlation of the order reply.
 This endpoint measures command acknowledgements. Private fills and public
 updates are counted separately.
 
-A drain deadline and the measured counts show any unattempted, unsubmitted
-or incomplete requests. A rejected order counts as a completed request.
-The script returns a failure if it cannot finish the workload, the matcher
-diverges from the reference, or the subscriber fails to reconstruct the
-final book. The artefact is written after each run. Use the ordinary affinity
-profiles for calibration and separately verify the privileged isolation
-profile before interpreting a run as RedZone evidence.
+A drain deadline bounds how long the client waits for outstanding work.
+The report distinguishes unattempted, attempted but unsubmitted, and unanswered
+requests. Rejections count as completed requests and fail the scenario.
+The runner also fails if ordered fills or the final subscriber book diverge
+from expectations. It writes the report after each run. The
+[evidence validator](../tests/acceptance/evidence.py) defines the fields and
+checks their accounting. See the [RedZone guide](redzone.md) for a separate
+isolated run procedure.
 
 ## One-minute paced runs
 
@@ -144,8 +146,7 @@ python3 tests/acceptance/evidence.py workload --trace build/workload/soak.json \
   --regenerated build/workload/soak-regenerated.json --runs build/workload/soak-runs.json
 ```
 
-For scenarios over 400 commands, the client streams completion diagnostics in
-a background thread. This prevents old command records from being evicted
-before verification. The run records which method it used and flags missing
-diagnostics as a verification failure. These runs include diagnostic traffic
-and show sustained replay correctness at the selected rate.
+Long scenarios collect completion diagnostics concurrently to stay ahead of
+the bounded event history. The report records the collection method and
+whether every completed request has diagnostics. These runs check whether
+workload execution and publication stay consistent at the selected rate.

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file
+# @brief Live test for an isolated, real-time RedZone boot.
 """RedZone scheduling checks. Skips with status 77 when isolated CPUs or realtime priority are unavailable."""
 
 import json
@@ -18,11 +20,13 @@ from acceptance.driver import Session, Subscriber
 SKIP = 77
 
 
+## @brief Reports a missing host prerequisite with the exit status recognized by CTest.
 def skip(reason):
     print(f"SKIP: {reason}", file=sys.stderr)
     raise SystemExit(SKIP)
 
 
+## @brief Captures the exchange startup output and looks for its readiness line.
 def read_ready(process, timeout):
     deadline = time.time() + timeout
     output = []
@@ -41,6 +45,7 @@ def read_ready(process, timeout):
 
 
 
+## @brief Bounds cleanup of the isolated FIFO workers after a test.
 def stop_exchange(process):
     """Stop the exchange without hiding the test failure.
 
@@ -64,6 +69,7 @@ def stop_exchange(process):
             print("exchange process did not exit after SIGKILL", file=sys.stderr)
 
 
+## @brief Verifies effective FIFO policies and CPU pinning and checks a real order and its market update.
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: isolation_test.py EXCHANGE_EXECUTABLE")

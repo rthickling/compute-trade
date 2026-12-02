@@ -10,30 +10,10 @@ reconstructs a Level 3 book from the ordered updates.
 
 ## Build and run
 
-Follow the root README to get the pinned Simplx dependency. From the repository
-root, use a C++26-capable compiler and Python 3.10 or newer.
-
-```sh
-CXX=g++-16 cmake --preset debug
-cmake --build --preset debug --parallel
-ctest --preset debug
-CXX=g++-16 cmake --preset sanitizers -DSIMPLX_SOURCE_DIR=/path/to/fixed/simplx \
-  -DCOMPUTE_TRADE_ACCEPTANCE_LIVE=ON
-cmake --build --preset sanitizers --parallel
-ctest --preset sanitizers
-```
-
-The sanitizer preset instruments Compute Trade and the pinned Simplx build with
-AddressSanitizer and UndefinedBehaviorSanitizer. It keeps checks separate from
-release timing. Use the verified alignment-fixed Simplx revision in the
-root README for this build. On the original pinned baseline, GCC's UndefinedBehaviorSanitizer
-reports a misaligned `Event::Chain` construction during Simplx startup
-(`include/trz/engine/actor.h:2274`, called from `src/engine/node.cpp:272`).
-Verbose CTest output with `UBSAN_OPTIONS=print_stacktrace=1` preserves the
-stack. Standard CTest takes seconds on an idle machine. An individual
-TCP exchange starts on the local machine and gets a four-second I/O deadline
-per operation. The harness sends SIGTERM on exit and reports any abnormal
-shutdown alongside the exchange output.
+Follow [Build and test](../../README.md#build-and-test) for the pinned
+Simplx dependency, compiler requirements and sanitizer setup. The harness uses
+bounded socket I/O, sends SIGTERM at teardown and includes child output if
+shutdown fails. See the [fixture driver](driver.py).
 
 The live specification suite is enabled by the acceptance preset and exercises
 the exchange with real sockets. The framework self-tests check the independent
@@ -52,9 +32,9 @@ python3 -m acceptance.runner --exchange ../build/acceptance/bin/ct_exchange \
 Add `-DSIMPLX_SOURCE_DIR=/absolute/path/to/simplx` at configure time for a
 non-sibling dependency checkout. Use the same command with
 `--group book`, `--group flow`, or `--group transport` to rerun a suite.
-The live tests use TCP and a local Unix socket. They do not require elevated
-privileges. The worker placement test requires at least two different physical
-worker cores and housekeeping CPUs available to the exchange process.
+The live tests use TCP and a local Unix socket under ordinary scheduling.
+The transport placement case requires three distinct physical cores
+available to the exchange process.
 
 ## Coverage
 
@@ -68,63 +48,29 @@ worker cores and housekeeping CPUs available to the exchange process.
 | Runtime | Compare the worker and actual Simplx loop counter at decode start, match and encoded Ack. Check BlueZone socket I/O placement and the market-data Simplx Event handoff |
 | Later run evidence | Verify regenerated traces, paced-run accounting, matched experimental work, and RedZone host and trace evidence |
 
-The OEG byte fixtures correspond to
-[Euronext OEG SBE v5.354.0](https://connect.euronext.com/sites/default/files/it-documentation/Optiq%20OEG%20SBE%20Messages%20-%20Interface%20Specification%20-%20Euronext%20Cash%20and%20Derivatives%20Markets%20-%20External%20-%20v5.354.0.pdf)
-and its [v354 schema](https://connect.euronext.com/sites/default/files/it-documentation/oeg_binary_sbe_input_354.xml).
-Inputs use the selected continuous-market visible limit fields. The Ack
-execution qualifier flags distinguish resting from immediate execution.
-Order-specific fills go to each side's session and carry the numeric null
-Client Order ID. Session identity, transport state, and request correlation
-use their own fields. Business errors use the matching Optiq Reject layout.
-The test protocol does not require support for unrelated Optiq operations.
+The [wire fixtures](test_wire.py) are fixed vectors derived from the
+[published v354 XML](https://connect.euronext.com/sites/default/files/it-documentation/oeg_binary_sbe_input_354.xml).
+The [order-entry codec](wire.py) and [replay extension codec](extensions.py)
+are independent of the production encoder.
 
 ## Interfaces exercised by the suite
 
-An acceptance build starts with these options. Both TCP ports are ephemeral.
-The `READY` line includes `port` and `market_port`. The JSON config provides
-`instruments`, a list of `sessions` with `logical_access_id`, `partition_id`,
-and authorised `firms`, and a `limits` object. Limits absent from a fixture use
-the application's normal values. The suite configures two instruments and five
-session identities, including two partitions for the same Logical Access.
+The fixture starts the exchange with ephemeral TCP ports and a temporary
+[sample-format configuration](../../docs/architecture.md#configured-limits).
+It uses two instruments and five session identities, including two
+partitions under the same Logical Access ID. Each case can override limits
+to exercise a specific capacity or pressure condition.
 
 ```text
 ct_exchange --bind 127.0.0.1 --port 0 --market-port 0 \
   --config /path/to/exchange.json --acceptance-control /path/to/control.sock
 ```
 
-The OEG companion messages use the same little-endian ten-byte header, schema 1
-and version 1. They have fixed bodies, no groups and no application sequence
-of their own.
-
-| Template | Body fields in wire order | Use |
-| --- | --- | --- |
-| 200 | `sequence` uint32 | Client confirms processing through this sequence, including gaps it recorded |
-| 201 | `first_sequence`, `last_sequence` uint32 | Server reports an inclusive missing range at its place in replay |
-| 202 | `sequence` uint32 | Server marks the end of recovery at the current private frontier |
-
-A connection logs on with the Optiq templates before application commands.
-The ordinary inbound application sequence starts at one and resumes after the
-last client message acknowledged by Logon Ack. Give each missed ordinary reply
-or retained notice its original private sequence and report missing ranges
-in sequence order. ReplayComplete also ends an empty replay. A session may
-send new frames during recovery. They cannot affect the book until after replay
-completion. A gap marks those order outcomes unknown for the client. The client
-can confirm the largest sequence it accounted for and skip duplicate sequences
-after interruption.
-
-For market data the independent client sends a binary Subscribe (template 1)
-over the market TCP port before sending orders. The exchange responds with
-Ready (2), with sequence zero, followed by BookUpdate (3) frames from the
-[market-data SBE schema](../../schema/market-data.xml). Each frame starts with a
-little-endian 16-bit length including the prefix and the eight-byte SBE
-header. The 64-byte BookUpdate frames carry
-`sequence`, `command_sequence`, `action` (add, modify, remove), `instrument`,
-`order_id`, `side`, `price`, `remaining` and `priority`. Sequence starts
-at one across the stream. Removal reports remaining quantity zero. An amend
-with fresh priority may be one modify; for multiple updates the book must
-reconstruct the same final state with the correct ordered maker changes.
-The subscriber refuses deltas after a gap and can start a new exchange run
-from the empty state.
+The fixtures exercise the exchange's [TCP contract](../../docs/architecture.md#tcp-contract),
+[private replay](../../docs/architecture.md#disconnect-and-replay) and
+[market data stream](../../docs/architecture.md#sequencing-publication-and-memory).
+The [Level 3 oracle](level3.py) consumes the received deltas and compares its
+book to exchange snapshots and the [reference matcher](reference.py).
 
 ## Test controls
 
@@ -159,6 +105,8 @@ real requests through the TCP gateway.
   test are `gateway_matcher`, `publisher`, `statistics`,
   `disconnect_replay`, and `order_transport`. The last three roles share
   a single BlueZone thread.
+- `statistics` reports the sampled completed-command count, fully sent market
+  updates, copied notices and publisher callbacks observed with diagnostics.
 
 The injector recovery case invokes `ct_injector --replay-only` with the
 session's `--logical-access`, `--partition`, and `--firm` in addition to
@@ -172,11 +120,12 @@ Command events include `command_sequenced`, `command_blocked` and
 and per-request Client Order ID. A sequenced disconnect has
 `kind="disconnect"`. Completion includes every ordered fill and the number
 of market updates. A reject that leaves the book untouched has an empty
-fill list and zero updates. Background events include notice-batch offer,
-copy and release, reply readiness before the first attempted write, notice
-confirmation, replay request and replay completion. A replay request marks
-`resuming=true` for a returning identity. See the cases for individual field
-names and the small capacity settings each test exercises.
+fill list and zero updates. Background events include notice-batch copy and
+release, private reply readiness, notice confirmation, replay request and
+replay completion. A replay request marks `resuming=true` for a returning
+identity. See the
+[flow cases](cases_flow.py) and [transport cases](cases_transport.py) for field
+filters and capacity overrides.
 
 Iteration records in `command_complete.stages` are keyed by
 `decode_started`, `book_applied` and `ack_encoded`. The retained
@@ -214,7 +163,7 @@ Record fresh backing allocation from Simplx's Event allocator on each
 sending RedZone core, the probe and sample losses, the notice capacity,
 previously unconfirmed notices, effective live-order limit and handoff peaks.
 A recycled page is distinct from a fresh allocation.
-The fixture in `test_framework.py` shows the manifest fields.
+The [hardware fixture](test_framework.py) shows the manifest fields.
 
 From the repository root, verify the workload and matcher artifacts with the
 evidence checker. Use reproducibly generated inputs and measurements from the
@@ -226,5 +175,8 @@ python3 tests/acceptance/evidence.py workload --trace frozen.json \
 python3 tests/acceptance/evidence.py matcher --runs matcher-runs.json
 ```
 
-The evidence module documents the expected records. Keep load and cache
-measurement runs separate from diagnostic and sanitizer builds.
+The [evidence validator](evidence.py) documents the JSON record formats.
+Paced-load runs include exchange diagnostics for work verification. Collect
+cache-source evidence separately from matcher timing and sanitizer runs.
+See the [workload guide](../../docs/workloads.md#reproduction) and
+[matcher benchmark](../../docs/matcher-benchmark.md).

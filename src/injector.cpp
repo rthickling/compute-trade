@@ -1,3 +1,6 @@
+/// @file
+/// @brief Optiq command-line injector and private-stream recovery client.
+
 #include "compute_trade/optiq.hpp"
 #include "compute_trade/types.hpp"
 
@@ -32,6 +35,7 @@
 
 namespace {
 
+/// @brief CLI inputs for a batch of new orders, a targeted request or a replay-only session.
 struct Options {
   std::string host{"127.0.0.1"};
   std::uint16_t port{9000};
@@ -52,6 +56,7 @@ struct Options {
   bool help{};
 };
 
+/// @brief Prints the supported modes, arguments and defaults.
 void usage(std::ostream &out) {
   out << "Usage: ct_injector --logical-access N [options]\n"
          "  --host IPv4       Destination address (default 127.0.0.1)\n"
@@ -75,6 +80,7 @@ void usage(std::ostream &out) {
          "New orders alternate buy/sell at one price.\n";
 }
 
+/// @brief Parses a whole decimal CLI value within an inclusive range.
 std::uint64_t number(std::string_view name, std::string_view text,
                      std::uint64_t maximum, std::uint64_t minimum = 1) {
   std::uint64_t result{};
@@ -90,6 +96,7 @@ std::uint64_t number(std::string_view name, std::string_view text,
   return result;
 }
 
+/// @brief Validates option values, mutually exclusive modes and distinct output paths.
 Options parse_options(int argc, char **argv) {
   Options result;
   for (int index = 1; index < argc; ++index) {
@@ -167,14 +174,17 @@ Options parse_options(int argc, char **argv) {
   return result;
 }
 
+/// @brief Raises an operation error using the current errno.
 [[noreturn]] void socket_error(std::string_view operation) {
   const int error = errno;
   throw std::runtime_error(std::string(operation) + ": " +
                            std::strerror(error));
 }
 
+/// @brief Blocking injector socket with send and receive timeouts and scoped descriptor ownership.
 class Socket {
 public:
+  /// @brief Connects to the configured numeric IPv4 endpoint and enables TCP_NODELAY.
   explicit Socket(const Options &options) {
     sockaddr_in address{};
     address.sin_family = AF_INET;
@@ -207,10 +217,14 @@ public:
     }
   }
 
+  /// @brief Closes the private stream, which triggers session disconnect handling on the server.
   ~Socket() { ::close(fd_); }
+  /// @brief Prevents shared ownership of one descriptor.
   Socket(const Socket &) = delete;
+  /// @brief Prevents assignment from another socket owner.
   Socket &operator=(const Socket &) = delete;
 
+  /// @brief Sends the entire span, retrying interruptions and partial sends.
   void send_all(std::span<const std::byte> bytes) const {
     while (!bytes.empty()) {
       const auto sent = ::send(fd_, bytes.data(), bytes.size(), MSG_NOSIGNAL);
@@ -227,6 +241,7 @@ public:
     }
   }
 
+  /// @brief Fills the span or fails on EOF or a non-interrupt receive error.
   void receive_all(std::span<std::byte> bytes) const {
     while (!bytes.empty()) {
       const auto received = ::recv(fd_, bytes.data(), bytes.size(), 0);
@@ -250,6 +265,7 @@ private:
 
 namespace optiq = compute_trade::optiq;
 
+/// @brief Reads the header, then exactly the declared body of one private frame and decodes it.
 optiq::Message receive_optiq(const Socket &socket) {
   optiq::Frame frame;
   auto bytes = std::span(frame.bytes);
@@ -259,20 +275,25 @@ optiq::Message receive_optiq(const Socket &socket) {
   return optiq::decode(frame.view());
 }
 
+/// @brief Encodes and sends one whole order-entry message.
 void send_optiq(const Socket &socket, const optiq::Message &message) {
   socket.send_all(optiq::encode(message).view());
 }
 
 constexpr std::size_t recovery_limit = 4096;
 
+/// @brief Client checkpoint of the accounted-for private frontier and order outcomes.
+/// @details Pending IDs have no observed request result. Gaps account for
+/// unavailable sequences but keep recovery marked incomplete.
 struct Recovery {
-  std::uint32_t frontier{};
-  std::set<std::int64_t> pending;
-  std::map<std::int64_t, std::uint64_t> orders;
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> gaps;
-  std::vector<std::uint64_t> notices;
+  std::uint32_t frontier{}; ///< Highest contiguous sequence accounted for, including reported gaps.
+  std::set<std::int64_t> pending; ///< Submitted or about-to-be-sent client IDs awaiting a terminal reply.
+  std::map<std::int64_t, std::uint64_t> orders; ///< Observed ID mappings pending a full fill or Kill.
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> gaps; ///< Inclusive sequence ranges absent from replay.
+  std::vector<std::uint64_t> notices; ///< Exchange IDs observed in disconnect Kill messages.
 };
 
+/// @brief Gets a borrowed, type-checked recovery field. An optional absent field returns null.
 json_object *field(json_object *object, const char *name, json_type type, bool optional = false) {
   if (!json_object_is_type(object, json_type_object)) {
     throw std::invalid_argument("expected a JSON recovery object");
@@ -290,6 +311,7 @@ json_object *field(json_object *object, const char *name, json_type type, bool o
   return value;
 }
 
+/// @brief Parses a checkpoint sequence that can be zero but cannot use the wire null.
 std::uint32_t recovery_sequence(json_object *value) {
   const auto number = json_object_get_int64(value);
   if (number < 0 || json_object_get_uint64(value) >= optiq::null_sequence) {
@@ -298,6 +320,7 @@ std::uint32_t recovery_sequence(json_object *value) {
   return static_cast<std::uint32_t>(number);
 }
 
+/// @brief Parses a signed Client Order ID while excluding the null sentinel.
 std::int64_t recovery_client_id(json_object *value) {
   const auto number = json_object_get_int64(value);
   if (!json_object_is_type(value, json_type_int) || number == optiq::null_client_order_id ||
@@ -308,6 +331,7 @@ std::int64_t recovery_client_id(json_object *value) {
   return number;
 }
 
+/// @brief Parses a positive, non-null exchange Order ID.
 std::uint64_t recovery_order_id(json_object *value) {
   const auto number = json_object_get_uint64(value);
   if (!json_object_is_type(value, json_type_int) || json_object_get_int64(value) <= 0 ||
@@ -317,6 +341,7 @@ std::uint64_t recovery_order_id(json_object *value) {
   return number;
 }
 
+/// @brief Visits the borrowed entries of a bounded recovery array.
 template <class Function>
 void read_array(json_object *object, const char *name, Function visit, bool optional = false) {
   auto *values = field(object, name, json_type_array, optional);
@@ -332,6 +357,9 @@ void read_array(json_object *object, const char *name, Function visit, bool opti
   }
 }
 
+/// @brief Loads a bounded recovery file or starts with an empty checkpoint when absent.
+/// @details Requires the frontier and pending IDs. Validates optional order
+/// mappings and ascending nonoverlapping gaps before attempting Logon.
 Recovery read_recovery(const Options &options) {
   Recovery state;
   if (options.recovery_state.empty() || !std::filesystem::exists(options.recovery_state)) {
@@ -389,6 +417,7 @@ Recovery read_recovery(const Options &options) {
   return state;
 }
 
+/// @brief Serializes a collection as a JSON array using the supplied element writer.
 template <class Range, class Write>
 void json_array(std::ostream &out, const Range &values, Write write) {
   out << '[';
@@ -403,6 +432,7 @@ void json_array(std::ostream &out, const Range &values, Write write) {
   out << ']';
 }
 
+/// @brief Serializes recovery state for both checkpointing and the outcome report.
 std::string recovery_json(const Recovery &state) {
   const auto number = [](std::ostream &out, auto value) { out << value; };
   std::ostringstream out;
@@ -427,6 +457,9 @@ std::string recovery_json(const Recovery &state) {
   return out.str();
 }
 
+/// @brief Replaces a checkpoint or report via a temporary file beside its target.
+/// @details Closes the completed temporary file before renaming it over the target.
+/// An empty path disables output.
 void checkpoint(const std::filesystem::path &target, std::string_view contents) {
   if (target.empty()) {
     return;
@@ -460,6 +493,9 @@ void checkpoint(const std::filesystem::path &target, std::string_view contents) 
   }
 }
 
+/// @brief Applies a contiguous private frame to pending requests and known order IDs.
+/// @details An already accounted-for sequence is ignored. A full fill or Kill
+/// removes mappings to that order, and a disconnect Kill is also retained in the report.
 void record_private(Recovery &state, const optiq::Message &message) {
   using optiq::Template;
   if (message.type != Template::Ack && message.type != Template::Reject &&
@@ -505,6 +541,9 @@ void record_private(Recovery &state, const optiq::Message &message) {
   state.frontier = message.sequence;
 }
 
+/// @brief Logs on at the persisted private frontier and consumes retained replies through replay completion.
+/// @return The server's accepted inbound sequence, which seeds the next request.
+/// @details Materializes each reported gap and checkpoints after each processed replay item.
 std::uint32_t replay(const Socket &socket, const Options &options, Recovery &state) {
   using optiq::Template;
   send_optiq(socket, {.type = Template::Logon, .logical_access_id = *options.logical_access,
@@ -536,6 +575,10 @@ std::uint32_t replay(const Socket &socket, const Options &options, Recovery &sta
   }
 }
 
+/// @brief Recovers first, then optionally submits the selected workload in bounded batches.
+/// @details When checkpointing is enabled, persist the pending ID before sending
+/// and the updated frontier before confirming. A later replay can account for interruption.
+/// @return Zero on success, one for application rejections, or two for incomplete replay-only recovery.
 int inject(const Options &options) {
   using optiq::Template;
   using compute_trade::Side;
@@ -626,6 +669,7 @@ int inject(const Options &options) {
 
 } // namespace
 
+/// @brief Handles injector CLI dispatch and converts exceptions to an error exit.
 int main(int argc, char **argv) {
   try {
     const auto options = parse_options(argc, argv);

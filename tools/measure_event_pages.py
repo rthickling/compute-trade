@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file
+# @brief Allocation probe orchestration for the [stalled notice burst](../docs/redzone.md#fresh-event-pages-during-a-stalled-notice-burst).
 """Measure fresh Simplx Event backing during a maximum stalled notice burst."""
 
 import argparse
@@ -37,15 +39,19 @@ CALL = re.compile(
 FRESH_BRANCH = "tredzone::AsyncNodesHandle::Shared::WriteCache::newEventPage()"
 
 
+## @brief Fails the evidence capture when a probe or scenario invariant is false.
 def require(condition, reason):
     if not condition:
         raise RuntimeError(reason)
 
 
+## @brief Runs a bounded binary-inspection command with predictable locale and checked exit.
 def checked_output(*args):
     return subprocess.check_output(args, text=True, env={**os.environ, "LC_ALL": "C"}, timeout=30)
 
 
+## @brief Finds malloc return addresses whose debug stack identifies Simplx's fresh Event-page branch.
+# @details Requires coverage of both allocator overloads and records the binary hash and inline stacks.
 def identify(binary):
     require(re.search(r"Type:\s+EXEC\b", checked_output("readelf", "-h", binary)),
             f"{binary} must be a non-PIE probe build")
@@ -73,6 +79,7 @@ def identify(binary):
     }
 
 
+## @brief Supplies a per-binary address filter and allocation log destination to the malloc wrapper.
 def environment(identity, trace):
     return {
         **os.environ,
@@ -81,6 +88,7 @@ def environment(identity, trace):
     }
 
 
+## @brief Requires a configured, lossless trace whose allocations all match the verified binary sites.
 def read_trace(path, identity):
     trace = json.loads(path.read_text())
     require(trace["configured"] and set(trace["sites"]) == set(identity["call_sites"]),
@@ -93,12 +101,14 @@ def read_trace(path, identity):
     return trace
 
 
+## @brief Resets a session and returns the global sequence of its queued disconnect.
 def disconnect(exchange, session, access):
     session.close(reset=True)
     return exchange.wait_for("command_sequenced", kind="disconnect", logical_access_id=access,
                              partition_id=1)["command_sequence"]
 
 
+## @brief Prefills one ask and verifies that the private Ack and market Add identify the same order.
 def add(session, market, client_id):
     session.new_order(client_id, 1, wire.SELL, 100, 1, firm=FIRM)
     ack = session.reply(client_id)
@@ -109,6 +119,7 @@ def add(session, market, client_id):
     return ack.fields["sequence"], ack.fields["order_id"], update["sequence"]
 
 
+## @brief Waits until the paused consumer has left every notice lane in flight.
 def wait_stalled(exchange):
     for _ in range(80):
         snapshot = exchange.snapshot()
@@ -118,6 +129,7 @@ def wait_stalled(exchange):
     raise RuntimeError("notice handoff did not saturate while BlueZone copying was paused")
 
 
+## @brief Verifies all expected disconnect Kills, their sequence and their confirmation on reconnect.
 def verify_replay(exchange, access, last, expected):
     returning = exchange.connect(access=access, partition=1, last_processed=last)
     messages = returning.replay
@@ -135,6 +147,8 @@ def verify_replay(exchange, access, last, expected):
     exchange.wait_for("private_confirmed", logical_access_id=access, partition_id=1, sequence=confirmed)
 
 
+## @brief Runs maximum live-order removal with an earlier unconfirmed notice and the notice consumer paused.
+# @details Measures allocations inside the burst, then drains the handoff and checks market removals, replay and confirmation.
 def capture(exchange_binary, identity, raw_trace_path):
     fixtures = {(access, 1): [FIRM] for access in range(1, SESSIONS + 2)}
     with launch(exchange_binary, LIMITS, session_fixtures=fixtures,
@@ -234,6 +248,7 @@ def capture(exchange_binary, identity, raw_trace_path):
     }
 
 
+## @brief Records the CMake settings, Simplx revision and actual engine compile command for the probe build.
 def build_details(build):
     config = {}
     wanted = {"SIMPLX_SOURCE_DIR", "CMAKE_CXX_COMPILER", "CMAKE_BUILD_TYPE"}
@@ -251,6 +266,7 @@ def build_details(build):
     }
 
 
+## @brief Runs the positive control before attributing exchange allocation counts to the stalled burst.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True)

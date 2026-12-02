@@ -1,38 +1,12 @@
 # RedZone operation on Linux
 
-The configured exchange uses two RedZone physical cores and keeps every other
-core for general-purpose work. The matcher reads complete SBE buffers, applies
-book changes and writes SBE acknowledgement bytes on one Simplx worker. With
-no earlier work or backpressure, those stages run in one Simplx iteration.
-BlueZone owns the order-entry TCP listener, accepts connections, assembles
-incoming frames and sends private replies. It also samples the clock for wire
-timestamps, copies disconnect notices and samples statistics under ordinary
-Linux scheduling. The publisher on the second RedZone core encodes SBE
-market-data frames. A separate actor on BlueZone owns the market-data socket.
-With `--redzone`, Simplx requests real-time FIFO scheduling for the matcher
-and publisher. Ordinary scheduling is suitable for correctness tests.
-
-Order-entry input and output cross the core boundary in bounded buffers.
-A private reply holds its slot until BlueZone sends its final byte. A close
-is sequenced after already admitted work. BlueZone retires the old socket
-and its pending writes before its slot can carry another connection.
-BlueZone polls the listener and active order sockets together, then services
-ready connections with bounded read and write work. The Simplx loop stays
-nonblocking so the colocated notice worker can continue to run.
-
-Market Events schedule the publisher, which encodes directly into the
-outgoing slots. Simplx still polls the isolated worker when the publisher
-has no work. BlueZone sends up to 32 frames per socket write. A partially
-written frame retains its publication slot. Insufficient publication
-credit makes the FIFO head wait. If delivery
-fails after subscription, the exchange stops so the next run can start with
-an empty book and a fresh subscriber.
-
-Book IN Time takes the latest BlueZone UTC sample at matcher entry and
-keeps it if the command waits for capacity. Trade Time takes the latest
-sample after commit. These wire timestamps approximate the event time and
-can repeat or follow a correction to the system clock. Private and market
-sequence numbers supply ordering.
+RedZone reserves two physical cores. Simplx runs the matcher and market
+publisher on those cores with `SCHED_FIFO` priority 10. The BlueZone
+worker runs under ordinary Linux scheduling on a separate housekeeping
+core, where it handles both TCP streams, disconnect notice copying and
+statistics. See [exchange architecture](architecture.md#sequencing-publication-and-memory)
+for the data path and [TCP contract](architecture.md#tcp-contract) for
+timestamp semantics.
 
 ## Choose CPUs
 
@@ -47,16 +21,15 @@ requests that placement itself. When RedZone CPUs are omitted on the
 exchange command line, it looks for isolated online candidates and checks
 their effective affinity at startup. [Linux CPU isolation guide](https://docs.kernel.org/admin-guide/cpu-isolation.html#scheduler-domain-isolation)
 
-`tools/redzone_layout.py` picks defaults for any machine:
-
-1. If the kernel already isolates exactly two CPUs, use those.
-2. Otherwise take the two highest non-boot physical cores' primary threads.
-3. BlueZone defaults to the highest remaining primary thread.
-4. Housekeeping is every online CPU except the two RedZone CPUs. The suggested
-   boot `irqaffinity` list is the primary threads that remain after `nosmt`.
+The [layout tool](../tools/redzone_layout.py) uses the two existing online
+isolated CPUs when auto-selecting both RedZone workers and exactly two such
+CPUs are available. It otherwise derives defaults from non-boot physical
+cores. Its output includes both the current housekeeping set and the
+primaries expected after `nosmt`.
 
 Override with arguments or `REDZONE_MATCHER`, `REDZONE_PUBLISHER`, and
-`REDZONE_BLUE`. Print the layout or the kernel command-line fragment:
+`REDZONE_BLUE`. The tool can print JSON, the kernel command-line fragment,
+or shell assignments.
 
 ```sh
 python3 tools/redzone_layout.py
@@ -77,7 +50,7 @@ the root justfile. From the repository root:
 | `just redzone-exchange` | Build release and launch with `--redzone` |
 | `just redzone-subscribe` | Pin the market subscriber to housekeeping |
 | `just redzone-placement` | Verify the running exchange against its startup placement file |
-| `just redzone-stop` | Stop exchange/subscriber; restore saved IRQ/workqueue files |
+| `just redzone-stop` | Stop exchange/subscriber and restore saved IRQ/workqueue files |
 | `just redzone-reboot` | `redzone-stop`, then reboot to the default GRUB entry |
 
 CPU overrides are positional, for example `just redzone-layout 14 12 10`, or
@@ -164,14 +137,12 @@ sudo systemd-run --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
     --blue-core "$blue_cpu" --redzone --placement-file "$workers"
 ```
 
-The exchange pins the supervisor to BlueZone before starting Simplx. A
-short-lived thread constructs the engine and exits before `READY`. Simplx
-temporarily pins that thread to each worker CPU for allocation and actor
-initialization. The supervisor writes its own process ID, the startup
-thread ID and the three worker placements after the startup thread's
-`/proc` task entry disappears and before `READY`. RedZone startup
-rejects `--acceptance-control`. Use ordinary scheduling for tests that need
-snapshots, gates or command traces.
+The placement file records the supervisor PID, the short-lived engine
+startup thread and the three observed worker locations. By `READY`, the
+startup thread has exited and its task entry has disappeared from `/proc`.
+The supervisor remains on BlueZone. Use ordinary scheduling with
+`--acceptance-control` for snapshots, gates or command traces. See the
+[launch implementation](../src/app.cpp).
 
 Start the market-data subscriber on housekeeping CPUs and wait for its
 ready message before sending the first order. A stream is qualified to
@@ -202,10 +173,9 @@ A nonzero result identifies an invalid configuration or a placement file
 whose thread IDs fail verification. The verifier checks that the workers
 belong to the running process and that the startup thread has exited. The
 `bluezone` row lists order transport, statistics and disconnect notice
-copying as responsibilities of its single thread. The matcher sequences
-replay. BlueZone sends retained private bytes and encodes the replay gaps,
-disconnect notices and completion marker. The recipe writes the verified
-report to `build/redzone/placement.json`.
+copying as responsibilities of its single thread. The recipe writes the
+verified report to `build/redzone/placement.json`. See the
+[placement checker](../tools/redzone_status.py).
 
 Capture scheduler and interrupt activity separately, beginning before
 exchange startup and continuing during the loaded run. In a separate
@@ -231,13 +201,11 @@ still affect timing. Keep the evidence with the run and build IDs.
 
 ## Fresh Event pages during a stalled notice burst
 
-Use a dedicated GCC build to record backing allocations from Simplx's
-`WriteCache::newEventPage` fresh-allocation branch. The linker wrap logs
-only successful calls at return addresses mapped to that branch by GNU
-objdump and addr2line. Event-page reuse takes a different branch. The
-positive control forces fresh allocations by queueing 4,096 Events in one
-iteration with 2,048-byte Event pages. The exchange retains its normal
-Event-page size.
+Use a dedicated GCC build to measure fresh Event backing allocations during
+a stalled notice burst. The tool verifies the probe with a
+[positive control](../tools/event_page_positive_control.cpp) before running
+the exchange. It attributes allocations to Simplx's fresh-page branch using
+GNU objdump, addr2line and a [linker wrapper](../tools/event_page_wrap.cpp).
 
 ```sh
 CXX=g++-16 cmake -S . -B build/event-pages -G Ninja \
@@ -258,14 +226,15 @@ records both sending CPUs, explicit counts and capture losses, plus
 binary hashes, inline call stacks and the pinned Simplx source revision.
 Use this build for allocation evidence and a regular build for latency
 measurement. It can run without hardware performance counter or tracing
-privileges.
+privileges. See the [measurement script](../tools/measure_event_pages.py)
+for the experiment and evidence fields.
 
 ## Rollback
 
 Stop the client and any trace first. Then:
 
 ```sh
-just redzone-stop      # stop exchange/subscriber; restore saved IRQ/workqueue files
+just redzone-stop      # stop exchange/subscriber and restore saved IRQ/workqueue files
 just redzone-reboot    # also reboot into the default (non-RedZone) GRUB entry
 ```
 

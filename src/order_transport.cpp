@@ -1,3 +1,6 @@
+/// @file
+/// @brief BlueZone order-entry listener, frame assembly and nonblocking reply delivery.
+
 #include "order_transport.hpp"
 
 #include "app_config.hpp"
@@ -24,23 +27,26 @@ using tredzone::Actor;
 constexpr std::size_t replies_per_turn = 8;
 constexpr short peer_terminal_events = POLLRDHUP | POLLHUP | POLLERR;
 
+/// @brief Converts a clock duration to the application's unsigned nanosecond representation.
 std::uint64_t nanoseconds(auto since_epoch) {
   return static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(since_epoch).count());
 }
 
+/// @brief BlueZone-owned socket and partial input/output state for a reusable slot.
 struct TcpConnection {
   Socket fd;
   std::array<std::byte, 4096> input{};
-  std::size_t input_start{};
-  std::size_t buffered{};
-  std::size_t written{};
-  optiq::Frame session_frame{};
-  Clock::time_point pending_since{};
+  std::size_t input_start{}; ///< Offset of the next unconsumed byte in input.
+  std::size_t buffered{}; ///< Unconsumed bytes, including any fragment of the next frame.
+  std::size_t written{}; ///< Bytes sent from the current outbound ring entry.
+  optiq::Frame session_frame{}; ///< Cached encoding for an outbound deferred message.
+  Clock::time_point pending_since{}; ///< First attempt or last write progress for the current reply.
   bool malformed_input{};
   bool write_reported{};
 };
 
+/// @brief Startup inputs and fatal-error sink for the order transport actor.
 struct Init {
   const AppOptions &options;
   Transport &transport;
@@ -48,6 +54,8 @@ struct Init {
   std::function<void(std::string_view)> fail;
 };
 
+/// @brief BlueZone TCP actor that delimits incoming frames and drains private replies.
+/// @details Full protocol decoding and session sequencing are owned by the matcher.
 class TcpWorker : public Actor, public Actor::Callback {
   Transport &transport_;
   Diagnostics &diag_;
@@ -59,6 +67,7 @@ class TcpWorker : public Actor, public Actor::Callback {
   int tid_{-1};
   int cpu_{-1};
 
+  /// @brief Builds a diagnostic row with the configured identity and actual transport placement.
   Json with_session(std::size_t index) const {
     const auto &key = transport_.config.sessions[index].key;
     return Json::object().set("logical_access_id", key.access).set("partition_id", key.partition)
@@ -66,11 +75,13 @@ class TcpWorker : public Actor, public Actor::Callback {
         .set("iteration", getCorePerformanceCounters().getLoopTotalCount());
   }
 
+  /// @brief Releases the descriptor and publishes closed for logical detachment.
   static void close(Slot &slot, TcpConnection &connection) {
     connection.fd.reset();
     slot.phase.store(Phase::closed, std::memory_order_release);
   }
 
+  /// @brief Clears both queues after retirement, then returns the slot to the free pool.
   static void recycle(Slot &slot, TcpConnection &connection) {
     connection.fd.reset();
     slot.inbound.reset();
@@ -78,6 +89,7 @@ class TcpWorker : public Actor, public Actor::Callback {
     slot.phase.store(Phase::free, std::memory_order_release);
   }
 
+  /// @brief Accepts one socket into a free slot and publishes its initialized state.
   void accept_connection(Clock::time_point now) {
     auto fd = app_io::accept(listener_);
     if (!fd)
@@ -105,6 +117,7 @@ class TcpWorker : public Actor, public Actor::Callback {
     }
   }
 
+  /// @brief Reports retained bytes after a receive for logged-on sessions with diagnostics enabled.
   void record_partial_input(const Slot &slot, const TcpConnection &connection) {
     if (!diag_.enabled() || !connection.buffered)
       return;
@@ -113,6 +126,10 @@ class TcpWorker : public Actor, public Actor::Callback {
       diag_.record("input_buffered", with_session(session).set("buffered_bytes", connection.buffered));
   }
 
+  /// @brief Extracts bounded complete frames and preserves fragmented tails between callbacks.
+  /// @details An invalid header is passed to the matcher behind earlier complete
+  /// frames. A new receive waits for the inbound ring to drain so EOF is ordered
+  /// after those frames.
   void read_frames(Slot &slot, TcpConnection &connection, Clock::time_point now, bool readable) {
     bool read = false;
     std::size_t submitted = 0;
@@ -180,6 +197,10 @@ class TcpWorker : public Actor, public Actor::Callback {
     }
   }
 
+  /// @brief Advances a single private reply, preserving its offset across retries.
+  /// @details Deferred session frames are encoded once on BlueZone. The outbound
+  /// slot is released only after the final byte, and a terminal reply then closes the socket.
+  /// @return True if a full reply was sent and the caller may send another this turn.
   bool write_frame(Slot &slot, TcpConnection &connection, Clock::time_point now, bool writable) {
     const auto *reply = slot.outbound.front();
     if (!reply)
@@ -245,11 +266,15 @@ class TcpWorker : public Actor, public Actor::Callback {
     return !end_connection;
   }
 
+  /// @brief Checks both the slot's protocol hold and the global command-FIFO backpressure flag.
   bool intake_allowed(const Slot &slot) const {
     return slot.allow_intake.load(std::memory_order_acquire) &&
            !transport_.intake_paused.load(std::memory_order_acquire);
   }
 
+  /// @brief Recycles retired slots, polls descriptors, then services a bounded amount of I/O.
+  /// @details A peer hangup can be handled while reads are paused. Writes are
+  /// processed before reads for each ready socket.
   void poll_connections(Clock::time_point now) {
     readiness_.clear();
     readiness_slots_.clear();
@@ -309,6 +334,7 @@ class TcpWorker : public Actor, public Actor::Callback {
   }
 
 public:
+  /// @brief Binds the order listener and preallocates connection and poll state.
   explicit TcpWorker(const Init &init)
       : transport_(init.transport), diag_(init.diagnostics), fail_(init.fail),
         listener_(app_io::listener(init.options.bind_address, init.options.port, transport_.port)),
@@ -318,6 +344,7 @@ public:
     registerCallback(*this);
   }
 
+  /// @brief Publishes clock samples and advances nonblocking I/O on each BlueZone turn.
   void onCallback() noexcept {
     try {
       const auto now = Clock::now();
@@ -349,6 +376,7 @@ Transport::Transport(const Config &configuration)
     slots.emplace_back(config.limits.reply_slots);
 }
 
+/// @brief Passes startup inputs and the exchange's failure callback to the BlueZone actor.
 void add_actor(tredzone::Engine::StartSequence &start, Actor::CoreId cpu, const AppOptions &options,
                Transport &transport, Diagnostics &diagnostics,
                std::function<void(std::string_view)> fail) {

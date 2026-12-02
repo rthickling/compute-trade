@@ -1,3 +1,5 @@
+## @file
+# @brief CLI client for the [market data schema](../schema/market-data.xml).
 """Subscribe to a new Compute Trade Level 3 stream and rebuild its order book."""
 
 import argparse
@@ -10,11 +12,15 @@ import sys
 FIELDS = ("instrument", "order_id", "side", "price", "remaining", "priority")
 
 
+## @brief Maintains live orders keyed by exchange ID for one contiguous market stream.
 class Level3:
+    ## @brief Starts at the empty-book sequence advertised by Ready.
     def __init__(self):
         self.orders = {}
         self.sequence = 0
 
+    ## @brief Validates the next sequence and applies one Add, Modify or Remove.
+    # @details The caller must discard this view if an update is missing or invalid.
     def apply(self, record):
         sequence = record["sequence"]
         if type(sequence) is not int or sequence != self.sequence + 1:
@@ -39,6 +45,7 @@ class Level3:
             raise ValueError(f"invalid {action!r} update for order {order_id}")
         self.sequence = sequence
 
+    ## @brief Returns the displayed book sorted by instrument, side, best price and FIFO priority.
     def snapshot(self):
         return sorted(self.orders.values(),
                       key=lambda row: (row["instrument"], row["side"],
@@ -46,6 +53,7 @@ class Level3:
                                        row["priority"], row["order_id"]))
 
 
+## @brief Reads a complete field or block from a buffered stream, raising EOFError on a short read.
 def read_exact(stream, size):
     data = stream.read(size)
     if len(data) != size:
@@ -58,6 +66,7 @@ UPDATE = struct.Struct("<QQBIQBqQQ")
 SUBSCRIBE = HEADER.pack(10, 0, 1, 2, 1)
 
 
+## @brief Validates one schema 2 frame and decodes Ready or the fields of a BookUpdate.
 def read_record(stream):
     size, block, template, schema, version = HEADER.unpack(read_exact(stream, HEADER.size))
     if (schema, version) != (2, 1) or size != HEADER.size + block:
@@ -79,6 +88,7 @@ def read_record(stream):
     }
 
 
+## @brief Subscribes at sequence zero, prints optional updates and exits with the final snapshot or a stream error.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")

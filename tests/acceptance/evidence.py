@@ -1,3 +1,5 @@
+## @file
+# @brief Evidence format and validation for [workloads](../../docs/workloads.md) and [matcher measurements](../../docs/matcher-benchmark.md).
 """Validate paced-load and matcher-only evidence without timing thresholds.
 
 All inputs are JSON. For `workload`, --trace and --regenerated contain
@@ -64,11 +66,13 @@ TIMING_EXCLUSIONS = {
 }
 
 
+## @brief Raises a validation error naming the offending record and missing requirement.
 def require(condition, context, requirement):
     if not condition:
         raise ValueError(f"{context}: {requirement}")
 
 
+## @brief Checks a nonnegative integer count or timestamp, excluding Booleans.
 def nonnegative(value, context):
     require(
         type(value) is int and value >= 0, context, "expected a nonnegative integer"
@@ -76,22 +80,26 @@ def nonnegative(value, context):
     return value
 
 
+## @brief Checks a strictly positive integer value.
 def positive(value, context):
     require(nonnegative(value, context) > 0, context, "expected a positive integer")
     return value
 
 
+## @brief Requires a nonblank identity string without rewriting it.
 def identity(value, context):
     require(isinstance(value, str) and value.strip(), context, "expected a nonempty ID")
     return value
 
 
+## @brief Requires a nonempty mapping of named nonnegative counts.
 def validate_counts(counts, context):
     require(isinstance(counts, dict) and counts, context, "expected named counts")
     for field, count in counts.items():
         nonnegative(count, f"{context}.{field}")
 
 
+## @brief Hashes the canonical starting book and ordered commands to identify the submitted workload.
 def trace_id(scenario):
     inputs = {field: scenario[field] for field in ("initial_book", "commands")}
     canonical = json.dumps(
@@ -100,6 +108,7 @@ def trace_id(scenario):
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+## @brief Measures best prices, price geometry and displayed near-best depth from starting orders.
 def starting_liquidity(book, instrument, band, context):
     prices = {1: [], 2: []}
     order_ids = set()
@@ -122,6 +131,7 @@ def starting_liquidity(book, instrument, band, context):
     )
 
 
+## @brief Validates correlated trace observations and summarizes command pressure, crossing and depth by phase.
 def observations(scenario, name):
     commands = scenario["commands"]
     observed = scenario["observations"]
@@ -202,6 +212,7 @@ def observations(scenario, name):
     return pressure, shock_cancelled
 
 
+## @brief Checks deterministic regeneration and paired scenario geometry and shock input equivalence.
 def validate_traces(trace, regenerated):
     # JSON round trips normalize key order but preserve book/command/fill order.
     require(trace == regenerated, "trace regeneration", "regenerated evidence differs")
@@ -265,6 +276,8 @@ def validate_traces(trace, regenerated):
     }
 
 
+## @brief Validates milestone order and computes consistency against the first send attempt.
+# @return The full-submit and reply-correlation timestamps, when recorded.
 def request_timeline(command, row, context, drain_until):
     attempts = row["send_attempts_ns"]
     encoded = row.get("encoded_ns")
@@ -343,6 +356,7 @@ def request_timeline(command, row, context, drain_until):
     return submitted, correlated
 
 
+## @brief Reconstructs distinct request counts, latency distributions and peak outstanding work from raw rows.
 def validate_load_run(run, scenario):
     run_id = identity(run["run_id"], "workload run_id")
     identity(run["build_id"], run_id)
@@ -415,6 +429,7 @@ def validate_load_run(run, scenario):
     return {"counts": counts, "peak_outstanding": peak, "matcher_latency": latency}
 
 
+## @brief Validates each named run against its frozen scenario and compares completed work within each comparison group.
 def validate_workloads(trace, regenerated, report):
     traces = validate_traces(trace, regenerated)
     summaries = {}
@@ -451,6 +466,7 @@ def validate_workloads(trace, regenerated, report):
     return {"traces": traces, "runs": summaries}
 
 
+## @brief Requires source attribution tied to a separate compatible measurement with instruction mapping and denominator.
 def validate_cache_observations(report, builds):
     recorded = set()
     for observation in report.get("cache_observations", []):
@@ -497,6 +513,7 @@ def validate_cache_observations(report, builds):
     )
 
 
+## @brief Verifies paired timing runs, equivalent ordered work, mode exclusions and sample counts.
 def validate_matcher(report):
     require(report["environment"], "matcher timing", "missing environment")
     timing = report["timing"]
@@ -601,10 +618,12 @@ def validate_matcher(report):
     return {"pairs": results}
 
 
+## @brief Loads one artifact from a path for validation.
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+## @brief Dispatches workload or matcher evidence validation and prints the computed summary.
 def main():
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     subparsers = parser.add_subparsers(dest="kind", required=True)

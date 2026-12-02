@@ -1,5 +1,6 @@
-// Exercise the Simplx startup and event path used by the exchange with no TCP
-// or scheduling privileges. ASan and UBSan instrument the original engine code.
+/// @file
+/// @brief Unprivileged Simplx startup and Event delivery probe for sanitizer runs.
+
 #include <simplx.h>
 
 #include <sched.h>
@@ -17,11 +18,14 @@ namespace {
 using tredzone::Actor;
 using tredzone::Engine;
 
+/// @brief Known payload used to check actual Event delivery.
 struct ProbeEvent : Actor::Event {
   const unsigned value;
+  /// @brief Stores the expected delivery value in the Event.
   explicit ProbeEvent(unsigned observed) noexcept : value(observed) {}
 };
 
+/// @brief Shared destination and published observations from the probe actors.
 struct State {
   Actor::ActorId destination;
   std::atomic<unsigned> delivered{};
@@ -31,20 +35,24 @@ struct State {
   std::atomic<int> receiver_tid{-1};
 };
 
+/// @brief Registers and observes delivery on the selected receiver core.
 class Receiver : public Actor {
 public:
+  /// @brief Exposes the destination and installs probe Event handlers.
   explicit Receiver(State *state) : state_(*state) {
     state_.destination = getActorId();
     registerEventHandler<ProbeEvent>(*this);
     registerUndeliveredEventHandler<ProbeEvent>(*this);
   }
 
+  /// @brief Captures the receiving thread and CPU before publishing the payload.
   void onEvent(const ProbeEvent &event) noexcept {
     state_.receiver_cpu.store(::sched_getcpu(), std::memory_order_relaxed);
     state_.receiver_tid.store(::gettid(), std::memory_order_relaxed);
     state_.delivered.store(event.value, std::memory_order_release);
   }
 
+  /// @brief Records a distinct value if the probe returns undelivered.
   void onUndeliveredEvent(const ProbeEvent &) noexcept {
     state_.delivered.store(1, std::memory_order_release);
   }
@@ -53,10 +61,13 @@ private:
   State &state_;
 };
 
+/// @brief Sends one probe from a Simplx callback.
 class Sender : public Actor, public Actor::Callback {
 public:
+  /// @brief Arms the one-shot send callback.
   explicit Sender(State *state) : state_(*state) { registerCallback(*this); }
 
+  /// @brief Records sender placement and pushes the test Event through the engine.
   void onCallback() {
     state_.sender_cpu.store(::sched_getcpu(), std::memory_order_relaxed);
     state_.sender_tid.store(::gettid(), std::memory_order_relaxed);
@@ -67,6 +78,7 @@ private:
   State &state_;
 };
 
+/// @brief Starts actors on one or two allowed CPUs and checks payload and observed placement.
 bool run() {
   cpu_set_t allowed;
   if (::sched_getaffinity(0, sizeof(allowed), &allowed) < 0)
@@ -115,6 +127,7 @@ bool run() {
 
 } // namespace
 
+/// @brief Propagates probe failure or startup exceptions to the test runner.
 int main() {
   try {
     if (run())

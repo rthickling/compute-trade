@@ -1,8 +1,14 @@
+/// @file
+/// @brief Regression test for encoding into reused Optiq reply buffers.
+
 #include "compute_trade/optiq.hpp"
 
 #include <algorithm>
 #include <iostream>
 
+/// @brief Checks in-place encoding against fresh encoding for every supported template.
+/// @details A poison pattern verifies that both a valid prefix and the untouched
+/// unused suffix are preserved as specified.
 int main() {
   namespace optiq = compute_trade::optiq;
   using optiq::Template;

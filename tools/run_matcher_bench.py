@@ -1,3 +1,5 @@
+## @file
+# @brief Paired-run evidence for the [matcher benchmark](../docs/matcher-benchmark.md).
 """Run paired matcher-only allocator trials and write reproducible evidence."""
 
 import argparse
@@ -14,16 +16,19 @@ from pathlib import Path
 from statistics import median
 
 
+## @brief Reads optional environment or build metadata as stripped text.
 def read_host(path):
     source = Path(path)
     return source.read_text().strip() if source.exists() else None
 
 
+## @brief Hashes a canonical JSON encoding to identify a workload.
 def digest(value):
     encoded = json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
     return hashlib.sha256(encoded).hexdigest()
 
 
+## @brief Recovers the compiler command, build type and Simplx revision from the executable's build tree when available.
 def build_configuration(executable):
     build_directory = executable.resolve().parent.parent
     result = {}
@@ -79,6 +84,7 @@ MODES = {
 }
 
 
+## @brief Describes the ordered benchmark operations and initial book for the selected mode and size.
 def case_trace(args, orders, samples):
     sweeps = args.sweeps_per_sample * samples
     initial_book = {"ask_price": 100, "quantity_per_order": 1, "order_count": orders}
@@ -123,6 +129,7 @@ def case_trace(args, orders, samples):
     }
 
 
+## @brief Runs paired actor and system allocator trials with rotating order and records raw samples and work identity.
 def evidence(args):
     digest_binary = hashlib.sha256()
     with args.executable.open("rb") as binary:
@@ -253,6 +260,7 @@ def evidence(args):
     return report
 
 
+## @brief Plots normalized sample and median latency alongside paired differences for each record footprint.
 def figure(path, report):
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FixedLocator, FuncFormatter
@@ -307,6 +315,7 @@ def figure(path, report):
     axes[1].set_ylabel(f"Actor minus system (ns per {unit})")
     axes[1].axhline(0, color="#5a6268", linewidth=0.8)
 
+    ## @brief Formats an order-record footprint in binary units for the horizontal axes.
     def format_bytes(value, _):
         if value >= 1024**2:
             return f"{value / 1024**2:g} MiB"
@@ -324,6 +333,7 @@ def figure(path, report):
     plt.close(figure)
 
 
+## @brief Validates run options, captures or reloads a report and optionally renders the figure.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path, help="built ct_matcher_bench")

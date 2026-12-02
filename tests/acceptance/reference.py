@@ -1,3 +1,5 @@
+## @file
+# @brief Oracle shared by [differential acceptance cases](README.md#coverage) and trace generation.
 """A small price/time oracle for tests, independent of the exchange and its codecs."""
 
 from dataclasses import dataclass, replace
@@ -7,6 +9,7 @@ SELL = 2
 LIMIT = 2
 
 
+## @brief Immutable live order record including origin, cumulative fills and FIFO rank.
 @dataclass(frozen=True)
 class Order:
     id: int
@@ -20,6 +23,7 @@ class Order:
     priority: int
 
 
+## @brief One maker/taker pair and matched quantity at the resting price.
 @dataclass(frozen=True)
 class Fill:
     maker: int
@@ -28,6 +32,7 @@ class Fill:
     quantity: int
 
 
+## @brief Either an error or the affected order and its ordered executions.
 @dataclass(frozen=True)
 class Result:
     order: Order | None = None
@@ -35,9 +40,11 @@ class Result:
     error: str | None = None
 
 
+## @brief Independent mutable exchange state using immutable order records and sequential IDs.
 class ReferenceExchange:
     """Match by scanning and sorting a list of live orders for each command."""
 
+    ## @brief Builds its firm allowlists and instrument set, with an initially empty book.
     def __init__(self, firms_by_session, instruments):
         self.firms_by_session = {
             session: frozenset(firms) for session, firms in firms_by_session.items()
@@ -47,6 +54,7 @@ class ReferenceExchange:
         self.next_id = 1
         self.next_priority = 1
 
+    ## @brief Returns an immutable sorted snapshot of the live order references.
     def book(self):
         """Orders in instrument, side, best-price, then time-priority order."""
         return tuple(
@@ -61,6 +69,7 @@ class ReferenceExchange:
             )
         )
 
+    ## @brief Checks identity and limit fields, then assigns an ID and evaluates the sweep.
     def new_order(self, session, firm, instrument, side, price, quantity):
         if firm not in self.firms_by_session.get(session, ()):
             return Result(error="firm_not_authorised")
@@ -83,12 +92,14 @@ class ReferenceExchange:
         self.next_id += 1
         return self._match(order)
 
+    ## @brief Removes an authorized target while returning its original fields.
     def cancel(self, session, firm, instrument, side, order_id):
         result = self._find_owned(session, firm, instrument, side, order_id)
         if result.order is not None:
             self.orders.remove(result.order)
         return result
 
+    ## @brief Applies a total-quantity replacement, preserving priority for unchanged price and no increase in leaves.
     def amend(self, session, firm, instrument, side, order_id, price, total, order_type=None):
         result = self._find_owned(session, firm, instrument, side, order_id)
         order = result.order
@@ -111,11 +122,13 @@ class ReferenceExchange:
         )
         return self._match(updated)
 
+    ## @brief Returns and removes orders belonging to the disconnected entry session.
     def disconnect(self, session):
         removed = tuple(order for order in self.orders if order.session == session)
         self.orders = [order for order in self.orders if order.session != session]
         return removed
 
+    ## @brief Checks the requesting session's firm and the target's ID, instrument and side.
     def _find_owned(self, session, firm, instrument, side, order_id):
         if firm not in self.firms_by_session.get(session, ()):
             return Result(error="firm_not_authorised")
@@ -128,11 +141,13 @@ class ReferenceExchange:
             return Result(error="incompatible_order")
         return Result(order=order)
 
+    ## @brief Returns the next independent FIFO rank.
     def _fresh_priority(self):
         priority = self.next_priority
         self.next_priority += 1
         return priority
 
+    ## @brief Sweeps eligible makers in book order, records fills and rests any remainder.
     def _match(self, incoming):
         resting = [
             maker

@@ -1,3 +1,5 @@
+## @file
+# @brief Checks the independent Optiq fixture codec against golden v354 vectors.
 """Check the test client against fixed vectors derived from the v354 OEG XML.
 
 These examples were serialized field by field using the published schema
@@ -105,7 +107,9 @@ PRICE = 0x12345
 QUANTITY = 0x6789
 
 
+## @brief Asserts fixed request and reply bytes and framing rejection behavior.
 class WireTest(unittest.TestCase):
+    ## @brief Compares each supported application request and Logon to independently fixed vectors.
     def test_request_encoders_match_reference_bytes(self):
         target = CLIENT_ID, "FIRM1", INSTRUMENT, wire.SELL, ORDER_ID
         encoders = (
@@ -126,6 +130,7 @@ class WireTest(unittest.TestCase):
             with self.subTest(template=expected[4]):
                 self.assertEqual(encoded, expected)
 
+    ## @brief Checks absent order targets use the signed and unsigned wire sentinel values.
     def test_absent_target_uses_numeric_null(self):
         cancel = wire.cancel(CLIENT_ID, "FIRM1", INSTRUMENT, wire.SELL, None)
         replace = wire.replace(CLIENT_ID, "FIRM1", INSTRUMENT, wire.SELL, None, PRICE, QUANTITY)
@@ -133,6 +138,7 @@ class WireTest(unittest.TestCase):
             with self.subTest(template=frame[4]):
                 self.assertEqual(frame[46:62], bytes.fromhex("ff ff ff ff ff ff ff ff 00 00 00 00 00 00 00 80"))
 
+    ## @brief Checks both Logon Ack and Logon Reject field decoding.
     def test_logon_replies(self):
         ack = wire.decode_frame(LOGON_ACK_FRAME)
         self.assertEqual(ack.template_id, wire.LOGON_ACK)
@@ -144,6 +150,7 @@ class WireTest(unittest.TestCase):
             "last_sequence": 0x0708090A, "logon_reject_code": 2,
         })
 
+    ## @brief Checks Ack, Fill, Kill and Reject fields at their fixed offsets.
     def test_application_replies(self):
         cases = (
             (ACK_FRAME, wire.ACK, PRIVATE_SEQUENCE, {
@@ -176,11 +183,13 @@ class WireTest(unittest.TestCase):
                 self.assertEqual(message.fields["symbol_index"], INSTRUMENT)
                 self.assertEqual({key: message.fields[key] for key in fields}, fields)
 
+    ## @brief Checks that a nonempty optional group survives decoder boundary validation.
     def test_optional_group_can_carry_one_entry(self):
         entry = bytes.fromhex("07 00 00 00 0d 00 00 00 01")
         frame = bytes.fromhex("9a 00") + ACK_FRAME[2:-1] + b"\x01" + entry
         self.assertEqual(wire.decode_frame(frame).groups, ((entry,),))
 
+    ## @brief Exercises malformed envelope, fixed-block and repeating-group dimensions.
     def test_rejects_invalid_framing_blocks_and_groups(self):
         cases = (
             (ACK_FRAME[:9], "incomplete OEG frame header"),

@@ -1,3 +1,5 @@
+## @file
+# @brief Wire oracle for the [private replay extension](../../docs/architecture.md#disconnect-and-replay).
 """Independent encoding for Compute Trade session-control messages."""
 
 import struct
@@ -17,6 +19,7 @@ _LAYOUTS = {
 }
 
 
+## @brief Checks the selected template's field set and sequence ranges and writes a schema 1 frame.
 def encode(template_id, **fields):
     layout, names = _LAYOUTS[template_id]
     if set(fields) != set(names):
@@ -29,6 +32,7 @@ def encode(template_id, **fields):
     return wire.packet(template_id, layout.pack(*values), schema_id=SCHEMA, version=VERSION)
 
 
+## @brief Validates and decodes a replay-control frame or delegates an ordinary frame to the Optiq oracle.
 def decode(frame):
     length, block_size, template_id, schema, version = wire.HEADER.unpack_from(frame)
     if schema != SCHEMA:

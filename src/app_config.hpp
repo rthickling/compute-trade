@@ -1,3 +1,6 @@
+/// @file
+/// @brief Startup configuration parsing and Linux CPU selection.
+
 #pragma once
 
 #include "compute_trade/app.hpp"
@@ -15,17 +18,22 @@
 
 namespace compute_trade {
 
+/// @brief Configured Optiq logical access and order-entry partition pair.
 struct SessionKey {
   std::uint32_t access;
   std::uint16_t partition;
+  /// @brief Orders keys by access then partition for unique lookup.
   auto operator<=>(const SessionKey &) const = default;
 };
 
+/// @brief Identity and permitted executing firms.
 struct SessionRule {
   SessionKey key;
   std::vector<std::array<char, 8>> firms;
 };
 
+/// @brief Exchange-level capacities for matching, output and replay.
+/// @see The [configuration reference](../docs/architecture.md#configured-limits) maps JSON keys to defaults.
 struct Limits {
   MatchLimits book{1024, 64, 512, 16};
   std::size_t queue{128};
@@ -37,12 +45,15 @@ struct Limits {
   std::size_t publication{1024};
 };
 
+/// @brief Immutable startup configuration shared by exchange actors.
 struct Config {
   Limits limits;
   std::vector<std::uint32_t> instruments;
   std::vector<SessionRule> sessions;
 };
 
+/// @brief Reads a small configuration or kernel text file.
+/// @throws std::invalid_argument If the file is unreadable or larger than 64 KiB.
 inline std::string read_file(const std::string &path) {
   std::ifstream file(path, std::ios::binary);
   if (!file)
@@ -55,6 +66,7 @@ inline std::string read_file(const std::string &path) {
   return result;
 }
 
+/// @brief Converts a positive JSON integer bounded by a named maximum.
 inline std::size_t bounded(const Json &value, std::size_t maximum, const char *name) {
   const auto number = value.number();
   if (number == 0 || number > maximum)
@@ -62,6 +74,10 @@ inline std::size_t bounded(const Json &value, std::size_t maximum, const char *n
   return static_cast<std::size_t>(number);
 }
 
+/// @brief Validates configuration and applies optional capacity overrides.
+/// @param path Startup JSON path.
+/// @return Settings with unique instruments, identities and firms, and enough publication
+/// capacity for any admitted command's full update batch.
 inline Config load_config(const std::string &path) {
   const auto root = Json::parse(read_file(path));
   Config result;
@@ -126,10 +142,12 @@ inline Config load_config(const std::string &path) {
   return result;
 }
 
+/// @brief Linux logical CPU IDs selected for the three Simplx worker threads.
 struct Cores {
   unsigned matcher, publisher, blue;
 };
 
+/// @return The sysfs package/core ID pair shared by SMT siblings.
 inline std::pair<int, int> physical_core(int cpu) {
   const auto path = "/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/topology/";
   int package{}, core{};
@@ -139,6 +157,7 @@ inline std::pair<int, int> physical_core(int cpu) {
   return {package, core};
 }
 
+/// @brief Parses a sysfs CPU list with individual IDs and inclusive ranges.
 inline std::set<unsigned> cpu_list(const std::string &path) {
   const auto text = read_file(path);
   std::set<unsigned> cpus;
@@ -171,6 +190,7 @@ inline std::set<unsigned> cpu_list(const std::string &path) {
   return cpus;
 }
 
+/// @return The calling thread's allowed Linux CPU mask.
 inline cpu_set_t current_affinity() {
   cpu_set_t allowed;
   CPU_ZERO(&allowed);
@@ -179,6 +199,10 @@ inline cpu_set_t current_affinity() {
   return allowed;
 }
 
+/// @brief Resolves explicit and automatic placements against affinity and topology.
+/// @details Explicit selections reserve their physical cores first. Ordinary auto
+/// placement may fall back to distinct logical CPUs. Reserved RedZone CPUs must
+/// be online and isolated, with their other SMT threads offline.
 inline Cores choose_cores(const AppOptions &options) {
   const std::string sysfs = "/sys/devices/system/cpu/";
   const auto allowed = current_affinity();

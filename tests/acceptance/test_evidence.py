@@ -1,9 +1,12 @@
+## @file
+# @brief Self-tests for the workload and paired matcher artifact validators.
 import copy
 import unittest
 
 from . import evidence
 
 
+## @brief Builds a small four-scenario trace and complete run evidence that can be mutated in each test.
 def workload_fixture():
     trace = {"near_best_ticks": 2, "scenarios": {}}
     runs = []
@@ -102,6 +105,7 @@ def workload_fixture():
     return trace, {"runs": runs}
 
 
+## @brief Builds paired allocator trials with matched workload identity and ordered work.
 def matcher_fixture():
     work = {
         "operation_counts": {"new": 5},
@@ -159,7 +163,9 @@ def matcher_fixture():
     }
 
 
+## @brief Checks reported workload metrics and rejection of inconsistent trace or request evidence.
 class WorkloadEvidenceTest(unittest.TestCase):
+    ## @brief Checks initial depth, submitted pressure and phase-level latency statistics.
     def test_reports_pressure_depth_and_by_phase_latency(self):
         trace, report = workload_fixture()
         result = evidence.validate_workloads(trace, copy.deepcopy(trace), report)
@@ -173,6 +179,7 @@ class WorkloadEvidenceTest(unittest.TestCase):
             },
         )
 
+    ## @brief Mutates the regenerated scenario and then the input shock pressure to test both checks.
     def test_detects_regeneration_difference_and_unequal_sell_pressure(self):
         trace, report = workload_fixture()
         regenerated = copy.deepcopy(trace)
@@ -184,6 +191,7 @@ class WorkloadEvidenceTest(unittest.TestCase):
         ):
             evidence.validate_workloads(regenerated, regenerated, report)
 
+    ## @brief Creates incomplete work and requests that never reached full submission and checks the counts.
     def test_reports_incomplete_submission_separately_from_unattempted(self):
         trace, report = workload_fixture()
         run = report["runs"][0]
@@ -215,6 +223,7 @@ class WorkloadEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reported backlog drain differs"):
             evidence.validate_workloads(trace, trace, report)
 
+    ## @brief Checks that retry timing is anchored to the first attempt.
     def test_detects_retries_resetting_lateness_or_rtt(self):
         trace, report = workload_fixture()
         row = report["runs"][0]["requests"][0]
@@ -226,6 +235,7 @@ class WorkloadEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "RTT must use the first"):
             evidence.validate_workloads(trace, trace, report)
 
+    ## @brief Mutates a comparison run to violate matched output requirements.
     def test_variants_must_process_same_ordered_work(self):
         trace, report = workload_fixture()
         run = report["runs"][0]
@@ -241,13 +251,16 @@ class WorkloadEvidenceTest(unittest.TestCase):
             evidence.validate_workloads(trace, trace, report)
 
 
+## @brief Checks workload equivalence, trial ordering and evidence for cache-source claims.
 class MatcherEvidenceTest(unittest.TestCase):
+    ## @brief Accepts both tied timings and timings that favor either allocator.
     def test_accepts_equal_and_reversed_performance(self):
         report = matcher_fixture()
         report["pairs"][1]["runs"][1]["samples_ns"] = [12, 14, 16]
         results = evidence.validate_matcher(report)["pairs"]
         self.assertEqual([pair["paired_difference_ns"] for pair in results], [0, -4])
 
+    ## @brief Mutates comparable inputs, outputs and timing boundaries to exercise each rejection.
     def test_checks_ordered_fills_trace_identity_and_timing_exclusions(self):
         report = matcher_fixture()
         run = report["pairs"][0]["runs"][1]
@@ -267,6 +280,7 @@ class MatcherEvidenceTest(unittest.TestCase):
         ):
             evidence.validate_matcher(report)
 
+    ## @brief Rejects repeated pair order and a mismatched raw sample count.
     def test_checks_pair_rotation_and_sample_count(self):
         report = matcher_fixture()
         report["pairs"][1]["runs"].reverse()
@@ -277,6 +291,7 @@ class MatcherEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sample count mismatch"):
             evidence.validate_matcher(report)
 
+    ## @brief Requires independent instruction-attributed cache observations and a valid count denominator.
     def test_cache_source_claim_requires_separate_evidence_and_denominator(self):
         report = matcher_fixture()
         report["cache_observations"] = [

@@ -1,17 +1,25 @@
+## @file
+# @brief Local build, test and exchange launch recipes.
+# @see README.md for the equivalent CMake and CLI commands.
+
 export CXX := env("CXX", "g++-16")
 export CMAKE_BUILD_PARALLEL_LEVEL := env("CMAKE_BUILD_PARALLEL_LEVEL", "2")
 
 import 'redzone.just'
 
+# List available recipes when invoked without a recipe name.
 default:
     @just --list
 
+# Configure the named CMake preset with the selected compiler.
 configure mode="debug":
     cmake --preset "{{ mode }}"
 
+# Configure and build the named preset.
 build mode="debug": (configure mode)
     cmake --build --preset "{{ mode }}" --parallel
 
+# Run the named test preset and grant FIFO priority separately on a RedZone boot.
 test mode="debug": (build mode)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -26,9 +34,10 @@ test mode="debug": (build mode)
         ctest --preset "{{ mode }}"
     fi
 
+# Run both standard build types through the local tests.
 check: (test "debug") (test "release")
 
-# Pass an optional matcher CPU ID; empty lets the exchange choose worker cores.
+# Run the sample exchange with an optional explicit matcher CPU.
 [positional-arguments]
 exchange core="" mode="release" config="config/local.json": (build mode)
     #!/usr/bin/env bash
@@ -39,6 +48,7 @@ exchange core="" mode="release" config="config/local.json": (build mode)
     fi
     exec "./build/$2/bin/ct_exchange" "${args[@]}"
 
+# Run a batch of injector orders using the selected configured identity.
 [positional-arguments]
 inject count="1000" window="1" price="10000" mode="release" logical_access="1" partition="1" firm="FIRM1": (build mode)
     #!/usr/bin/env bash
@@ -46,7 +56,7 @@ inject count="1000" window="1" price="10000" mode="release" logical_access="1" p
     exec "./build/$4/bin/ct_injector" --logical-access "$5" --partition "$6" --firm "$7" \
         --count "$1" --window "$2" --price "$3"
 
-# Values for recipe argument `mode` (bash completion via `_completion_mode`).
+# List visible CMake preset names for shell completion.
 [private]
 _completion_mode:
     #!/usr/bin/env python3

@@ -1,3 +1,5 @@
+## @file
+# @brief Verify the portable exchange build across the compiler and sanitizer matrix.
 name: Build and test
 
 on:
@@ -8,6 +10,7 @@ on:
 permissions:
   contents: read
 
+# Coalesce runs for the same ref while keeping distinct refs independent.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -18,6 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: ${{ matrix.toolchain.image }}
     timeout-minutes: 20
+    # Compile both ordinary build types on each compiler and run one instrumented GCC job.
     strategy:
       fail-fast: false
       matrix:

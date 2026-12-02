@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  @file market-data.xml
+  @brief Fixed SBE message bodies for the single-subscriber Level 3 feed.
+  @see docs/architecture.md for TCP framing and stream lifecycle.
+-->
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="compute_trade_market" id="2" version="1"
                    byteOrder="littleEndian">
     <types>
+        <!-- The external TCP prefix counts itself, this header and the body. -->
         <composite name="messageHeader">
             <type name="blockLength" primitiveType="uint16"/>
             <type name="templateId" primitiveType="uint16"/>
@@ -15,18 +21,23 @@
             <validValue name="Remove">2</validValue>
         </enum>
     </types>
+    <!-- @brief Client requests the fresh stream with an empty body. -->
     <sbe:message name="Subscribe" id="1"/>
+    <!-- @brief Server advertises the initial market sequence of zero. -->
     <sbe:message name="Ready" id="2">
         <field name="sequence" id="1" type="uint64"/>
     </sbe:message>
+    <!-- @brief One globally sequenced order change attributed to its matching command. -->
     <sbe:message name="BookUpdate" id="3">
         <field name="sequence" id="1" type="uint64"/>
         <field name="commandSequence" id="2" type="uint64"/>
         <field name="action" id="3" type="Action"/>
         <field name="instrument" id="4" type="uint32"/>
         <field name="orderId" id="5" type="uint64"/>
+        <!-- Side uses Optiq's Buy (1) and Sell (2). Price is in integer ticks. -->
         <field name="side" id="6" type="uint8"/>
         <field name="price" id="7" type="int64"/>
+        <!-- Remaining is the post-update leaves, zero on Remove. Priority determines FIFO position. -->
         <field name="remaining" id="8" type="uint64"/>
         <field name="priority" id="9" type="uint64"/>
     </sbe:message>

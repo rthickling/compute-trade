@@ -1,3 +1,5 @@
+## @file
+# @brief Live scenarios using [diagnostic barriers](README.md#test-controls) to make flow and recovery states observable.
 """Ordering, reservation and recovery scenarios over the real order-entry socket."""
 
 import time
@@ -7,26 +9,31 @@ from .driver import read_exact
 from .level3 import Level3View, ordered_book, visible_order
 
 
+## @brief Asserts that two observations agree and includes scenario context on failure.
 def _equal(actual, expected, context):
     if actual != expected:
         raise AssertionError(f"{context}: expected {expected!r}, got {actual!r}")
 
 
+## @brief Asserts a scenario invariant with its diagnostic label.
 def _require(condition, context):
     if not condition:
         raise AssertionError(context)
 
 
+## @brief Builds the identity fields shared by gates and event filters.
 def _scope(access, partition=1):
     return {"logical_access_id": access, "partition_id": partition}
 
 
+## @brief Waits for one request to be admitted and returns its global FIFO sequence.
 def _sequenced(exchange, access, client_order_id):
     return exchange.wait_for(
         "command_sequenced", client_order_id=client_order_id, **_scope(access)
     )["command_sequence"]
 
 
+## @brief Resets the socket and waits until its cancellation command joins the FIFO.
 def _stage_disconnect(exchange, session, access, partition=1):
     session.close(reset=True)
     return exchange.wait_for(
@@ -34,10 +41,12 @@ def _stage_disconnect(exchange, session, access, partition=1):
     )["command_sequence"]
 
 
+## @brief Waits for the completion event of a known global sequence.
 def _completed(exchange, command_sequence):
     return exchange.wait_for("command_complete", command_sequence=command_sequence)
 
 
+## @brief Reads the next correlated reply and requires a successful Ack.
 def _ack(session, client_order_id):
     reply = session.reply(client_order_id)
     _equal(reply.template_id, wire.ACK, "private reply template")
@@ -45,11 +54,13 @@ def _ack(session, client_order_id):
     return reply.fields
 
 
+## @brief Enters an instrument-one order and returns the Ack fields.
 def _add(session, client_order_id, side, price, quantity, *, firm="FIRM1"):
     session.new_order(client_order_id, 1, side, price, quantity, firm=firm)
     return _ack(session, client_order_id)
 
 
+## @brief Projects completion telemetry to ordered maker, taker, price and quantity tuples.
 def _fills(command):
     return [
         (fill["maker_order_id"], fill["taker_order_id"], fill["price"], fill["quantity"])
@@ -57,6 +68,7 @@ def _fills(command):
     ]
 
 
+## @brief Consumes a command's declared updates and verifies their global sequence attribution.
 def _read_updates(subscriber, command):
     updates = subscriber.consume(command["market_update_count"])
     _equal(
@@ -67,10 +79,12 @@ def _read_updates(subscriber, command):
     return updates
 
 
+## @brief Projects stream updates to action and order ID tuples.
 def _changes(updates):
     return [(update["action"], update["order_id"]) for update in updates]
 
 
+## @brief Checks live IDs are unique and compares each order's instrument, side, price and leaves.
 def _assert_live(exchange, expected):
     orders = exchange.snapshot()["orders"]
     actual = {
@@ -83,6 +97,7 @@ def _assert_live(exchange, expected):
     _equal(actual, expected, "matcher book")
 
 
+## @brief Checks replayed Kill reason, null client ID and the exact affected exchange IDs.
 def _kill_notices(messages, expected_order_ids):
     notices = [message.fields for message in messages if message.template_id == wire.KILL]
     _equal(
@@ -99,6 +114,7 @@ def _kill_notices(messages, expected_order_ids):
     return notices
 
 
+## @brief Checks that all replayed application message sequences are ordered and unique.
 def _assert_increasing_private_sequences(messages):
     sequences = [
         message.fields["sequence"]
@@ -108,6 +124,7 @@ def _assert_increasing_private_sequences(messages):
     _equal(sequences, sorted(set(sequences)), "replayed private sequence order")
 
 
+## @brief Withholds publication credits until both crossing and later commands are queued, then checks FIFO completion.
 def publication_overtake(exchange):
     """A later order that fits must wait behind one requiring more output credits."""
     subscriber = exchange.subscribe()
@@ -163,6 +180,7 @@ def publication_overtake(exchange):
     _assert_live(exchange, {first_id: (1, wire.BUY, 100, 1), second_id: (1, wire.BUY, 100, 1)})
 
 
+## @brief Stages requests before and after a disconnect and compares the resulting private and market changes.
 def disconnect_command_order(exchange):
     """The disconnect removes precisely the orders entered on its session."""
     subscriber = exchange.subscribe()
@@ -259,6 +277,7 @@ def disconnect_command_order(exchange):
         _require(fill["sequence"] < notices[0]["sequence"], "earlier Fill follows the disconnect")
 
 
+## @brief Polls the snapshot until the delayed reader has saturated the offered notice lanes.
 def _stalled_handoff(exchange, waiting):
     # The matcher may complete the disconnect just before it gets a chance to offer a batch.
     deadline = time.monotonic() + 3
@@ -274,6 +293,7 @@ def _stalled_handoff(exchange, waiting):
         time.sleep(0.01)
 
 
+## @brief Holds copying and confirmations to exercise both notice limits, then verifies released capacity can be reused.
 def notice_capacity(exchange):
     """Reservations bound live orders plus every unconfirmed disconnect record."""
     exchange.subscribe()
@@ -359,6 +379,7 @@ def notice_capacity(exchange):
     _equal(exchange.snapshot()["notice_slots_occupied"], 5, "retry reserves exactly one slot")
 
 
+## @brief Uses the capacity freed by a full fill and client cancel for later entries.
 def notice_reservation_release(exchange):
     """A full fill and a requested cancel each release a live order's slot."""
     exchange.subscribe()
@@ -383,6 +404,7 @@ def notice_reservation_release(exchange):
     _assert_live(exchange, {})
 
 
+## @brief Commits a resting order while its Ack is withheld, then resets the connection to create a retained notice.
 def _withhold_ack_then_disconnect(exchange, *, hold_notice_copy):
     exchange.subscribe()
     session = exchange.connect(access=1)
@@ -398,6 +420,7 @@ def _withhold_ack_then_disconnect(exchange, *, hold_notice_copy):
     return prepared
 
 
+## @brief Checks that a missed Ack precedes the later Kill with preserved order identity and consecutive sequences.
 def _replayed_ack_and_notice(messages, prepared):
     _equal(
         [message.template_id for message in messages],
@@ -413,6 +436,7 @@ def _replayed_ack_and_notice(messages, prepared):
     return notice["sequence"]
 
 
+## @brief Verifies replay cannot skip an in-flight notice or process a pipelined order before completion.
 def pending_notice_replay(exchange):
     """Reconnect while the notice is in flight and pipeline a fresh order."""
     prepared = _withhold_ack_then_disconnect(exchange, hold_notice_copy=True)
@@ -440,6 +464,7 @@ def pending_notice_replay(exchange):
     _assert_live(exchange, {new_order["order_id"]: (1, wire.SELL, 101, 1)})
 
 
+## @brief Interrupts replay at a controlled frontier, resumes and checks remaining sequenced output.
 def interrupted_replay(exchange):
     """The client resumes from its last fully processed private message."""
     prepared = _withhold_ack_then_disconnect(exchange, hold_notice_copy=False)
@@ -472,6 +497,7 @@ def interrupted_replay(exchange):
     _equal(exchange.snapshot()["notice_slots_occupied"], 0, "confirmation frees notice slot")
 
 
+## @brief Exceeds ordinary replay history and checks the gap, remaining notices and confirmation accounting.
 def ordinary_reply_gap(exchange):
     """Eviction reports the exact missing sequence and keeps disconnect notices."""
     exchange.subscribe()

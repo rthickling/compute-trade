@@ -1,3 +1,5 @@
+## @file
+# @brief CLI entry point for the live [acceptance cases](README.md#build-and-run).
 """Run acceptance cases against the actual exchange executable."""
 
 import argparse
@@ -12,6 +14,7 @@ from .driver import launch
 SUITES = {"book": cases_book, "flow": cases_flow, "transport": cases_transport}
 
 
+## @brief Yields qualified case names, callables and limit overrides from registered or discovered cases.
 def cases():
     for group, module in SUITES.items():
         if hasattr(module, "CASES"):
@@ -28,7 +31,9 @@ def cases():
             yield f"{group}.{name}", function, limits
 
 
+## @brief Adapts a binary-backed scenario to unittest's reporting and lifecycle.
 class ExchangeCase(unittest.TestCase):
+    ## @brief Retains the selected fixture, limit overrides and executable paths.
     def __init__(self, name, function, limits, executable, injector):
         super().__init__()
         self.name = name
@@ -37,15 +42,18 @@ class ExchangeCase(unittest.TestCase):
         self.executable = executable
         self.injector = injector
 
+    ## @brief Displays the qualified scenario name in unittest output.
     def __str__(self):
         return self.name
 
+    ## @brief Launches a fresh isolated fixture process and executes the selected case.
     def runTest(self):
         with launch(self.executable, self.limits) as exchange:
             exchange.injector = self.injector
             self.function(exchange)
 
 
+## @brief Lists or filters case identities, then runs them with assertion checks enabled.
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exchange", type=Path)

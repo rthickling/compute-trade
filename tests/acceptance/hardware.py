@@ -1,3 +1,5 @@
+## @file
+# @brief Hardware evidence checker for the [RedZone capture workflow](README.md#verify-run-evidence).
 """Check Linux isolation evidence for a loaded RedZone exchange run."""
 
 import argparse
@@ -12,6 +14,7 @@ LEGACY_BLUE_RESPONSIBILITIES = ("statistics", "disconnect_replay")
 BLUE_RESPONSIBILITIES = (*LEGACY_BLUE_RESPONSIBILITIES, "order_transport")
 
 
+## @brief Expands kernel CPU ranges with explicit bounds and rejects reversed ranges.
 def cpu_set(value):
     cpus = set()
     for segment in filter(None, value.strip().split(",")):
@@ -23,6 +26,7 @@ def cpu_set(value):
     return cpus
 
 
+## @brief Adds effective affinity, scheduler, topology and available governor observations to placement.
 def capture(placement):
     """Read the actual Linux state for the process IDs returned by placement."""
     root = Path("/sys/devices/system/cpu")
@@ -63,6 +67,8 @@ _FORMATTED_NEXT_PID = re.compile(r"==>\s+.*:(\d+)\s+\[")
 _IRQ = re.compile(r"(?:^|\s)irq=(\d+)(?:$|\s)")
 
 
+## @brief Yields CPU, event type and next PID or IRQ from trace-cmd text.
+# @details Rejects lost events and malformed selected event records.
 def trace_events(lines):
     for line in lines:
         match = _TRACE_LINE.search(line)
@@ -79,11 +85,13 @@ def trace_events(lines):
             raise ValueError("trace contains lost events")
 
 
+## @brief Raises a descriptive validation failure when a hardware invariant is missing.
 def require(condition, message):
     if not condition:
         raise ValueError(message)
 
 
+## @brief Checks a maximum admissible stalled notice burst and lossless backing-allocation counts for every sending CPU.
 def validate_notice_burst(burst, sender_cpus):
     available = burst["notice_limit"] - burst["previously_unconfirmed"]
     maximum = min(available, burst["effective_live_limit"])
@@ -101,6 +109,7 @@ def validate_notice_burst(burst, sender_cpus):
             "missing or invalid fresh Event page counts on sending cores")
 
 
+## @brief Cross-checks a loaded run against observed worker scheduling, isolated CPU topology, IRQ trace and burst evidence.
 def validate(manifest, events):
     host = manifest["host"]
     require(manifest["completed_commands"] > 0, "trace must cover actual loaded exchange work")
@@ -189,6 +198,7 @@ def validate(manifest, events):
     return {"redzone_cpus": sorted(reserved), "irq_trace_cpus": sorted(irq_cpu_seen)}
 
 
+## @brief Captures live placement or validates a saved manifest against a trace-cmd report.
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)

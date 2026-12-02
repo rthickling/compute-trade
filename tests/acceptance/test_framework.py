@@ -1,3 +1,5 @@
+## @file
+# @brief Unit checks for fixture codecs, hardware validation and placement normalization.
 """Check the test framework's own parsers and evidence checks."""
 
 import io
@@ -18,7 +20,9 @@ from .driver import check_fields, read_json
 PLACEMENT_TOOL = Path(__file__).resolve().parents[2] / "tools/redzone_status.py"
 
 
+## @brief Checks the private replay extension bytes and basic control JSON framing.
 class SessionControlTest(unittest.TestCase):
+    ## @brief Compares an inclusive gap to fixed schema 1 bytes and decodes them back.
     def test_replay_gap_golden_bytes(self):
         packet = bytes.fromhex("12000800c900010001000500000008000000")
         message = extensions.decode(packet)
@@ -28,6 +32,7 @@ class SessionControlTest(unittest.TestCase):
             extensions.encode(extensions.REPLAY_GAP, **message.fields), packet
         )
 
+    ## @brief Rejects invalid ranges and inconsistent frame lengths.
     def test_bad_gaps_and_lengths(self):
         for fields in [
             {"first_sequence": 0, "last_sequence": 1},
@@ -40,6 +45,7 @@ class SessionControlTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "length"):
             extensions.decode(frame + b"\0")
 
+    ## @brief Requires a complete newline-delimited JSON object from the control reader.
     def test_control_json_requires_objects_and_terminator(self):
         payload = io.BytesIO(b'{"status":"ok"}\n')
         check_fields(read_json(payload), {"status": "ok"})
@@ -51,7 +57,9 @@ class SessionControlTest(unittest.TestCase):
             check_fields({}, {"absent": None})
 
 
+## @brief Exercises isolation qualification using synthetic placement and trace records.
 class HardwareEvidenceTest(unittest.TestCase):
+    ## @brief Creates a manifest with isolated worker CPUs, attributed IRQs and a full notice-burst observation.
     def setUp(self):
         workers = [
             {
@@ -121,10 +129,12 @@ class HardwareEvidenceTest(unittest.TestCase):
             "z-0 [000] 22.004: irq_handler_entry: irq=10 name=fixture",
         ]
 
+    ## @brief Verifies the successful manifest and reports scheduler and interrupt observations.
     def test_isolation_checks_schedule_and_irqs(self):
         result = hardware.validate(self.manifest, hardware.trace_events(self.trace))
         self.assertEqual(result["redzone_cpus"], [1, 2])
 
+    ## @brief Accepts consolidated placement under both supported responsibility layouts.
     def test_single_bluezone_worker_with_current_or_legacy_responsibilities(self):
         workers = self.manifest["host"]["workers"]
         statistics, replay = workers[2:4]
@@ -143,6 +153,7 @@ class HardwareEvidenceTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid BlueZone responsibilities"):
                     hardware.validate(fixture, hardware.trace_events(self.trace))
 
+    ## @brief Requires BlueZone role aliases to refer to one observed thread.
     def test_order_transport_aliases_identify_one_placement(self):
         workers = self.manifest["host"]["workers"]
         statistics, replay = workers[2:4]
@@ -156,6 +167,7 @@ class HardwareEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "BlueZone aliases"):
             hardware.validate(self.manifest, hardware.trace_events(self.trace))
 
+    ## @brief Mutates isolation evidence to include an active sibling or unexpected scheduled work.
     def test_rejects_active_sibling_or_other_work(self):
         smt = deepcopy(self.manifest)
         smt["host"]["online"].append(5)
@@ -176,6 +188,7 @@ class HardwareEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "movable IRQ"):
             hardware.validate(self.manifest, hardware.trace_events(wrong_irq))
 
+    ## @brief Exercises malformed or lossy event records and invalid kernel CPU ranges.
     def test_trace_and_cpu_parser_fail_closed(self):
         self.assertEqual(hardware.cpu_set("0-2,4,6-7\n"), {0, 1, 2, 4, 6, 7})
         with self.assertRaises(ValueError):
@@ -185,6 +198,7 @@ class HardwareEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "both"):
             hardware.validate(self.manifest, hardware.trace_events(self.trace[1:]))
 
+    ## @brief Requires a burst at capacity and fresh-allocation counts for every sending core.
     def test_notice_burst_requires_maximum_and_all_sending_cores(self):
         short = deepcopy(self.manifest)
         short["notice_burst"]["cancelled_orders"] -= 1
@@ -196,7 +210,9 @@ class HardwareEvidenceTest(unittest.TestCase):
             hardware.validate(short, hardware.trace_events(self.trace))
 
 
+## @brief Checks normalization and live process evidence without a kernel RedZone boot.
 class PlacementStatusTest(unittest.TestCase):
+    ## @brief Converts fixture placement variants to the single BlueZone representation where possible.
     def test_placement_normalizes_legacy_and_current_aliases(self):
         cpu = min(os.sched_getaffinity(0))
         with TemporaryDirectory() as directory:
@@ -218,6 +234,7 @@ class PlacementStatusTest(unittest.TestCase):
                     (blue,) = json.loads(result.stdout)["workers"]
                     check_fields(blue, {"role": "bluezone", "responsibilities": responsibilities})
 
+    ## @brief Rejects placement recording a Simplx startup task that is still present.
     def test_startup_thread_must_be_absent_from_exchange_tasks(self):
         process_id = os.getpid()
         cpu = str(min(os.sched_getaffinity(0)))

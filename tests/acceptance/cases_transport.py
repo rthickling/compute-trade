@@ -1,3 +1,5 @@
+## @file
+# @brief Live cases for socket framing, output backpressure and worker responsibility.
 """Transport, admission, and observable order-path cases."""
 
 import itertools
@@ -15,16 +17,19 @@ SESSION = {"logical_access_id": 1, "partition_id": 1}
 OTHER = {"logical_access_id": 2, "partition_id": 1}
 
 
+## @brief Gets the completion event for a request on the given identity.
 def completed(exchange, cid, session=SESSION):
     return exchange.wait_for("command_complete", client_order_id=cid, **session)
 
 
+## @brief Requires a correlated Reject and returns its fields.
 def rejects(session, cid):
     message = session.reply(cid)
     assert message.template_id == wire.REJECT, message
     return message
 
 
+## @brief Requires a correlated Ack and checks the exchange Order ID.
 def acks(session, cid):
     message = session.reply(cid)
     assert message.template_id == wire.ACK, message
@@ -32,6 +37,7 @@ def acks(session, cid):
     return message
 
 
+## @brief Splits one request over writes and coalesces following frames to check stream framing.
 def case_fragmented_and_coalesced(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -57,6 +63,7 @@ def case_fragmented_and_coalesced(exchange):
     assert {row["remaining"] for row in exchange.snapshot()["orders"]} == {2, 3}
 
 
+## @brief Sends an invalid frame on one socket and verifies another connection still works.
 def case_invalid_framing_is_connection_local(exchange):
     exchange.subscribe()
     good = exchange.connect()
@@ -71,6 +78,7 @@ def case_invalid_framing_is_connection_local(exchange):
     acks(good, 104)
 
 
+## @brief Verifies that a valid frame reaches the matcher before a malformed header queued behind it.
 def case_malformed_suffix_follows_complete_frame(exchange):
     market = exchange.subscribe()
     client = exchange.connect()
@@ -84,6 +92,7 @@ def case_malformed_suffix_follows_complete_frame(exchange):
     assert added["order_id"] == removed["order_id"]
 
 
+## @brief Confirms that sending an application frame before Logon closes the connection.
 def case_logon_required(exchange):
     with exchange.raw_connection() as socket_without_logon:
         socket_without_logon.sendall(wire.new_order(105, "FIRM1", 1, wire.BUY, 100, 1))
@@ -97,6 +106,7 @@ def case_logon_required(exchange):
     assert exchange.snapshot()["orders"] == []
 
 
+## @brief Uses a one-entry replay ring and a byte gate to force partial writes and history reuse.
 def case_partial_output_retry(exchange):
     """Pending TCP bytes survive reuse of their ordinary replay slot."""
     exchange.subscribe()
@@ -124,6 +134,7 @@ def case_partial_output_retry(exchange):
     client.expect_quiet()
 
 
+## @brief Drops a connection mid-Ack and checks reconnect replays the entire original reply before the notice.
 def case_partial_ack_disconnect_replays_full_frame(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -151,6 +162,7 @@ def case_partial_ack_disconnect_replays_full_frame(exchange):
     assert acks(returning, 109).fields["sequence"] == notice.fields["sequence"] + 1
 
 
+## @brief Holds private output and checks that a full command FIFO stalls intake and resumes in order.
 def case_queue_full_and_reply_blocked(exchange):
     exchange.subscribe()
     first = exchange.connect()
@@ -180,6 +192,7 @@ def case_queue_full_and_reply_blocked(exchange):
     assert exchange.snapshot()["peak_command_queue_depth"] == 2
 
 
+## @brief Checks per-session and global limits and reuse after a live order is removed.
 def case_live_order_capacity(exchange):
     exchange.subscribe()
     first = exchange.connect()
@@ -210,6 +223,7 @@ def case_live_order_capacity(exchange):
     acks(third, 125)
 
 
+## @brief Fills the price level budget and checks existing levels remain usable.
 def case_price_capacity(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -228,6 +242,7 @@ def case_price_capacity(exchange):
     acks(client, 133)
 
 
+## @brief Exceeds the fill limit and verifies no maker changes or partial fills escape.
 def case_sweep_capacity_is_atomic(exchange):
     exchange.subscribe()
     seller, buyer = exchange.connect(), exchange.connect(access=2)
@@ -247,12 +262,14 @@ def case_sweep_capacity_is_atomic(exchange):
     assert len(completed(exchange, 143, OTHER)["fills"]) == 1
 
 
+## @brief Finds a unique worker for a diagnostic role.
 def worker_for(placement, role):
     matches = [row for row in placement["workers"] if row["role"] == role]
     assert len(matches) == 1, (role, matches)
     return matches[0]
 
 
+## @brief Checks that decode, apply and Ack encoding share the observed matcher thread and iteration.
 def same_iteration(command, worker):
     stages = command["stages"]
     assert stages["decode_started"] == stages["frame_complete"], stages
@@ -264,6 +281,7 @@ def same_iteration(command, worker):
     assert len({sample["iteration"] for sample in seen}) == 1, seen
 
 
+## @brief Submits a burst large enough to observe the bounded callback turn.
 def case_burst_yields_between_callback_turns(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -287,6 +305,7 @@ def case_burst_yields_between_callback_turns(exchange):
         assert all(len(list(turn)) <= limit for _, turn in itertools.groupby(turns)), turns
 
 
+## @brief Verifies actual decode, matching and reply stage observations across matcher and transport.
 def case_actual_simplx_iteration(exchange):
     exchange.subscribe()
     placement = exchange.control("placement")
@@ -341,6 +360,7 @@ def case_actual_simplx_iteration(exchange):
     assert blocked["event_index"] < delivered["event_index"]
 
 
+## @brief Checks symmetric private execution records, stable sequence and replay correlation.
 def case_private_fills_and_replay(exchange):
     exchange.subscribe()
     first = exchange.connect()
@@ -386,6 +406,7 @@ def case_private_fills_and_replay(exchange):
     assert [row["remaining"] for row in exchange.snapshot()["orders"]] == [1]
 
 
+## @brief Runs the recovery CLI against evicted history and checks its exit status and JSON report.
 def case_injector_reports_incomplete_recovery(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -418,6 +439,7 @@ def case_injector_reports_incomplete_recovery(exchange):
         ]), report
 
 
+## @brief Keeps one identity in recovery while other sessions continue matching.
 def case_replay_holds_history_while_other_sessions_trade(exchange):
     exchange.subscribe()
     seller = exchange.connect()
@@ -455,12 +477,14 @@ def case_replay_holds_history_while_other_sessions_trade(exchange):
     assert acks(returning, 194).fields["sequence"] == second.fields["sequence"] + 3
 
 
+## @brief Returns the package and core identifiers for a Linux logical CPU.
 def physical_core(cpu, sysfs="/sys/devices/system/cpu"):
     topology = Path(sysfs) / f"cpu{cpu}" / "topology"
     return ((topology / "physical_package_id").read_text().strip(),
             (topology / "core_id").read_text().strip())
 
 
+## @brief Checks worker placement and sender and receiver identities on a real market Event.
 def case_worker_placement_and_event_handoff(exchange):
     subscriber = exchange.subscribe()
     placement = exchange.control("placement")
@@ -500,6 +524,7 @@ def case_worker_placement_and_event_handoff(exchange):
 
 
 
+## @brief Compares the callback counter before and after submitting a publishable order.
 def case_publisher_encodes_only_when_an_event_arrives(exchange):
     """An idle publisher does not keep its callback armed."""
     subscriber = exchange.subscribe()
@@ -530,6 +555,7 @@ def case_publisher_encodes_only_when_an_event_arrives(exchange):
     acks(session, 170)
 
 
+## @brief Queues a crossing request behind a hold and compares its decode-time sample with the later trade sample.
 def case_execution_clock_is_sampled_after_the_match(exchange):
     """book_in_time stays at decode; the fill time is taken when the match commits."""
     exchange.subscribe()

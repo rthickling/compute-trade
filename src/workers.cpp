@@ -1,3 +1,6 @@
+/// @file
+/// @brief Simplx actors and storage handoffs for market data and disconnect notices.
+
 #include "compute_trade/workers.hpp"
 #include "compute_trade/matcher.hpp"
 #include "market_wire.hpp"
@@ -24,15 +27,23 @@ namespace {
 using tredzone::Actor;
 using Clock = std::chrono::steady_clock;
 
+/// @brief Scoped descriptor for the market listener or subscriber.
 class Socket {
 public:
+    /// @brief Adopts an optional descriptor.
     explicit Socket(int fd = -1) noexcept : fd_(fd) {}
+    /// @brief Closes an owned descriptor.
     ~Socket() { reset(); }
+    /// @brief Prevents shared ownership of the same market socket descriptor.
     Socket(const Socket &) = delete;
+    /// @brief Prevents assigning another market socket owner.
     Socket &operator=(const Socket &) = delete;
 
+    /// @return The borrowed descriptor.
     int get() const noexcept { return fd_; }
+    /// @return Whether this owner holds a descriptor.
     explicit operator bool() const noexcept { return fd_ >= 0; }
+    /// @brief Closes the current descriptor and adopts the supplied replacement.
     void reset(int fd = -1) noexcept {
         if (fd_ >= 0)
             ::close(fd_);
@@ -43,21 +54,25 @@ private:
     int fd_;
 };
 
+/// @brief Raises a named socket error with the current errno.
 [[noreturn]] void socket_error(const char *what) {
     throw std::system_error(errno, std::generic_category(), what);
 }
 
+/// @brief Tests errno for temporary unavailability or interruption.
 bool would_retry() noexcept {
     return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
 }
 
-// The matcher writes a slot while the publisher can read the adjacent slot.
+/// @brief Immutable typed update until TCP returns the slot's credit.
+/// @details Separate cache lines let the matcher write beside an update being read by the publisher.
 struct alignas(64) MarketSlot {
     MarketUpdate update;
     std::uint64_t command_sequence;
 };
 static_assert(sizeof(MarketSlot) == 64);
 
+/// @brief Projects a matcher change onto the Level 3 wire fields.
 MarketUpdate market_update(const BookChange &change) {
     const auto &order = change.order;
     MarketUpdate::Action action{};
@@ -70,6 +85,8 @@ MarketUpdate market_update(const BookChange &change) {
             order.price, action == MarketUpdate::Action::remove ? 0 : order.remaining, order.priority};
 }
 
+/// @brief Transfers the position and count of one command's market slots to the publisher.
+/// @details Thread and CPU IDs are used only for diagnostic handoff observations.
 struct MarketEvent : Actor::Event {
     std::uint64_t first;
     std::size_t count;
@@ -77,19 +94,24 @@ struct MarketEvent : Actor::Event {
     int sender_tid;
     int sender_cpu;
 
+    /// @brief Initializes a contiguous logical span of market slots and its command metadata.
     MarketEvent(std::uint64_t begin, std::size_t size, std::uint64_t command,
                 int thread, int cpu) noexcept
         : first(begin), count(size), command_sequence(command),
           sender_tid(thread), sender_cpu(cpu) {}
 };
 
+/// @brief Identifies a notice lane offered to BlueZone for copying.
 struct NoticeEvent : Actor::Event {
     std::size_t lane;
+    /// @brief Captures the reserved lane index.
     explicit NoticeEvent(std::size_t index) noexcept : lane(index) {}
 };
 
+/// @brief Handoff ownership state. The matcher offers and reclaims, BlueZone marks copied.
 enum class BatchPhase { free, offered, copied };
 
+/// @brief Preallocated batch storage retained until the matcher collects its copy completion.
 struct NoticeLane {
     std::vector<NoticeRecord> records;
     std::uint64_t id{};
@@ -97,19 +119,23 @@ struct NoticeLane {
     std::atomic<BatchPhase> phase{BatchPhase::free};
 };
 
+/// @brief BlueZone copy of one notice, made visible through its availability flag.
 struct RetainedNotice {
     NoticeRecord record{};
     std::atomic<bool> available{false};
 };
 
+/// @brief Publishes a worker's observed location at its first callback.
 struct WorkerThread {
     std::atomic<int> tid{-1};
     std::atomic<int> cpu{-1};
 
+    /// @brief Captures CPU before publishing the thread ID to readers.
     void identify() noexcept {
         cpu.store(::sched_getcpu(), std::memory_order_relaxed);
         tid.store(::gettid(), std::memory_order_release);
     }
+    /// @return The worker location tagged with the caller's role label.
     WorkerLocation location(std::string_view role) const noexcept {
         const auto thread = tid.load(std::memory_order_acquire);
         return {role, cpu.load(std::memory_order_relaxed), thread};
@@ -118,11 +144,13 @@ struct WorkerThread {
 
 } // namespace
 
+/// @brief Shared worker storage with atomic producer, encoder and sender frontiers.
 struct Workers::Impl {
     class Publisher;
     class Blue;
     class MarketTransport;
 
+    /// @brief Preallocates market and notice storage and validates positive capacities.
     explicit Impl(WorkersConfig value)
         : config(std::move(value)), market(config.market_capacity),
           encoded_market(config.market_capacity),
@@ -134,16 +162,17 @@ struct Workers::Impl {
         collected.reserve(lanes.size());
     }
 
+    /// @brief Forwards a diagnostic JSON object to the configured sink when enabled.
     void log(std::string_view event, std::string fields) const {
         if (config.diagnostic)
             config.diagnostic(event, std::move(fields));
     }
 
     WorkersConfig config;
-    std::vector<MarketSlot> market;
-    std::vector<market_wire::UpdateFrame> encoded_market;
-    std::vector<NoticeLane> lanes;
-    std::vector<RetainedNotice> retained;
+    std::vector<MarketSlot> market; ///< Matcher-written order deltas keyed by ring position.
+    std::vector<market_wire::UpdateFrame> encoded_market; ///< Publisher-written frames at the same positions.
+    std::vector<NoticeLane> lanes; ///< Reusable batches offered by the matcher to BlueZone.
+    std::vector<RetainedNotice> retained; ///< Independent copies kept after a lane is released.
     std::vector<std::uint64_t> collected;
     Actor::ActorId publisher_id;
     Actor::ActorId blue_id;
@@ -153,25 +182,26 @@ struct Workers::Impl {
     std::atomic<bool> market_ready{false};
     std::atomic<bool> market_broken{false};
     std::atomic<bool> notice_copy{true};
-    // Market transport returns credits after the full frame goes out. The matcher advances production, and
-    // BlueZone reads the command count independently of publication.
-    alignas(64) std::atomic<std::uint64_t> market_read{};
-    alignas(64) std::atomic<std::uint64_t> market_published{};
-    alignas(64) std::atomic<std::uint64_t> market_encoded{};
+    alignas(64) std::atomic<std::uint64_t> market_read{}; ///< Slots retired by BlueZone after complete sends.
+    alignas(64) std::atomic<std::uint64_t> market_published{}; ///< Typed slots published by the matcher.
+    alignas(64) std::atomic<std::uint64_t> market_encoded{}; ///< Encoded slots published by the publisher.
     alignas(64) std::atomic<std::uint64_t> completed{};
     alignas(64) std::atomic<std::uint64_t> sampled_completed{};
     std::atomic<std::uint64_t> copied_notices{};
     std::atomic<std::uint64_t> publisher_callbacks{};
 };
 
+/// @brief Event-driven publisher actor that encodes market slots on the second worker.
 class Workers::Impl::Publisher : public Actor, public Actor::Callback {
 public:
+    /// @brief Registers the market Event handler and schedules the placement callback.
     explicit Publisher(Impl *state) : state_(*state) {
         state_.publisher_id = getActorId();
         registerEventHandler<MarketEvent>(*this);
         registerCallback(*this);
     }
 
+    /// @brief Extends the contiguous notified frontier and arms the encoding callback.
     void onEvent(const MarketEvent &event) {
         if (event.first != event_tail_)
             throw std::logic_error("market Event out of sequence");
@@ -188,6 +218,9 @@ public:
         }
     }
 
+    /// @brief Encodes up to 32 notified and published slots, then releases the encoded frontier.
+    /// @details The publisher leaves its callback unarmed between batches. It re-arms itself while an
+    /// Event's range still has work after the current turn.
     void onCallback() noexcept {
         if (state_.config.diagnostic)
             state_.publisher_callbacks.fetch_add(1, std::memory_order_relaxed);
@@ -221,13 +254,15 @@ public:
 
 private:
     Impl &state_;
-    std::uint64_t encoded_{};
-    std::uint64_t event_tail_{};
+    std::uint64_t encoded_{}; ///< Number of frames encoded so far.
+    std::uint64_t event_tail_{}; ///< Exclusive logical end of all received market Event ranges.
     bool identified_{};
 };
 
+/// @brief BlueZone actor for the single-subscriber market data TCP stream.
 class Workers::Impl::MarketTransport : public Actor, public Actor::Callback {
 public:
+    /// @brief Opens the nonblocking market listener and publishes its actual port.
     explicit MarketTransport(Impl *state) : state_(*state) {
         listener_.reset(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
         if (!listener_)
@@ -252,6 +287,7 @@ public:
         registerCallback(*this);
     }
 
+    /// @brief Advances the subscriber handshake or drains market data in a bounded turn.
     void onCallback() noexcept {
         if (!state_.market_broken.load(std::memory_order_relaxed)) {
             if (!ready_)
@@ -265,6 +301,7 @@ public:
 private:
     static constexpr std::size_t max_send_frames = 32;
 
+    /// @brief Discards an unfinished client so another subscriber can connect.
     void reset_handshake() noexcept {
         client_.reset();
         input_size_ = 0;
@@ -272,6 +309,8 @@ private:
         subscribed_ = false;
     }
 
+    /// @brief Accepts and validates the exact Subscribe frame, allowing partial I/O.
+    /// @details Market credits become visible only after the complete Ready frame is sent.
     void subscribe() noexcept {
         if (!client_) {
             client_.reset(::accept4(listener_.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
@@ -315,6 +354,8 @@ private:
         state_.market_ready.store(true, std::memory_order_release);
     }
 
+    /// @brief Advances a partial write of the initial Ready frame.
+    /// @return True once all bytes have been sent.
     bool send_ready() noexcept {
         closed_ = false;
         const auto frame = std::span(market_wire::ready).subspan(sent_);
@@ -331,6 +372,9 @@ private:
         return false;
     }
 
+    /// @brief Sends up to the batch limit with scatter/gather I/O.
+    /// @details The first buffer resumes at the previous partial-write offset. Credits
+    /// return only for whole frames. A terminal error or sustained stall breaks the feed.
     void drain_updates() noexcept {
         const auto visible = state_.market_encoded.load(std::memory_order_acquire);
         if (read_ == visible)
@@ -382,8 +426,8 @@ private:
     Socket client_;
     std::array<std::byte, market_wire::subscribe.size()> input_{};
     std::size_t input_size_{};
-    std::size_t sent_{};
-    std::uint64_t read_{};
+    std::size_t sent_{}; ///< Partial bytes sent from Ready or the current market frame.
+    std::uint64_t read_{}; ///< Number of market updates sent in full.
     Clock::time_point handshake_started_{};
     std::optional<Clock::time_point> blocked_since_;
     bool ready_{};
@@ -391,14 +435,17 @@ private:
     bool closed_{};
 };
 
+/// @brief BlueZone actor that copies disconnect notices and samples matcher completions.
 class Workers::Impl::Blue : public Actor, public Actor::Callback {
 public:
+    /// @brief Preallocates its Event queue and registers for notice handoffs.
     explicit Blue(Impl *state) : state_(*state), pending_(state_.lanes.size()) {
         state_.blue_id = getActorId();
         registerEventHandler<NoticeEvent>(*this);
         registerCallback(*this);
     }
 
+    /// @brief Enqueues an offered lane. An outstanding lane corresponds to one pending Event.
     void onEvent(const NoticeEvent &event) {
         // Every pending Event owns a distinct lane until its copy completes.
         if (pending_count_ == pending_.size())
@@ -410,6 +457,7 @@ public:
         ++pending_count_;
     }
 
+    /// @brief Copies up to eight batches per turn when enabled and periodically samples command totals.
     void onCallback() noexcept {
         if (!identified_) {
             state_.blue_thread.identify();
@@ -428,6 +476,7 @@ public:
     }
 
 private:
+    /// @brief Copies records into retained storage before releasing the lane to the matcher.
     void copy_batch() noexcept {
         auto &lane = state_.lanes[pending_[head_]];
         for (std::size_t item = 0; item < lane.size; ++item) {

@@ -1,3 +1,7 @@
+## @file
+# @brief Builds the exchange, command-line tools and CTest suites.
+# @see README.md for the supported toolchain and preset commands.
+
 cmake_minimum_required(VERSION 3.28)
 project(ComputeTrade VERSION 0.1.0 LANGUAGES CXX)
 
@@ -5,7 +9,8 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "This initial Simplx/TCP implementation targets Linux")
 endif()
 
-# Match the Simplx fork's C++26 baseline, including CMake 3.28's missing flag mappings.
+## @brief Probe for a compiler spelling of C++26 before configuring Simplx.
+# CMake 3.28 may lack that mapping even when the compiler supports the mode.
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -42,13 +47,14 @@ set(SIMPLX_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../simplx" CACHE PATH
 if(NOT EXISTS "${SIMPLX_SOURCE_DIR}/include/simplx.h" OR NOT EXISTS "${SIMPLX_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "Simplx checkout missing. Clone github.com/rthickling/simplx beside this project, or set SIMPLX_SOURCE_DIR.")
 endif()
-# Build the dependency's engine without its tutorials, tests, or Google Test submodule.
+## @brief Add the local Simplx engine without configuring its standalone tests and tutorials.
 set(compute_trade_testing ${BUILD_TESTING})
 set(BUILD_TESTING OFF)
 set(SIMPLX_BUILD_TUTORIALS OFF CACHE BOOL "Build Simplx tutorials" FORCE)
 add_subdirectory("${SIMPLX_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/simplx" EXCLUDE_FROM_ALL)
 set(BUILD_TESTING ${compute_trade_testing})
 
+## @brief Share project headers and compiler diagnostics across C++ targets.
 add_library(compute_trade_headers INTERFACE)
 target_include_directories(compute_trade_headers INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_options(compute_trade_headers INTERFACE -Wall -Wextra -Wpedantic -Werror)
@@ -56,15 +62,18 @@ target_compile_options(compute_trade_headers INTERFACE -Wall -Wextra -Wpedantic 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(JSON_C REQUIRED IMPORTED_TARGET json-c)
 
+## @brief Link the exchange CLI to the actor implementation and its internal dependencies.
 add_library(compute_trade_exchange STATIC src/app.cpp src/order_transport.cpp src/workers.cpp)
 target_link_libraries(compute_trade_exchange PUBLIC compute_trade_headers PRIVATE engine PkgConfig::JSON_C)
 
 add_executable(ct_exchange src/main.cpp)
 target_link_libraries(ct_exchange PRIVATE compute_trade_exchange)
 
+## @brief Build the positive control used to verify fresh Event backing allocation measurements.
 add_executable(ct_event_page_probe tools/event_page_positive_control.cpp)
 target_link_libraries(ct_event_page_probe PRIVATE compute_trade_headers engine)
 
+## @brief Give the debug-symbol probe stable machine addresses and route malloc through its wrapper.
 option(COMPUTE_TRADE_EVENT_PAGE_PROBE "Capture Simplx Event backing allocations" OFF)
 if(COMPUTE_TRADE_EVENT_PAGE_PROBE)
     if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR NOT CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo"
@@ -77,12 +86,14 @@ if(COMPUTE_TRADE_EVENT_PAGE_PROBE)
     endforeach()
 endif()
 
+## @brief Build the TCP injector and the separate in-process matcher benchmark.
 add_executable(ct_injector src/injector.cpp)
 target_link_libraries(ct_injector PRIVATE compute_trade_headers PkgConfig::JSON_C)
 
 add_executable(ct_matcher_bench src/matcher_bench.cpp)
 target_link_libraries(ct_matcher_bench PRIVATE compute_trade_headers engine)
 
+## @brief Register portable unit and integration tests and the host-dependent isolation check.
 if(BUILD_TESTING)
     add_executable(matcher_test tests/matcher_test.cpp)
     target_link_libraries(matcher_test PRIVATE compute_trade_headers)
@@ -115,6 +126,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tests"
         LABELS framework TIMEOUT 30)
 
+    ## @brief Register serial groups that drive a fresh live exchange for each case.
     if(COMPUTE_TRADE_ACCEPTANCE_LIVE)
         foreach(group IN ITEMS book flow transport)
             add_test(NAME acceptance_${group} COMMAND "${Python3_EXECUTABLE}"

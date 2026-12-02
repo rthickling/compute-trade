@@ -1,3 +1,5 @@
+## @file
+# @brief Independent Optiq v354 fixture codec for the [order-entry contract](../../docs/architecture.md#tcp-contract).
 """Independent packet oracle for the supported Optiq Cash OEG SBE messages.
 
 Layouts use the public Euronext v354 OEG XML (schema 0, little endian) and
@@ -45,6 +47,7 @@ HEADER = struct.Struct("<HHHHH")
 GROUP_HEADER = struct.Struct("<BB")
 
 
+## @brief Decoded template, named fixed fields and raw optional group entries.
 @dataclass(frozen=True)
 class Message:
     template_id: int
@@ -52,6 +55,7 @@ class Message:
     groups: tuple[tuple[bytes, ...], ...] = ()
 
 
+## @brief Expected fixed struct, field names and repeating group widths for one template.
 @dataclass(frozen=True)
 class Layout:
     fixed: struct.Struct
@@ -143,12 +147,14 @@ _LAYOUTS = {
 }
 
 
+## @brief Prefixes bytes with the inclusive length and four little-endian SBE header fields.
 def packet(template_id, block, groups=b"", *, schema_id=SCHEMA_ID, version=VERSION):
     """Build a frame without interpreting the supplied payload bytes."""
     length = HEADER.size + len(block) + len(groups)
     return HEADER.pack(length, len(block), template_id, schema_id, version) + block + groups
 
 
+## @brief Consumes each expected group and validates its block length, count and bounds.
 def _read_groups(frame, offset, group_lengths):
     groups = []
     for index, expected_length in enumerate(group_lengths):
@@ -169,6 +175,7 @@ def _read_groups(frame, offset, group_lengths):
     return tuple(groups)
 
 
+## @brief Returns the decoded fixed fields and groups, with exact schema, version and size checks.
 def decode_frame(data):
     """Decode exactly one v354 frame, checking all block and group boundaries."""
     if len(data) < HEADER.size:
@@ -196,12 +203,14 @@ def decode_frame(data):
     return Message(template_id, fields, groups)
 
 
+## @brief Packs a supported request's fixed block followed by its empty optional group headers.
 def _encode_request(template, *values):
     layout = _LAYOUTS[template]
     groups = b"".join(GROUP_HEADER.pack(length, 0) for length in layout.group_lengths)
     return packet(template, layout.fixed.pack(*values), groups)
 
 
+## @brief Encodes and pads a nonempty, one- to eight-byte ASCII firm name.
 def _firm(firm):
     value = firm.encode("ascii")
     if not 1 <= len(value) <= 8 or b"\0" in value:
@@ -209,11 +218,13 @@ def _firm(firm):
     return value
 
 
+## @brief Encodes the identity and last processed outbound sequence for session startup or replay.
 def logon(logical_access_id, partition_id, last_sequence=0):
     # No fictional software vendor. Set the queueing indicator to queue.
     return _encode_request(LOGON, logical_access_id, partition_id, last_sequence, b"", 1)
 
 
+## @brief Builds a lit limit order and exposes selected wire fields for negative cases.
 def new_order(client_order_id, firm, instrument, side, price, quantity, *, sequence=1,
               order_type=LIMIT, time_in_force=0, execution_instruction=0):
     return _encode_request(
@@ -224,6 +235,7 @@ def new_order(client_order_id, firm, instrument, side, price, quantity, *, seque
     )
 
 
+## @brief Encodes a cancellation with numeric nulls for absent target IDs.
 def cancel(client_order_id, firm, instrument, side, order_id, *,
            original_client_order_id=None, sequence=1, order_type=LIMIT):
     return _encode_request(
@@ -234,6 +246,7 @@ def cancel(client_order_id, firm, instrument, side, order_id, *,
     )
 
 
+## @brief Encodes a total-size amendment with numeric nulls for absent target IDs.
 def replace(client_order_id, firm, instrument, side, order_id, price, quantity, *,
             original_client_order_id=None, sequence=1, order_type=LIMIT, time_in_force=0):
     return _encode_request(

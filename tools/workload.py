@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file
+# @brief Calibration and trace generator for the [workload guide](../docs/workloads.md).
 """Summarise the published AAPL LOBSTER sample and generate synthetic traces."""
 
 import argparse
@@ -28,6 +30,7 @@ FIRM = "FIRM1"
 BUY, SELL = reference.BUY, reference.SELL
 
 
+## @brief Computes nearest-rank percentiles for a nonempty collection or returns an empty mapping.
 def quantiles(values):
     items = sorted(values)
     if not items:
@@ -38,6 +41,7 @@ def quantiles(values):
     }
 
 
+## @brief Opens the unique archive member with the expected suffix as ASCII text.
 def csv_member(archive, suffix):
     names = [name for name in archive.namelist() if name.endswith(suffix)]
     if len(names) != 1:
@@ -45,6 +49,8 @@ def csv_member(archive, suffix):
     return io.TextIOWrapper(archive.open(names[0]), encoding="ascii", newline="")
 
 
+## @brief Pairs LOBSTER event and depth rows in the calibration window and reports flow and liquidity distributions.
+# @details Counts adds, partial cancels and deletes in fixed time buckets, including empty buckets. Encodes nonzero midpoint moves in twice the source price units.
 def summarize(path):
     event_count = Counter()
     requests_per_second = Counter()
@@ -130,6 +136,7 @@ def summarize(path):
     }
 
 
+## @brief Describes displayed order counts, occupied prices and price range per side.
 def book_summary(book):
     rows = {}
     for side in (BUY, SELL):
@@ -142,7 +149,9 @@ def book_summary(book):
     return rows
 
 
+## @brief Builds one seeded input trace and its expected observations using the independent exchange oracle.
 class Trace:
+    ## @brief Starts both sides with the same five-price geometry, scaling only posted quantity.
     def __init__(self, units, spread, scale, rate, burst, seed):
         self.book = reference.ReferenceExchange({1: [FIRM]}, [1])
         self.starting = []
@@ -166,6 +175,8 @@ class Trace:
                         "price": price, "quantity": quantity,
                     })
 
+    ## @brief Schedules a command, runs it through the oracle and records resulting fills and near-best depth.
+    # @return The oracle's ID for the order addressed or created by the command.
     def command(self, phase, operation, side, price=None, quantity=None, target=None):
         index = len(self.commands)
         # Natural bursts in the observed trace motivate a small group at each
@@ -210,6 +221,7 @@ class Trace:
         })
         return result.order.id
 
+    ## @brief Generates seeded add/reduce/cancel cycles and periodic small crossings with replenishment.
     def quiet(self, rounds, *, phase="quiet", stable_orders=False):
         for index in range(rounds):
             side = self.rng.choice((BUY, SELL))
@@ -229,6 +241,7 @@ class Trace:
                 else:
                     self.command(phase, "new", maker.side, maker.price, 1)
 
+    ## @brief Returns the frozen starting book, ordered requests and corresponding oracle observations.
     def result(self):
         return {
             "seed": self.seed, "instrument": 1, "initial_book": self.starting,
@@ -237,6 +250,7 @@ class Trace:
         }
 
 
+## @brief Produces thin and deep quiet and shock scenarios using common cadence, prices and shock pressure.
 def generate(summary, rounds, seed, shock_count, shock_size, rate_override, burst_override,
              duration=None):
     units = max(3, min(20, summary["add_shares"]["50"] // 20))
@@ -282,6 +296,7 @@ def generate(summary, rounds, seed, shock_count, shock_size, rate_override, burs
     return result
 
 
+## @brief Writes either a calibration summary or generated and validated trace JSON.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)

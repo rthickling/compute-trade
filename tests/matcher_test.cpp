@@ -1,3 +1,6 @@
+/// @file
+/// @brief Direct matcher tests for capacity, booking and allocation rollback.
+
 #include "compute_trade/matcher.hpp"
 
 #include <array>
@@ -14,17 +17,20 @@ using namespace compute_trade;
 constexpr std::array<char, 8> firm{'F', '1'};
 constexpr std::array<char, 8> other_firm{'F', '2'};
 
+/// @brief Fails the case with the original assertion line and expression.
 #define CHECK(condition)                                                        \
   do {                                                                          \
     if (!(condition))                                                           \
       throw std::runtime_error("line " + std::to_string(__LINE__) + ": " #condition); \
   } while (false)
 
+/// @brief Builds a standard limit-order command for the fixture.
 MatchCommand make_order(std::size_t session, Side side, std::int64_t price,
                         std::uint64_t quantity) {
   return {MatchKind::New, session, firm, 1, side, price, quantity};
 }
 
+/// @brief Executes a command expected to succeed and returns its exchange ID.
 template <class Book>
 std::uint64_t execute(Book &book, MatchPlan &plan, const MatchCommand &order) {
   book.prepare(order, plan);
@@ -33,6 +39,7 @@ std::uint64_t execute(Book &book, MatchPlan &plan, const MatchCommand &order) {
   return plan.result.order_id;
 }
 
+/// @brief Verifies that exceeding the maker-fill limit leaves the entire book intact.
 void rejecting_an_oversized_sweep_avoids_partial_execution() {
   Matcher book({1}, 2, {.matching_max_fills = 1});
   auto plan = book.make_plan();
@@ -50,6 +57,7 @@ void rejecting_an_oversized_sweep_avoids_partial_execution() {
   CHECK(plan.fills[0].maker.order_id == first);
 }
 
+/// @brief Checks ordered maker/taker records, execution quantities and leaves within a sweep.
 void fills_keep_each_execution_quantity_and_party() {
   Matcher book({2}, 3, {});
   auto plan = book.make_plan();
@@ -103,6 +111,7 @@ void fills_keep_each_execution_quantity_and_party() {
   CHECK(moved[0].price == 103 && moved[0].priority > resting[0].priority);
 }
 
+/// @brief Verifies admission using capacity that this same sweep releases.
 void a_cross_reuses_capacity_from_removed_makers() {
   Matcher book({1}, 2,
                {.live_orders_total = 1, .live_orders_per_session = 1,
@@ -128,6 +137,7 @@ void a_cross_reuses_capacity_from_removed_makers() {
   CHECK(book.snapshot().empty());
 }
 
+/// @brief Verifies that reprice keeps the original ID, owner and notice reservation.
 void a_reprice_uses_the_origin_reservation() {
   Matcher book({1}, 2, {.active_prices = 1});
   auto plan = book.make_plan();
@@ -156,6 +166,7 @@ void a_reprice_uses_the_origin_reservation() {
   CHECK(book.snapshot().empty());
 }
 
+/// @brief Checks disconnect ordering and scope after fills and amendments.
 void disconnect_keeps_origin_id_order_after_fills_and_amendments() {
   Matcher book({1}, 2, {});
   auto plan = book.make_plan();
@@ -197,21 +208,27 @@ void disconnect_keeps_origin_id_order_after_fills_and_amendments() {
   CHECK(book.snapshot().size() == 2);
 }
 
+/// @brief Shared count of remaining successful allocation calls for a failure injection.
 struct AllocationBudget {
   std::optional<std::size_t> remaining;
 };
 
+/// @brief Rebindable allocator that can fail selected staged allocations.
 template <class T> struct TestAllocator {
   using value_type = T;
   AllocationBudget *budget;
+  /// @brief Binds this allocator to the test's shared allocation budget.
   explicit TestAllocator(AllocationBudget &allocation_budget)
       : budget(&allocation_budget) {}
+  /// @brief Shares the budget when rebinding to a different node type.
   template <class U>
   TestAllocator(const TestAllocator<U> &other) : budget(other.budget) {}
+  /// @brief Tests whether both allocators refer to the same injection budget.
   template <class U>
   bool operator==(const TestAllocator<U> &other) const {
     return budget == other.budget;
   }
+  /// @brief Uses the standard allocator after consuming one unit of any active test budget.
   T *allocate(std::size_t count) {
     if (auto &remaining = budget->remaining; remaining) {
       if (*remaining == 0)
@@ -220,12 +237,14 @@ template <class T> struct TestAllocator {
     }
     return std::allocator<T>{}.allocate(count);
   }
+  /// @brief Frees storage using the standard allocator for this node type.
   void deallocate(T *pointer, std::size_t count) noexcept {
     std::allocator<T>{}.deallocate(pointer, count);
   }
 };
 
 
+/// @brief Checks that partial fills update the maker's executed and remaining units in place.
 void partial_fill_changes_remaining_and_executed_only() {
   Matcher book({1}, 2, {});
   auto plan = book.make_plan();
@@ -257,6 +276,7 @@ void partial_fill_changes_remaining_and_executed_only() {
   CHECK(reduced.firm == before.firm && reduced.session == before.session);
 }
 
+/// @brief Injects allocation failure and checks that staged insertion has no effect on the book.
 void failed_staging_leaves_makers_and_index_intact() {
   // Opening a new level needs a level node, a resting order node, and an
   // index node. Trigger failure at each allocation before the match commits.
@@ -294,6 +314,7 @@ void failed_staging_leaves_makers_and_index_intact() {
 }
 } // namespace
 
+/// @brief Executes the matcher unit cases with failures reported to CTest.
 int main() {
   try {
     rejecting_an_oversized_sweep_avoids_partial_execution();

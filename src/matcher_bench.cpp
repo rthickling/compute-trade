@@ -1,3 +1,6 @@
+/// @file
+/// @brief Matcher and allocator measurement executable.
+
 #include "compute_trade/matcher.hpp"
 
 #include <simplx.h>
@@ -25,8 +28,10 @@ namespace {
 using namespace compute_trade;
 using Clock = std::chrono::steady_clock;
 
+/// @brief Selects the timed operation described in the [benchmark guide](../docs/matcher-benchmark.md).
 enum class Mode { Match, Prepare, Recycle };
 
+/// @brief Validated benchmark workload, allocator and pinned CPU.
 struct Settings {
   bool actor_allocator{};
   unsigned cpu{};
@@ -37,6 +42,7 @@ struct Settings {
   Mode mode{};
 };
 
+/// @brief Ordered fill fields retained so paired runs can compare identical matching work.
 struct Trade {
   std::uint64_t maker_order_id;
   std::uint64_t taker_order_id;
@@ -44,6 +50,7 @@ struct Trade {
   std::uint64_t quantity;
 };
 
+/// @brief Aggregate visit and update counts plus the ordered fills.
 struct Work {
   std::uint64_t maker_visits{};
   std::uint64_t price_visits{};
@@ -51,17 +58,20 @@ struct Work {
   std::vector<Trade> fills;
 };
 
+/// @brief Raw timer samples, measured clock overhead and verified work.
 struct Result {
   std::vector<std::uint64_t> samples_ns;
   std::uint64_t overhead_ns{};
   Work work;
 };
 
+/// @return The steady-clock interval in nanoseconds.
 std::uint64_t elapsed(Clock::time_point begin, Clock::time_point end) {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin)
       .count();
 }
 
+/// @brief Measures the median cost of two adjacent steady-clock reads.
 std::uint64_t timer_overhead() {
   std::array<std::uint64_t, 1001> values{};
   for (auto &value : values) {
@@ -72,6 +82,7 @@ std::uint64_t timer_overhead() {
   return values[values.size() / 2];
 }
 
+/// @brief Parses a whole decimal benchmark setting.
 unsigned number(std::string_view text) {
   unsigned value{};
   const auto [end, error] =
@@ -81,6 +92,7 @@ unsigned number(std::string_view text) {
   return value;
 }
 
+/// @return The CLI and JSON spelling of a benchmark mode.
 std::string_view mode_name(Mode mode) {
   switch (mode) {
   case Mode::Match:
@@ -93,6 +105,7 @@ std::string_view mode_name(Mode mode) {
   throw std::logic_error("unknown benchmark mode");
 }
 
+/// @brief Validates arguments, CPU affinity and bounded workload size.
 Settings arguments(int argc, char **argv) {
   const std::string_view allocator(argv[1]);
   if (allocator != "actor" && allocator != "system")
@@ -137,6 +150,7 @@ Settings arguments(int argc, char **argv) {
   return settings;
 }
 
+/// @brief Prepares and commits a benchmark command, treating any rejection as a fixture failure.
 template <class Book>
 void apply(Book &book, const MatchCommand &command, MatchPlan &plan) {
   book.prepare(command, plan);
@@ -145,12 +159,14 @@ void apply(Book &book, const MatchCommand &command, MatchPlan &plan) {
   book.commit(plan);
 }
 
+/// @brief Work counters for one sample sweep or preparation.
 struct Sweep {
   std::uint64_t maker_visits{};
   std::uint64_t price_visits{};
   std::uint64_t updates{};
 };
 
+/// @brief Checks the fixed fill count and optionally records the ordered fills.
 void record_fills(const MatchPlan &plan, std::size_t expected,
                   std::span<Trade> output) {
   if (plan.fills.size() != expected)
@@ -164,8 +180,7 @@ void record_fills(const MatchPlan &plan, std::size_t expected,
   });
 }
 
-// One resting ask FIFO is rotated throughout the run. Each buy consumes the
-// same number of makers at the same price, then new sells restore the depth.
+/// @brief Consumes a fixed number of orders and restores depth at the same ask price.
 template <class Book>
 Sweep sweep(Book &book, const MatchCommand &take, const MatchCommand &restore,
             MatchPlan &plan, std::span<Trade> output) {
@@ -180,6 +195,9 @@ Sweep sweep(Book &book, const MatchCommand &take, const MatchCommand &restore,
   return counts;
 }
 
+/// @brief Times repeated groups of sweeps using preallocated temporary output.
+/// @details Collects counts and copies the per-sample fill buffer into the full
+/// result after stopping the sample timer.
 template <class WorkSweep>
 void matching_samples(const Settings &settings, Result &result, WorkSweep &&run) {
   result.overhead_ns = timer_overhead();
@@ -208,6 +226,7 @@ void matching_samples(const Settings &settings, Result &result, WorkSweep &&run)
   }
 }
 
+/// @brief Warms a separate book, then measures execution and replenishment on one price FIFO.
 template <class Allocator>
 void measure_match(const Settings &settings, const Allocator &allocator,
                    Result &result) {
@@ -239,9 +258,9 @@ void measure_match(const Settings &settings, const Allocator &allocator,
   });
 }
 
-// Rotate through prebuilt one-price instrument groups. Each preparation sees
-// the same number of live makers. All book nodes and output storage are
-// allocated before timing, and no commits or reclamation run during timing.
+/// @brief Measures preparation over prebuilt one-price instrument groups.
+/// @details Rotates groups with the same maker count, with no commit or reclamation
+/// in the timed region. Verifies the fixed fill order after measuring.
 template <class Allocator>
 void measure_prepare(const Settings &settings, const Allocator &allocator,
                      Result &result) {
@@ -288,8 +307,9 @@ void measure_prepare(const Settings &settings, const Allocator &allocator,
   }
 }
 
-// Keep the production FIFO node type, but remove matching and order indexes
-// from the timed interval. Validate the actual removed ID sequence off-clock.
+/// @brief Measures allocation and recycling of the production list-node type in isolation.
+/// @details The timed operation removes the front node and appends a new one.
+/// Matcher indexes are absent and removed IDs are verified off-clock.
 template <class Allocator>
 void measure_recycle(const Settings &settings, const Allocator &allocator,
                      Result &result) {
@@ -335,6 +355,7 @@ void measure_recycle(const Settings &settings, const Allocator &allocator,
   }
 }
 
+/// @brief Runs the selected isolated matcher workload using the supplied allocator.
 template <class Allocator>
 void measure(const Settings &settings, const Allocator &allocator,
              Result &result) {
@@ -348,14 +369,17 @@ void measure(const Settings &settings, const Allocator &allocator,
   }
 }
 
+/// @brief Inputs and completion channels borrowed during benchmark actor construction.
 struct ActorInput {
   const Settings &settings;
   Result &result;
   std::exception_ptr &error;
 };
 
+/// @brief Executes either allocator variant within the same Simplx pinned startup context.
 class BenchmarkActor : public tredzone::Actor {
 public:
+  /// @brief Verifies the executing CPU and records results or an exception for the caller.
   explicit BenchmarkActor(const ActorInput &input) {
     try {
       if (sched_getcpu() != static_cast<int>(input.settings.cpu))
@@ -371,6 +395,7 @@ public:
   }
 };
 
+/// @brief Writes machine-readable raw samples, mode-specific work counts and ordered fills.
 void report(const Settings &settings, const Result &result) {
   const auto total_sweeps =
       std::uint64_t{settings.samples} * settings.sweeps_per_sample;
@@ -417,6 +442,7 @@ void report(const Settings &settings, const Result &result) {
 }
 } // namespace
 
+/// @brief Runs the pinned benchmark actor and prints JSON once it has produced samples.
 int main(int argc, char **argv) {
   if (argc != 7 && argc != 8) {
     std::cerr << "usage: ct_matcher_bench actor|system CPU LIVE_ORDERS FILLS_PER_SWEEP "

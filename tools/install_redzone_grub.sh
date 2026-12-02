@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Install a GRUB menu entry for RedZone isolation (docs/redzone.md).
-# CPU IDs come from tools/redzone_layout.py so the entry tracks this host.
-# Does not change the default boot entry.
+## @file
+# @brief Install a selectable RedZone GRUB entry from the host's CPU layout.
+# @see ../docs/redzone.md for boot preparation and rollback.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# Re-run as root before preparing the system-wide GRUB entry.
 if [[ $(id -u) -ne 0 ]]; then
   exec sudo -- "$0" "$@"
 fi
@@ -15,6 +16,8 @@ PUBLISHER=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["publisher"]
 BLUE=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["blue"])' <<<"$LAYOUT_JSON")
 HK=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["housekeeping_boot_list"])' <<<"$LAYOUT_JSON")
 
+# The installed generator resolves the kernel, its initrd and the root UUID
+# when update-grub runs. CPU selections are fixed at install time.
 install -m 0755 /dev/stdin /etc/grub.d/42_redzone <<GRUB
 #!/bin/sh
 set -e
@@ -54,6 +57,7 @@ menuentry 'Ubuntu, with Linux \${version} (Compute Trade RedZone)' --class ubunt
 MENU
 GRUB
 
+# Expose the selection menu with a five-second timeout. Preserve GRUB_DEFAULT.
 if [[ -f /etc/default/grub ]]; then
   sed -i \
     -e 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/' \

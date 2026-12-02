@@ -1,3 +1,6 @@
+/// @file
+/// @brief Linux socket ownership and listener setup shared by exchange actors.
+
 #pragma once
 
 #include <arpa/inet.h>
@@ -16,12 +19,17 @@
 
 namespace compute_trade::app_io {
 
+/// @brief Move-only descriptor owner for nonblocking exchange sockets.
 class Socket {
   int fd_{-1};
 public:
+  /// @brief Constructs an empty owner.
   Socket() = default;
+  /// @brief Adopts an open descriptor or the negative empty sentinel.
   explicit Socket(int fd) : fd_(fd) {}
+  /// @brief Transfers ownership, leaving the source empty.
   Socket(Socket &&other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+  /// @brief Closes the current descriptor and transfers ownership from the source.
   Socket &operator=(Socket &&other) noexcept {
     if (this != &other) {
       reset();
@@ -29,21 +37,31 @@ public:
     }
     return *this;
   }
+  /// @brief Closes the descriptor if owned.
   ~Socket() { reset(); }
+  /// @return The borrowed descriptor, or a negative value for an empty owner.
   int get() const { return fd_; }
+  /// @return Whether this owner has a descriptor.
   explicit operator bool() const { return fd_ >= 0; }
+  /// @brief Closes and relinquishes the owned descriptor.
   void reset() {
     if (*this)
       ::close(std::exchange(fd_, -1));
   }
 };
 
+/// @brief Checks errno immediately after an interrupted or unavailable I/O operation.
 inline bool retryable() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 
+/// @brief Throws with the current errno and the name of the failed socket operation.
 [[noreturn]] inline void socket_error(const char *operation) {
   throw std::system_error(errno, std::generic_category(), operation);
 }
 
+/// @brief Opens a reusable, nonblocking IPv4 TCP listener.
+/// @param ip Numeric IPv4 bind address.
+/// @param requested_port Requested port, or zero for automatic assignment.
+/// @param[out] port Actual port chosen by the kernel.
 inline Socket listener(const std::string &ip, std::uint16_t requested_port,
                        std::uint16_t &port) {
   Socket fd(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
@@ -68,6 +86,8 @@ inline Socket listener(const std::string &ip, std::uint16_t requested_port,
   return fd;
 }
 
+/// @brief Accepts one nonblocking connection and enables TCP_NODELAY for TCP peers.
+/// @return An empty owner for retryable accept failures or aborted peer handshakes.
 inline Socket accept(Socket &listener, bool tcp = true) {
   Socket fd(::accept4(listener.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
   if (!fd && !retryable() && errno != ECONNABORTED)
@@ -78,10 +98,12 @@ inline Socket accept(Socket &listener, bool tcp = true) {
   return fd;
 }
 
+/// @brief Owns the optional local control listener and its filesystem socket name.
 class UnixListener {
   std::string path_;
   Socket fd_;
 public:
+  /// @brief Binds a user-only Unix socket. An empty path disables the listener.
   explicit UnixListener(const std::string &path) {
     if (path.empty())
       return;
@@ -104,11 +126,13 @@ public:
     fd_ = std::move(fd);
   }
 
+  /// @brief Removes the name of the owned control socket.
   ~UnixListener() {
     if (fd_)
       ::unlink(path_.c_str());
   }
 
+  /// @return The listener descriptor owner, possibly empty when control is disabled.
   Socket &socket() { return fd_; }
 };
 

@@ -1,3 +1,6 @@
+/// @file
+/// @brief Price-time matching and transactional book plans.
+
 #pragma once
 
 #include "compute_trade/types.hpp"
@@ -20,41 +23,51 @@
 
 namespace compute_trade {
 
-enum class MatchKind { New, Cancel, Replace, Disconnect };
+/// @brief Operations that can occupy a position in the exchange command FIFO.
+enum class MatchKind {
+  New,       ///< Enter a limit order.
+  Cancel,    ///< Explicitly remove an existing order.
+  Replace,   ///< Amend an order using a new total quantity.
+  Disconnect ///< Remove every live order from the entry session.
+};
+/// @brief Actions applied by the matcher and published to the Level 3 feed.
 enum class ChangeKind { Add, Modify, Remove };
 
+/// @brief Logical bounds for the book and a single sweep. Exchange startup supplies its own defaults.
 struct MatchLimits {
-  std::size_t live_orders_total = 4096;
-  std::size_t live_orders_per_session = 1024;
-  std::size_t active_prices = 2048;
-  std::size_t matching_max_fills = 64;
+  std::size_t live_orders_total = 4096; ///< Maximum resting orders across the book.
+  std::size_t live_orders_per_session = 1024; ///< Maximum resting orders by entry session.
+  std::size_t active_prices = 2048; ///< Maximum nonempty instrument/side/price levels.
+  std::size_t matching_max_fills = 64; ///< Maximum makers executed per entry or amendment.
 };
 
+/// @brief Normalized request for a configured session index. The gateway checks that the session may use the firm.
 struct MatchCommand {
   MatchKind kind{};
-  std::size_t session{};
+  std::size_t session{}; ///< Requesting session, or the entry session to remove on Disconnect.
   std::array<char, 8> firm{};
   std::uint32_t instrument{};
   Side side{};
-  std::int64_t price{};
-  std::uint64_t quantity{};
-  std::uint64_t order_id{};
+  std::int64_t price{}; ///< Positive integer price ticks for an entry or amendment.
+  std::uint64_t quantity{}; ///< Total requested units for New or Replace.
+  std::uint64_t order_id{}; ///< Target exchange ID for Cancel or Replace.
   std::uint8_t order_type = 2;
 };
 
+/// @brief A live limit order. The entry session stays fixed even when another authorized session amends it.
 struct BookOrder {
   std::uint64_t order_id{};
-  std::uint64_t priority{};
+  std::uint64_t priority{}; ///< Monotonic token for the current FIFO position.
   std::uint32_t instrument{};
   Side side{};
   std::int64_t price{};
-  std::uint64_t remaining{};
-  std::uint64_t executed{};
+  std::uint64_t remaining{}; ///< Whole units still available for execution.
+  std::uint64_t executed{}; ///< Cumulative executions under this order ID.
   std::array<char, 8> firm{};
   std::size_t session{};
 };
 
-// Fields needed to publish a book change and retain a disconnect notice.
+/// @brief Compact order fields shared by market publication and disconnect notice retention.
 struct ChangedOrder {
   std::uint64_t order_id{};
   std::uint64_t priority{};
@@ -66,11 +79,13 @@ struct ChangedOrder {
   Side side{};
 };
 
+/// @brief One ordered side effect of a successful command. Remove carries zero remaining units.
 struct BookChange {
   ChangeKind kind{};
   ChangedOrder order;
 };
 
+/// @brief One execution participant, routed back to the session that owns the order.
 struct MatchFillParty {
   std::uint64_t order_id{};
   std::uint64_t remaining{};
@@ -78,7 +93,7 @@ struct MatchFillParty {
   std::size_t session{};
 };
 
-// Each party's remaining quantity is captured at this execution.
+/// @brief One maker/taker execution at the maker's price. Each side's leaves are captured at that fill.
 struct MatchFill {
   MatchFillParty maker;
   MatchFillParty taker;
@@ -89,38 +104,46 @@ struct MatchFill {
   Side taker_side{};
 };
 
+/// @brief Reusable result of preparation for one command. Changes and fills are in execution order.
+/// @details Reservation deltas let the gateway admit the full command before commit.
+/// Visit counters include inspected liquidity even when the plan is rejected.
 struct MatchPlan {
   MatchKind kind{};
-  std::string_view rejection;
-  BookOrder result;
-  std::vector<BookChange> changes;
-  std::vector<MatchFill> fills;
-  bool needs_reservation{};
-  std::size_t reservations_released{};
-  std::size_t maker_visits{};
-  std::size_t price_visits{};
+  std::string_view rejection; ///< Stable rejection reason, empty on success.
+  BookOrder result; ///< Incoming order's post-sweep state, or original order on cancel.
+  std::vector<BookChange> changes; ///< Mutations in market publication order.
+  std::vector<MatchFill> fills; ///< Execution order for private reports.
+  bool needs_reservation{}; ///< A newly resting order needs future disconnect notice capacity.
+  std::size_t reservations_released{}; ///< Resting orders removed by the plan.
+  std::size_t maker_visits{}; ///< Makers examined during preparation.
+  std::size_t price_visits{}; ///< Eligible price levels entered during preparation.
 };
 
-// Single-owner matching state. The gateway authorises the session and supplies
-// commands in sequence. One plan belongs to the current book state and must be
-// committed before the next mutation. Capacity checks and exact output counts
-// are available before applying any mutation.
+/// @brief Single-owner price-time order book with separate preparation and commit.
+/// @tparam Allocator Allocator rebound for price levels, order nodes and the live ID index.
+/// @details The caller sequences and authorizes requests, reserves external output capacity,
+/// then commits the plan while it still describes the same book state. The
+/// [exchange architecture](../../docs/architecture.md) describes the gateway contract.
 template <class Allocator = std::allocator<std::byte>> class Matcher {
   template <class T>
   using Rebind =
       typename std::allocator_traits<Allocator>::template rebind_alloc<T>;
   using OrderAllocator = Rebind<BookOrder>;
-  using Queue = std::list<BookOrder, OrderAllocator>;
+  using Queue = std::list<BookOrder, OrderAllocator>; ///< Stable nodes in FIFO order for one price.
   using OrderPosition = typename Queue::iterator;
 
+  /// @brief Identifies one FIFO within an instrument and side.
   struct PriceKey {
     std::uint32_t instrument;
     Side side;
     std::int64_t price;
+    /// @brief Compares the full identity of a price level.
     bool operator==(const PriceKey &) const = default;
   };
 
+  /// @brief Sorts by instrument and side, then by best price first for that side.
   struct PricePriority {
+    /// @brief Orders keys for best-price lookup within each instrument and side.
     bool operator()(const PriceKey &lhs, const PriceKey &rhs) const noexcept {
       if (lhs.instrument != rhs.instrument)
         return lhs.instrument < rhs.instrument;
@@ -132,9 +155,10 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   };
 
   using LevelAllocator = Rebind<std::pair<const PriceKey, Queue>>;
-  using Levels = std::map<PriceKey, Queue, PricePriority, LevelAllocator>;
+  using Levels = std::map<PriceKey, Queue, PricePriority, LevelAllocator>; ///< Ordered price index.
   using LevelPosition = typename Levels::iterator;
 
+  /// @brief Stable index node pointing into a price FIFO and linked to the entry session.
   struct LiveOrder {
     OrderPosition position;
     LevelPosition level;
@@ -142,14 +166,15 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
     LiveOrder *next{};
   };
 
-  // unordered_map rehash invalidates iterators but preserves element pointers.
-  // New IDs are appended in increasing order. An order stays linked to its
-  // original session through price or priority changes and unlinks on removal.
+  /// @brief Intrusive entry-session list in increasing order ID order for disconnect.
+  /// @details The ID map preserves element pointers across rehash. Replacing an order
+  /// keeps the index node and its session-list position.
   struct SessionOrders {
     LiveOrder *head{};
     LiveOrder *tail{};
     std::size_t count{};
 
+    /// @brief Links a newly live ID at the end of its original session list.
     void append(LiveOrder &order) noexcept {
       order.previous = tail;
       if (tail)
@@ -160,6 +185,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
       ++count;
     }
 
+    /// @brief Detaches an index node before its order and ID map entry are destroyed.
     void unlink(const LiveOrder &order) noexcept {
       if (order.previous)
         order.previous->next = order.next;
@@ -174,6 +200,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   };
 
   using IndexAllocator = Rebind<std::pair<const std::uint64_t, LiveOrder>>;
+  /// @brief Lookup from exchange ID to the order's price and entry-session positions.
   using Index =
       std::unordered_map<std::uint64_t, LiveOrder, std::hash<std::uint64_t>,
                          std::equal_to<std::uint64_t>, IndexAllocator>;
@@ -182,6 +209,11 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
       std::numeric_limits<std::uint64_t>::max();
 
 public:
+  /// @brief Initializes empty indexes for the allowed instruments and session count.
+  /// @param instruments Instrument IDs accepted for order entry.
+  /// @param session_count Number of session indexes available to commands.
+  /// @param limits Capacity checks used during plan preparation.
+  /// @param allocator Allocator for persistent book nodes.
   Matcher(std::vector<std::uint32_t> instruments, std::size_t session_count,
           MatchLimits limits, const Allocator &allocator = {})
       : allocator_(allocator), instruments_(std::move(instruments)),
@@ -197,9 +229,12 @@ public:
     by_id_.reserve(limits.live_orders_total + 1);
   }
 
+  /// @brief Prevents copying indexes that contain positions in this book.
   Matcher(const Matcher &) = delete;
+  /// @brief Prevents assigning another book's indexed state.
   Matcher &operator=(const Matcher &) = delete;
 
+  /// @brief Reserves reusable output storage for the largest legal sweep or disconnect.
   [[nodiscard]] MatchPlan make_plan() const {
     MatchPlan plan;
     plan.changes.reserve(std::max(
@@ -209,6 +244,9 @@ public:
     return plan;
   }
 
+  /// @brief Resets and fills a plan using the current book without mutating it.
+  /// @param request Authorized, sequenced command from the gateway or another matcher caller.
+  /// @param[out] plan Reusable plan populated with either a rejection or commit data.
   void prepare(const MatchCommand &request, MatchPlan &plan) const {
     plan.kind = request.kind;
     plan.rejection = {};
@@ -253,6 +291,10 @@ public:
     prepare_replace(request, entry, plan);
   }
 
+  /// @brief Applies a prepared plan. A rejected plan has no effect.
+  /// @pre The book has not changed since this plan was prepared.
+  /// @details Where an operation needs a new node, commit allocates it before
+  /// mutating the makers so an allocation failure leaves the original book intact.
   void commit(const MatchPlan &plan) {
     if (!plan.rejection.empty())
       return;
@@ -292,6 +334,7 @@ public:
     }
   }
 
+  /// @return A copy of the live book in instrument, side, best-price and FIFO order.
   [[nodiscard]] std::vector<BookOrder> snapshot() const {
     std::vector<BookOrder> orders;
     orders.reserve(by_id_.size());
@@ -301,21 +344,25 @@ public:
   }
 
 private:
+  /// @return The price-level key of an order.
   static PriceKey key(const BookOrder &order) noexcept {
     return {order.instrument, order.side, order.price};
   }
 
+  /// @brief Captures reply-routing fields and the leaves at one execution.
   static MatchFillParty fill_party(const BookOrder &order,
                                   std::uint64_t remaining) noexcept {
     return {order.order_id, remaining, order.firm, order.session};
   }
 
+  /// @brief Projects a book order into a change record with its post-change leaves.
   static ChangedOrder changed_order(const BookOrder &order,
                                     std::uint64_t remaining) noexcept {
     return {order.order_id, order.priority, order.price, remaining, order.firm,
             order.session, order.instrument, order.side};
   }
 
+  /// @brief Records a rejection and discards tentative outputs and reservation deltas.
   static void reject(MatchPlan &plan, std::string_view reason) noexcept {
     plan.rejection = reason;
     plan.result = {};
@@ -325,17 +372,22 @@ private:
     plan.reservations_released = 0;
   }
 
+  /// @brief Records an order removal and credits its live reservation.
   static void append_removal(MatchPlan &plan, const BookOrder &removed) {
     plan.changes.push_back({ChangeKind::Remove, changed_order(removed, 0)});
     ++plan.reservations_released;
   }
 
+  /// @brief Plans removals for orders belonging to the original session in ID order.
   void prepare_disconnect(std::size_t session, MatchPlan &plan) const {
     for (const LiveOrder *order = session_orders_[session].head; order;
          order = order->next)
       append_removal(plan, *order->position);
   }
 
+  /// @brief Plans an entry sweep and any resting remainder.
+  /// @details The resting-capacity checks account for maker orders and levels that
+  /// this same sweep would remove.
   void prepare_new(const MatchCommand &request, MatchPlan &plan) const {
     if (request.order_type != 2 || request.price <= 0 ||
         request.quantity == 0 || request.quantity == null_order_id)
@@ -374,6 +426,9 @@ private:
         {ChangeKind::Add, changed_order(plan.result, plan.result.remaining)});
   }
 
+  /// @brief Plans a replacement using total requested units minus earlier executions.
+  /// @details An unchanged price with equal or fewer leaves keeps its queue position.
+  /// An increase in leaves or any price change gets fresh priority and may execute.
   void prepare_replace(const MatchCommand &request, const LiveOrder &entry,
                        MatchPlan &plan) const {
     const BookOrder &original = *entry.position;
@@ -415,6 +470,10 @@ private:
     }
   }
 
+  /// @brief Walks crossing opposite-side levels in FIFO order and records fills and leaves.
+  /// @param[in,out] plan Receives sweep outputs and the remaining taker quantity.
+  /// @return The number of price levels fully consumed by the proposed sweep.
+  /// @details Exceeding the fill limit rejects the entire plan.
   std::size_t plan_sweep(MatchPlan &plan) const {
     BookOrder &incoming = plan.result;
     const Side opposite = incoming.side == Side::Buy ? Side::Sell : Side::Buy;
@@ -461,6 +520,8 @@ private:
     return vacated_prices;
   }
 
+  /// @brief Links a resting order into its price, ID and session indexes.
+  /// @details Rolls back partial insertion if allocating an order or ID node fails.
   void insert_new(const BookOrder &order) {
     const auto [level, created] =
         levels_.try_emplace(key(order), OrderAllocator{allocator_});
@@ -484,6 +545,7 @@ private:
     }
   }
 
+  /// @brief Splices a re-prioritized order to the target FIFO while preserving its ID node.
   void move_to_tail(LiveOrder &entry, const BookOrder &replacement) {
     const auto old = entry.level;
     const auto target =
@@ -496,6 +558,7 @@ private:
       levels_.erase(old);
   }
 
+  /// @brief Unlinks an order from all indexes and removes the price level if it becomes empty.
   void remove_order(std::uint64_t id) {
     const auto item = by_id_.find(id);
     assert(item != by_id_.end());
