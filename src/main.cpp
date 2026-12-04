@@ -3,11 +3,14 @@
 
 #include "compute_trade/app.hpp"
 
+#include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <sys/prctl.h>
+#include <system_error>
 
 namespace {
 /// @brief Signal-safe flag polled by the exchange supervisor.
@@ -30,6 +33,7 @@ unsigned number(std::string_view value, unsigned maximum) {
 int main(int argc, char **argv) {
   try {
     compute_trade::AppOptions app;
+    bool allow_debugger_attach = false;
     for (int i = 1; i < argc; ++i) {
       const std::string_view option(argv[i]);
       if (option == "--help") {
@@ -39,11 +43,16 @@ int main(int argc, char **argv) {
                "                   [--publisher-core CPU] [--blue-core CPU] [--redzone]\n"
                "Default listeners: 127.0.0.1:9000 for order entry, 127.0.0.1:9001 for market data.\n"
                "Startup placement: --placement-file FILE\n"
-               "Ordinary testing only: --acceptance-control PATH\n";
+               "Ordinary testing only: --acceptance-control PATH\n"
+               "Local debugging: --allow-debugger-attach\n";
         return 0;
       }
       if (option == "--redzone") {
         app.redzone = true;
+        continue;
+      }
+      if (option == "--allow-debugger-attach") {
+        allow_debugger_attach = true;
         continue;
       }
       if (i + 1 == argc)
@@ -72,6 +81,9 @@ int main(int argc, char **argv) {
     }
     if (app.config.empty())
       throw std::invalid_argument("--config FILE is required");
+    // Let a same-user editor attach under Yama's restricted ptrace policy.
+    if (allow_debugger_attach && ::prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0L, 0L, 0L) == -1)
+      throw std::system_error(errno, std::generic_category(), "allow debugger attach");
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
     return compute_trade::run_app(app, stopping);

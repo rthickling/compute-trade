@@ -6,6 +6,7 @@ export CXX := env("CXX", "g++-16")
 export CMAKE_BUILD_PARALLEL_LEVEL := env("CMAKE_BUILD_PARALLEL_LEVEL", "2")
 
 import 'redzone.just'
+import 'scenarios.just'
 
 # List available recipes when invoked without a recipe name.
 default:

@@ -1,0 +1,10 @@
+{
+  "description": "Buy sweeps both 100 asks in FIFO order, then partially fills the 101 ask. No buy rests.",
+  "book": [
+    {"session": 1, "firm": "FIRM1", "instrument": 1, "side": "sell", "price": 101, "quantity": 4},
+    {"session": 2, "firm": "FIRM1", "instrument": 1, "side": "sell", "price": 100, "quantity": 1},
+    {"session": 3, "firm": "FIRM2", "instrument": 1, "side": "sell", "price": 100, "quantity": 2},
+    {"session": 1, "firm": "FIRM1", "instrument": 1, "side": "buy", "price": 98, "quantity": 3}
+  ],
+  "probe": {"session": 4, "firm": "FIRM3", "instrument": 1, "side": "buy", "price": 105, "quantity": 5}
+}

@@ -56,6 +56,10 @@ exchange with the local config or attach GDB to a running process. The launch
 profile uses the debug [build tasks](.vscode/tasks.json). The
 [workspace settings](.vscode/settings.json) include machine-specific tool paths.
 
+Use `just scenario-start sweep` to start a debug exchange with a prepared
+book and wait for a single order. The [debugging guide](docs/debug-scenarios.md)
+describes the editable scenarios, GDB attachment, and injection command.
+
 ## Run
 
 Start the exchange from the repository root and pass its configuration file.

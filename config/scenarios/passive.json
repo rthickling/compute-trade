@@ -1,0 +1,10 @@
+{
+  "description": "Passive buy joins the tail at 99. The ask at 100 stays untouched.",
+  "book": [
+    {"session": 1, "firm": "FIRM1", "instrument": 1, "side": "buy", "price": 99, "quantity": 4},
+    {"session": 2, "firm": "FIRM1", "instrument": 1, "side": "sell", "price": 100, "quantity": 5},
+    {"session": 3, "firm": "FIRM2", "instrument": 1, "side": "buy", "price": 98, "quantity": 6},
+    {"session": 3, "firm": "FIRM2", "instrument": 2, "side": "sell", "price": 97, "quantity": 2}
+  ],
+  "probe": {"session": 4, "firm": "FIRM3", "instrument": 1, "side": "buy", "price": 99, "quantity": 3}
+}

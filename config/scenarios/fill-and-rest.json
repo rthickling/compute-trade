@@ -1,0 +1,10 @@
+{
+  "description": "Sell fills bids at 103 and 102, then opens a new ask at its own limit with two units.",
+  "book": [
+    {"session": 1, "firm": "FIRM1", "instrument": 1, "side": "buy", "price": 102, "quantity": 2},
+    {"session": 2, "firm": "FIRM1", "instrument": 1, "side": "buy", "price": 103, "quantity": 1},
+    {"session": 3, "firm": "FIRM2", "instrument": 1, "side": "buy", "price": 101, "quantity": 3},
+    {"session": 3, "firm": "FIRM2", "instrument": 1, "side": "sell", "price": 106, "quantity": 4}
+  ],
+  "probe": {"session": 4, "firm": "FIRM3", "instrument": 1, "side": "sell", "price": 102, "quantity": 5}
+}

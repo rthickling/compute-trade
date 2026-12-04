@@ -1,0 +1,9 @@
+{
+  "description": "Buy needs two maker fills. The limit of one rejects the complete sweep, leaving both asks intact.",
+  "limits": {"matching_max_fills": 1},
+  "book": [
+    {"session": 1, "firm": "FIRM1", "instrument": 1, "side": "sell", "price": 100, "quantity": 1},
+    {"session": 2, "firm": "FIRM1", "instrument": 1, "side": "sell", "price": 100, "quantity": 2}
+  ],
+  "probe": {"session": 4, "firm": "FIRM3", "instrument": 1, "side": "buy", "price": 100, "quantity": 3}
+}

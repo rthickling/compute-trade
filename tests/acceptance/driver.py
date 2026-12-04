@@ -46,17 +46,18 @@ def read_json(stream):
     return result
 
 
-## @brief Reads an exact byte count under one deadline and restores the original socket timeout.
+## @brief Reads an exact byte count under one deadline when the socket has a timeout.
 def read_exact(connection, count):
     received = bytearray()
-    deadline = time.monotonic() + connection.gettimeout()
     configured_timeout = connection.gettimeout()
+    deadline = None if configured_timeout is None else time.monotonic() + configured_timeout
     try:
         while len(received) < count:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"timed out after {len(received)} of {count} bytes")
-            connection.settimeout(remaining)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"timed out after {len(received)} of {count} bytes")
+                connection.settimeout(remaining)
             chunk = connection.recv(count - len(received))
             if not chunk:
                 raise EOFError(f"connection closed after {len(received)} of {count} bytes")
