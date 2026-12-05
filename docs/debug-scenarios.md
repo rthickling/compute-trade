@@ -44,9 +44,15 @@ the exchange publication credits while you step.
    on an already logged-on session and returns after the socket accepts the
    bytes. The first terminal prints private Ack, Fill, and Reject messages
    and market updates as they arrive.
-4. To repeat, detach GDB, stop the scenario with Ctrl+C, and start it again.
+4. To repeat, stop the scenario with the printed `just scenario-stop` command
+   or press Ctrl+C in the first terminal. Detach GDB if it is still attached,
+   then start the scenario again.
    The runner accepts one probe per startup so an accidental second
    injection cannot change the book you're inspecting.
+
+Run `just scenario-stop --all` from the repository root to stop all ready
+scenarios you started from this checkout. To stop one, pass the `stop.sock`
+path printed for that session.
 
 For a path through the application, start at
 [`Gateway::service_input`](../src/app.cpp) or set a line breakpoint after

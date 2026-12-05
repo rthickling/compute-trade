@@ -1,6 +1,14 @@
 ## @file
-# @brief Recipes for preparing a book and injecting one order under the debugger.
+# @brief Recipes for preparing, probing, and stopping a debug scenario.
 # @see docs/debug-scenarios.md for scenario definitions and the attach workflow.
+
+# Scenario names for shell completion of argument `scenario` (`just scenario-start <TAB>`).
+[private]
+_completion_scenario:
+    #!/usr/bin/env python3
+    from pathlib import Path
+    for path in sorted(Path("config/scenarios").glob("*.json"), key=lambda path: path.stem):
+        print(path.stem)
 
 # Build a debug exchange and load a named scenario or JSON file. Leave it running for GDB.
 [positional-arguments]
@@ -12,3 +20,8 @@ scenario-start scenario: (configure "debug")
 [positional-arguments]
 scenario-inject socket:
     python3 tools/debug_scenario.py inject "$1"
+
+# Stop a scenario using its printed stop socket, or pass --all for this checkout.
+[positional-arguments]
+scenario-stop target:
+    python3 tools/debug_scenario.py stop "$1"

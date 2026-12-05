@@ -1,19 +1,27 @@
 ## @file
-# @brief Loads a live exchange scenario and waits for a separate probe command.
-"""Prepare a resting book for a debugger and inject one order on demand."""
+# @brief Loads a live exchange scenario and handles probe and stop commands.
+"""Prepare a resting book for a debugger, inject one order, and stop the exchange."""
 
 import argparse
+import hashlib
 import json
+import os
 import select
 import shlex
 import socket
+import stat
 import subprocess
 import sys
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ROOT / "config" / "scenarios"
+RUNTIME_DIR = Path("/tmp")
+RUNTIME_PREFIX = f"ct-debug-{hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:16]}-"
+STOP_SOCKET = "stop.sock"
+STOPPED = b"OK Scenario stopped.\n"
 sys.path.insert(0, str(ROOT / "tests"))
 from acceptance import wire
 from acceptance.driver import Exchange, check_fields
@@ -91,16 +99,20 @@ def print_private(session_id, message):
           " ".join(f"{field}={details[field]}" for field in fields), flush=True)
 
 
-## @brief Waits for the one-shot trigger while keeping all exchange sockets open.
+## @brief Waits for the probe or stop request while keeping all exchange sockets open.
 # @details Client reads have no deadline here so a breakpoint can hold the exchange.
-def serve(process, listener, subscriber, sessions, book, probe, cid):
+def serve(process, listener, stop_listener, subscriber, sessions, book, probe, cid):
     clients = {session.socket: (session_id, session) for session_id, session in sessions.items()}
-    sockets = [listener, subscriber.socket, *clients]
-    for connection in sockets[1:]:
+    exchange_sockets = [subscriber.socket, *clients]
+    for connection in exchange_sockets:
         connection.settimeout(None)
+    sockets = [stop_listener, listener, *exchange_sockets]
     sent = False
     while process.poll() is None:
         ready, _, _ = select.select(sockets, [], [], 0.25)
+        if stop_listener in ready:
+            request, _ = stop_listener.accept()
+            return request
         for connection in ready:
             if connection is listener:
                 trigger, _ = listener.accept()
@@ -122,60 +134,98 @@ def serve(process, listener, subscriber, sessions, book, probe, cid):
     raise RuntimeError(f"exchange exited with status {process.returncode}")
 
 
+## @brief Checks Linux thread states when a debugger still owns the exit notifications.
+def exchange_threads_exited(pid):
+    task_dir = Path(f"/proc/{pid}/task")
+    with suppress(FileNotFoundError, ProcessLookupError):
+        for task in task_dir.iterdir():
+            with suppress(FileNotFoundError, ProcessLookupError):
+                status = (task / "status").read_text().splitlines()
+                if not any(line.startswith(("State:\tZ", "State:\tX")) for line in status):
+                    return False
+    return True
+
+
+## @brief Shuts down the exchange, escalating if a debugger has paused it.
+def stop_exchange(process):
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=3)
+        return
+    except subprocess.TimeoutExpired:
+        process.kill()
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired as error:
+        # GDB can retain dead threads until it handles their exit notifications.
+        if not exchange_threads_exited(process.pid):
+            raise RuntimeError(f"exchange PID {process.pid} did not exit after SIGKILL") from error
+
+
 ## @brief Starts an isolated loopback exchange, verifies the seed, and prints the attach PID.
 def start(name, executable):
     scenario, config = load_scenario(name)
-    with TemporaryDirectory(prefix="ct-debug-", dir="/tmp") as directory:
-        config_path = Path(directory) / "exchange.json"
-        trigger_path = Path(directory) / "inject.sock"
-        config_path.write_text(json.dumps(config))
-        process = subprocess.Popen(
-            [executable, "--config", str(config_path), "--port", "0", "--market-port", "0",
-             "--allow-debugger-attach"],
-            stdout=subprocess.PIPE, text=True, start_new_session=True,
-        )
-        exchange = None
-        try:
-            assert process.stdout is not None
-            if not select.select([process.stdout], [], [], 10)[0]:
-                raise TimeoutError("exchange did not report READY within 10 seconds")
-            line = process.stdout.readline()
-            if not line.startswith("READY "):
-                raise RuntimeError(f"exchange failed before READY {line.strip()}")
-            ports = dict(item.split("=", 1) for item in line.split()[1:])
-            exchange = Exchange(ports, None)
-            subscriber = exchange.subscribe()
-            probe = scenario["probe"]
-            sessions = {access: exchange.connect(access) for access in sorted(
-                {order["session"] for order in scenario["book"]} | {probe["session"]}
-            )}
-            book = Level3View()
-            seed_book(scenario["book"], sessions, subscriber, book)
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-                listener.bind(str(trigger_path))
-                listener.listen()
-                cid = len(scenario["book"]) + 1
-                print(scenario["description"])
-                print(f"Starting book ({len(book.book)} orders)")
-                for row in book.book:
-                    print("  " + json.dumps(row))
-                print(f"SCENARIO READY  exchange PID {process.pid}")
-                print(f"Probe client_order_id={cid}  {json.dumps(probe)}")
-                print(f"Attach and continue the exchange, then run\n"
-                      f"  just scenario-inject {shlex.quote(str(trigger_path))}", flush=True)
-                serve(process, listener, subscriber, sessions, book, probe, cid)
-        finally:
-            if process.poll() is None:
-                process.terminate()
+    with ExitStack() as stop_requests:
+        with TemporaryDirectory(prefix=RUNTIME_PREFIX, dir=RUNTIME_DIR) as directory:
+            config_path = Path(directory) / "exchange.json"
+            trigger_path = Path(directory) / "inject.sock"
+            stop_path = Path(directory) / STOP_SOCKET
+            config_path.write_text(json.dumps(config))
+            process = subprocess.Popen(
+                [executable, "--config", str(config_path), "--port", "0", "--market-port", "0",
+                 "--allow-debugger-attach"],
+                stdout=subprocess.PIPE, text=True, start_new_session=True,
+            )
+            exchange = None
+            try:
+                assert process.stdout is not None
+                if not select.select([process.stdout], [], [], 10)[0]:
+                    raise TimeoutError("exchange did not report READY within 10 seconds")
+                line = process.stdout.readline()
+                if not line.startswith("READY "):
+                    raise RuntimeError(f"exchange failed before READY {line.strip()}")
+                ports = dict(item.split("=", 1) for item in line.split()[1:])
+                exchange = Exchange(ports, None)
+                subscriber = exchange.subscribe()
+                probe = scenario["probe"]
+                sessions = {access: exchange.connect(access) for access in sorted(
+                    {order["session"] for order in scenario["book"]} | {probe["session"]}
+                )}
+                book = Level3View()
+                seed_book(scenario["book"], sessions, subscriber, book)
+                with (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener,
+                      socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stop_listener):
+                    listener.bind(str(trigger_path))
+                    listener.listen()
+                    stop_listener.bind(str(stop_path))
+                    stop_listener.listen()
+                    cid = len(scenario["book"]) + 1
+                    print(scenario["description"])
+                    print(f"Starting book ({len(book.book)} orders)")
+                    for row in book.book:
+                        print("  " + json.dumps(row))
+                    print(f"SCENARIO READY  exchange PID {process.pid}")
+                    print(f"Probe client_order_id={cid}  {json.dumps(probe)}")
+                    print(f"Attach and continue the exchange, then run\n"
+                          f"  just scenario-inject {shlex.quote(str(trigger_path))}")
+                    print(f"To stop this scenario, run\n"
+                          f"  just scenario-stop {shlex.quote(str(stop_path))}", flush=True)
+                    stop_request = stop_requests.enter_context(
+                        serve(process, listener, stop_listener, subscriber, sessions, book, probe, cid)
+                    )
+            finally:
                 try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-            if exchange is not None:
-                exchange.close()
-            if process.stdout is not None:
-                process.stdout.close()
+                    stop_exchange(process)
+                finally:
+                    if exchange is not None:
+                        exchange.close()
+                    if process.stdout is not None:
+                        process.stdout.close()
+        with suppress(BrokenPipeError, ConnectionResetError):
+            stop_request.sendall(STOPPED)
+        print("Scenario stopped.", flush=True)
 
 
 ## @brief Signals the prepared scenario and reports whether the probe was queued to TCP.
@@ -190,7 +240,41 @@ def inject(path):
     print("Probe sent. Continue or step in the debugger to process it.")
 
 
-## @brief Dispatches the scenario coordinator or the separate injection command.
+## @brief Requests shutdown and waits until the exchange and its temporary directory are gone.
+def stop(path):
+    if path.name != STOP_SOCKET:
+        raise ValueError("use the stop.sock path printed by scenario-start")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as request:
+        request.settimeout(8)
+        request.connect(str(path))
+        with request.makefile("rb") as stream:
+            if stream.readline() != STOPPED:
+                raise RuntimeError(f"scenario closed before confirming shutdown at {path}")
+
+
+## @brief Stops the ready scenarios owned by this user in this checkout.
+def stop_all():
+    stopped = 0
+    failures = []
+    for directory in sorted(RUNTIME_DIR.glob(f"{RUNTIME_PREFIX}*")):
+        try:
+            info = directory.lstat()
+            if info.st_uid != os.getuid() or not stat.S_ISDIR(info.st_mode):
+                continue
+            stop(directory / STOP_SOCKET)
+        except (FileNotFoundError, ConnectionRefusedError):
+            continue
+        except (OSError, RuntimeError) as error:
+            failures.append(f"{directory}: {error}")
+        else:
+            stopped += 1
+    if failures:
+        details = "\n".join(failures)
+        raise RuntimeError(f"stopped {stopped} scenario(s); shutdown failed for:\n{details}")
+    print(f"Stopped {stopped} scenario(s).")
+
+
+## @brief Dispatches the scenario coordinator, injection, and shutdown commands.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -199,12 +283,21 @@ def main():
     run.add_argument("exchange")
     send = commands.add_parser("inject")
     send.add_argument("socket")
+    shutdown = commands.add_parser("stop")
+    target = shutdown.add_mutually_exclusive_group(required=True)
+    target.add_argument("socket", nargs="?", type=Path)
+    target.add_argument("--all", action="store_true", dest="all_scenarios")
     args = parser.parse_args()
     try:
         if args.command == "start":
             start(args.scenario, args.exchange)
-        else:
+        elif args.command == "inject":
             inject(args.socket)
+        elif args.all_scenarios:
+            stop_all()
+        else:
+            stop(args.socket)
+            print("Scenario stopped.")
     except KeyboardInterrupt:
         return 130
     except (AssertionError, EOFError, KeyError, OSError, OverflowError, RuntimeError,
