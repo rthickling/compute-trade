@@ -21,7 +21,7 @@ scenario-start scenario: (configure "debug")
 scenario-inject socket:
     python3 tools/debug_scenario.py inject "$1"
 
-# Stop a scenario using its printed stop socket, or pass --all for this checkout.
+# Stop all scenarios from this checkout by default, or pass a printed stop socket.
 [positional-arguments]
-scenario-stop target:
+scenario-stop target="--all":
     python3 tools/debug_scenario.py stop "$1"

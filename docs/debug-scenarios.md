@@ -50,9 +50,9 @@ the exchange publication credits while you step.
    The runner accepts one probe per startup so an accidental second
    injection cannot change the book you're inspecting.
 
-Run `just scenario-stop --all` from the repository root to stop all ready
-scenarios you started from this checkout. To stop one, pass the `stop.sock`
-path printed for that session.
+Run `just scenario-stop` from the repository root to stop all ready scenarios
+you started from this checkout. You can also pass `--all` explicitly. To stop
+one, pass the `stop.sock` path printed for that session.
 
 For a path through the application, start at
 [`Gateway::service_input`](../src/app.cpp) or set a line breakpoint after
