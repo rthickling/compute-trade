@@ -1,0 +1,13 @@
+{
+  "description": "Sweep the oldest 16 one-unit asks at 100 with another 48 asks resting at 101. The benchmark can cancel and repost orders at both prices before each sweep.",
+  "book": [
+    {"session": 1, "firm": "FIRM1", "instrument": 1, "side": "sell", "price": 100, "quantity": 1, "count": 48},
+    {"session": 2, "firm": "FIRM1", "instrument": 1, "side": "sell", "price": 100, "quantity": 1, "count": 48},
+    {"session": 3, "firm": "FIRM2", "instrument": 1, "side": "sell", "price": 100, "quantity": 1, "count": 48},
+    {"session": 1, "firm": "FIRM1", "instrument": 1, "side": "sell", "price": 101, "quantity": 1, "count": 16},
+    {"session": 2, "firm": "FIRM1", "instrument": 1, "side": "sell", "price": 101, "quantity": 1, "count": 16},
+    {"session": 3, "firm": "FIRM2", "instrument": 1, "side": "sell", "price": 101, "quantity": 1, "count": 16}
+  ],
+  "probe": {"session": 4, "firm": "FIRM3", "instrument": 1, "side": "buy", "price": 100, "quantity": 16},
+  "benchmark": {"fills": [1, 16], "churn_per_price": 4, "seed": 17, "samples": 10000}
+}

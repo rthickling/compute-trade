@@ -1,5 +1,6 @@
 ## @file
 # @brief Loads a live exchange scenario and handles probe and stop commands.
+# @see [Debug scenarios](../docs/debug-scenarios.md) for the scenario format and attach workflow.
 """Prepare a resting book for a debugger, inject one order, and stop the exchange."""
 
 import argparse
@@ -13,6 +14,7 @@ import stat
 import subprocess
 import sys
 from contextlib import ExitStack, suppress
+from itertools import repeat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -32,9 +34,11 @@ ORDER_MAXIMUM = {
     "session": 2**32 - 2, "instrument": 2**32 - 2,
     "price": 2**63 - 1, "quantity": 2**64 - 2,
 }
+MAX_SEED_ORDERS = 16384  # Maximum live_orders_total accepted by the exchange.
 
 
-## @brief Builds the exchange config and checks the editable order fields before launch.
+## @brief Loads a named scenario or path and prepares its exchange configuration.
+# @details Both runners consume the same expanded order list in submission order.
 def load_scenario(name):
     path = Path(name)
     if path.parent == Path(".") and path.suffix == "":
@@ -50,6 +54,15 @@ def load_scenario(name):
                 raise ValueError(f"{field} must be an integer from 1 to {maximum} in {order!r}")
         if not isinstance(order["firm"], str):
             raise TypeError(f"firm must be a string in {order!r}")
+    # A row count repeats adjacent submissions, preserving same-price FIFO order.
+    orders = []
+    for row in scenario["book"]:
+        order = row.copy()
+        count = order.pop("count", 1)
+        if type(count) is not int or not 0 < count <= MAX_SEED_ORDERS - len(orders):
+            raise ValueError(f"invalid count or too many seed orders in {row!r}")
+        orders.extend(repeat(order, count))
+    scenario["book"] = orders
     return scenario, config
 
 
@@ -59,23 +72,30 @@ def send_order(session, cid, order):
                       order["quantity"], firm=order["firm"])
 
 
+## @brief Posts an order and verifies that its full quantity rested.
+# @return The exchange ID used for later cancels and fill checks.
+def rest_order(session, subscriber, book, cid, order):
+    send_order(session, cid, order)
+    ack = session.expect(wire.ACK, client_order_id=cid).fields
+    # A traded order may still publish an Add for its resting remainder.
+    if int(ack["ack_qualifiers"]) & 0x80:
+        raise ValueError("order crossed existing liquidity")
+    update = subscriber.read()
+    check_fields(update, {
+        "action": "add", "order_id": ack["order_id"], "price": order["price"],
+        "instrument": order["instrument"], "side": SIDES[order["side"]],
+        "remaining": order["quantity"], "priority": ack["priority"],
+    })
+    book.apply(update)
+    return int(ack["order_id"])
+
+
 ## @brief Seeds the book over TCP and verifies each input against its Ack and its market Add.
 # @details Any crossing during setup invalidates the requested starting state.
 def seed_book(orders, sessions, subscriber, book):
     for cid, order in enumerate(orders, 1):
         try:
-            session = sessions[order["session"]]
-            send_order(session, cid, order)
-            ack = session.expect(wire.ACK, client_order_id=cid).fields
-            if int(ack["ack_qualifiers"]) & 0x80:
-                raise ValueError("seed order crossed existing liquidity")
-            update = subscriber.read()
-            check_fields(update, {
-                "action": "add", "order_id": ack["order_id"], "price": order["price"],
-                "instrument": order["instrument"], "side": SIDES[order["side"]],
-                "remaining": order["quantity"], "priority": ack["priority"],
-            })
-            book.apply(update)
+            rest_order(sessions[order["session"]], subscriber, book, cid, order)
         except (AssertionError, ValueError, OSError, EOFError) as error:
             raise ValueError(f"invalid seed order {cid}, {order!r}. {error}") from error
 

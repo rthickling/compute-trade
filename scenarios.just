@@ -1,6 +1,7 @@
 ## @file
-# @brief Recipes for preparing, probing, and stopping a debug scenario.
+# @brief Recipes for preparing, probing, benchmarking, and stopping a scenario.
 # @see docs/debug-scenarios.md for scenario definitions and the attach workflow.
+# @see docs/matcher-benchmark.md#redzone-sweep-scenario for benchmark setup and results.
 
 # Scenario names for shell completion of argument `scenario` (`just scenario-start <TAB>`).
 [private]
@@ -15,6 +16,11 @@ _completion_scenario:
 scenario-start scenario: (configure "debug")
     cmake --build --preset debug --target ct_exchange --parallel
     python3 tools/debug_scenario.py start "$1" build/debug/bin/ct_exchange
+
+# Run repeated sweeps using the active exchange's placement file to pin the client.
+[positional-arguments]
+scenario-bench scenario fills="16" mode="churn" samples="10000":
+    python3 tools/sweep_scenario.py "$1" --fills "$2" --mode "$3" --samples "$4" --placement-file build/redzone/workers.json
 
 # Send the scenario's one probe order. Use the socket path printed by scenario-start.
 [positional-arguments]

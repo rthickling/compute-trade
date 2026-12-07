@@ -144,6 +144,10 @@ The supervisor remains on BlueZone. Use ordinary scheduling with
 `--acceptance-control` for snapshots, gates or command traces. See the
 [launch implementation](../src/app.cpp).
 
+For `scenario-bench`, follow the [RedZone sweep procedure](matcher-benchmark.md#redzone-sweep-scenario).
+That runner handles the market subscription. The separate subscriber command
+below is for runs where the order-entry client leaves the feed to another process.
+
 Start the market-data subscriber on housekeeping CPUs and wait for its
 ready message before sending the first order. A stream is qualified to
 reconstruct from the beginning of one run. Start a new exchange and

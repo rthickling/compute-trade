@@ -1,4 +1,6 @@
-# Matcher allocator benchmark
+# Matcher benchmarks
+
+## In-process allocator benchmark
 
 Build the release preset and select one permitted CPU.
 
@@ -46,7 +48,7 @@ Run hardware observations separately. The generated report identifies the
 ordinary scheduling configuration and records timings only. Allocator results
 include both allocation/recycling and matcher traversal.
 
-## Separate controls
+### Separate controls
 
 ```sh
 python3 tools/run_matcher_bench.py --executable build/release/bin/ct_matcher_bench \
@@ -70,3 +72,41 @@ It holds depth constant. The chart reports time per recycled node.
 The controls help locate which effects warrant a targeted experiment. Their
 layouts and timed work differ from `match`, so subtracting the control timings
 from the matcher totals would mix different work and cache histories.
+
+## RedZone sweep scenario
+
+Use [sweep-churn](../config/scenarios/sweep-churn.json) to compare end-to-end
+order-entry latency on a pinned RedZone exchange. Three maker sessions seed
+144 one-unit asks at 100 and 48 at 101. A fourth session sends buy orders
+limited to 100, so the number of fills changes while the crossing price
+stays fixed.
+
+Start a fresh Release exchange with `just redzone-exchange` using the local
+config and default ports. Run the benchmark in another terminal. The
+[runner](../tools/sweep_scenario.py) opens the market subscription and uses
+the exchange placement file to keep the client off the matcher and publisher
+physical cores. See [RedZone launch and placement](redzone.md#launch-and-record)
+to check the running exchange.
+
+```sh
+just scenario-bench sweep-churn 16 churn 10000 > sweep-churn-16.json
+```
+
+The recipe arguments are the scenario, fills per sweep, mode, and measured
+sweep count. Use `1` for the single-fill control and `clean` to run only the
+sweep and replenishment. In `churn` mode, a fixed seed selects four interior
+orders at each price to cancel and repost before each sweep. Both modes
+warm up for one best-level FIFO rotation and replenish each fill on its
+original maker session. Start a fresh exchange for every case. Compare
+builds at the same core placement, mode, fill count, and sample count. For
+custom ports, see `python3 tools/sweep_scenario.py --help`.
+
+The report records placement, p50 and p99 send-to-ack and send-to-last-fill
+latency in nanoseconds, and evidence that the work matched. The timings
+cover the client and exchange round trip, including TCP and reply decoding.
+They exclude the churn, replenishment, and checks of maker fills and market
+removals. The in-process benchmark above provides a separate view of matcher
+work. Compare `maker_order_sha256` and `final_book` between runs of the same
+case before comparing latency. The report captures the book at the end of
+measurement, before the runner cancels its remaining orders and drains those
+removals.

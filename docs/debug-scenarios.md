@@ -26,6 +26,9 @@ the exchange publication credits while you step.
   preparation discards the first planned fill and rejects with
   `sweep_capacity`. Inspect the plan before and after the limit check.
   The client receives a Reject and the two asks stay live.
+- [`sweep-churn`](../config/scenarios/sweep-churn.json) loads a deep ask book
+  at two prices and fills the oldest 16 orders at the best ask. See the
+  [RedZone sweep benchmark](matcher-benchmark.md#redzone-sweep-scenario) for repeated sweeps.
 
 ## Start, attach, and inject
 
@@ -77,9 +80,11 @@ cp config/scenarios/sweep.json /tmp/my-sweep.json
 just scenario-start /tmp/my-sweep.json
 ```
 
-`book` is the list of NewOrders used to populate the starting book. They
+In the [scenario format](../tools/debug_scenario.py), `book` is the list of
+NewOrders used to populate the starting book. They
 must all rest. Their order in the file determines FIFO position at a shared
-price. `probe` is the separate NewOrder sent when you trigger injection.
+price. A book row may specify `count` to repeat that order consecutively.
+`probe` is the separate NewOrder sent when you trigger injection.
 Use the instruments, logical access IDs (`session`), and authorized firms
 from [the local config](../config/local.json). The runner uses partition 1.
 Prices are integer ticks, and quantities are positive whole units. Optional
