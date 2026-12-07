@@ -36,6 +36,29 @@
           "ignoreFailures": true
         }
       ]
+    },
+    {
+      "name": "Attach to exchange by PID (GDB)",
+      "type": "cppdbg",
+      "request": "attach",
+      "program": "${workspaceFolder}/build/debug/bin/ct_exchange",
+      "processId": "${input:exchangePid}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
+      "setupCommands": [
+        {
+          "description": "Enable GDB pretty-printing",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    }
+  ],
+  "inputs": [
+    {
+      "id": "exchangePid",
+      "type": "promptString",
+      "description": "Exchange PID printed on the SCENARIO READY line"
     }
   ]
 }

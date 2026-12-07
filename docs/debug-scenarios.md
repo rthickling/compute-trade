@@ -33,11 +33,15 @@ the exchange publication credits while you step.
    and wait for `SCENARIO READY`. Keep the terminal running. It shows the
    exchange PID and the probe's client order ID.
 2. In the Cursor editor opened by `grok-build .`, select
-   **Attach to exchange (GDB)** in Run and Debug and choose the printed
-   `ct_exchange` PID. This profile uses the C++ debugger and
+   **Attach to exchange (GDB)** in Run and Debug, press F5, and choose the
+   printed `ct_exchange` PID. If the picker does not open, start
+   **Attach to exchange by PID (GDB)** and enter the PID from
+   `SCENARIO READY`. Both profiles use the C++ debugger and
    `/usr/bin/gdb`. The scenario enables Linux debugger attachment for the
    local exchange process so the editor can attach even when it did not
-   start that process.
+   start that process. If attaching appears to stall, check the debug
+   terminal for a superuser password prompt. Enter your password there
+   to allow the attach to proceed.
 3. Set breakpoints and continue the inferior if it is paused after attach.
    In a second terminal, run the exact `just scenario-inject /tmp/…/inject.sock`
    command printed by the first terminal. The command sends one NewOrder
