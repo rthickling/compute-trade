@@ -71,6 +71,9 @@ close the stream without a reply.
 
 ## Sequencing, publication and memory
 
+See [order-entry latency notes](order-entry-latency.md) for the hot-path review
+and the layout and specialization experiments.
+
 BlueZone owns the TCP sockets. It passes framed bytes to the matcher
 through per-connection queues. The matcher sequences application requests
 and detected disconnects in a global FIFO. With no earlier work or output

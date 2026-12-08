@@ -1,5 +1,8 @@
 # Matcher benchmarks
 
+See [order-entry latency notes](order-entry-latency.md#measurements-to-run) for
+the questions these measurements can help answer.
+
 ## In-process allocator benchmark
 
 Build the release preset and select one permitted CPU.

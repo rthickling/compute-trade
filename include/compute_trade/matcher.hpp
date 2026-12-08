@@ -124,6 +124,7 @@ struct MatchPlan {
 /// @details The caller sequences and authorizes requests, reserves external output capacity,
 /// then commits the plan while it still describes the same book state. The
 /// [exchange architecture](../../docs/architecture.md) describes the gateway contract.
+/// @see [Order-entry latency notes](../../docs/order-entry-latency.md) for layout and specialization findings.
 template <class Allocator = std::allocator<std::byte>> class Matcher {
   template <class T>
   using Rebind =

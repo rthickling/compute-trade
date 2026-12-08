@@ -1,0 +1,100 @@
+# Order entry and matching latency
+
+This note records the findings from the order-entry review and the experiments
+they suggest. The size and instruction findings came from source inspection and
+GCC 16 x86-64 probes. They give hypotheses for RedZone timing runs.
+
+## Where latency can accumulate
+
+BlueZone receives TCP frames. The gateway on the matcher core decodes and
+sequences them, prepares a book plan, checks output capacity, commits the
+plan, and encodes the private replies. It then publishes the book changes for
+market encoding on the second RedZone core. A reply or publication stall can
+hold the FIFO head and cause the next turn to prepare that command again.
+`book_in_time` and `trade_time` are samples from the BlueZone clock feed, so use
+separate elapsed-time measurements for matcher work.
+[Gateway flow](../src/app.cpp) · [Exchange architecture](architecture.md#sequencing-publication-and-memory)
+
+## Resting orders and allocation
+
+The book is a map of price levels with a list of orders at each level. A sweep
+does one initial tree lookup, then walks crossing levels and their FIFOs.
+`commit()` looks up affected orders by ID again. A resting order's `priority`
+is the token for its FIFO position. Repricing or increasing leaves assigns a
+fresh token. `firm` is the eight-byte executing firm that owns the order.
+`session` is the original entry session, which receives fills and determines
+which disconnect removes the order. An authorised session can amend another
+session's order for the same firm.
+[BookOrder and matcher](../include/compute_trade/matcher.hpp)
+
+The live book already uses Simplx's Actor allocator for the price map, order
+lists, and ID index. A newly resting order allocates a list node and an ID node,
+plus a map node when it opens a price. The allocator replenishes its free lists
+on demand. The plan vectors and the command, replay, and transport rings are
+allocated up front. Publication has a separate Simplx Event allocator.
+[Gateway setup](../src/app.cpp) · [Publication](../src/workers.cpp)
+
+`BookOrder` is 64 bytes, its list node is 80 bytes, and the Actor allocator
+rounds the node to a 128-byte slot. A fresh 4 KiB backing allocation can supply
+31 such slots. Consecutive same-price adds can get a regular stride. Cancels,
+interleaved prices, and repricing can break that correspondence with FIFO order.
+The backing allocation starts with an 8-byte allocator link and each list node
+starts with two 8-byte links. The order payload therefore starts 24 bytes into a
+cache line and spans two lines. Packing the 61 bytes of fields leaves the node
+at 80 bytes and in the same size class.
+
+A preallocated vector of `alignas(64)` slots could fit each order record on one
+cache line. A shared vector with a free-slot list and FIFO links stored as
+indices would let cancellations unlink an order without shifting records.
+Keep the exchange ID index and space for one staged insertion. The standard
+allocator can provide the required alignment at startup. The existing Actor
+allocator accepts a size and gives no 64-byte alignment guarantee for each
+slot. FIFO links still need to be read, and churn can scatter successive makers
+across the vector. Measure the whole sweep as well as the record density.
+
+## Compile-time specialization
+
+- **Side.** Dispatch once to the buy or sell price walk so the opposite side
+  and comparison direction become compile-time constants. The shared tree
+  still has side in its keys. The maker loop mainly carries side as output
+  data. Removing it alone leaves `BookOrder`, the list node, `PriceKey`, and
+  `MatchFill` the same size. Specializing the whole sweep raised machine-code
+  size in a probe from about 2.9 KB to 5.7 KB.
+- **Firm.** Keep ownership as runtime data because firms come from config and
+  share price FIFOs. Firm comparison compiles to one 64-bit comparison. A
+  16-bit firm ID resolved during authorisation can reduce the order and node
+  to 56 and 72 bytes, which still use the 128-byte allocation class. Adding an
+  8-bit session index allows 48-byte orders and 64-byte nodes under the
+  exchange's session bound. Private fills and disconnect notices would need a
+  lookup to recover the eight wire bytes.
+- **Kind.** `MatchKind` could select a narrow operation-specific helper after
+  runtime dispatch. Removing the tag reduces `MatchCommand` from 64 to 56
+  bytes and `MatchPlan` from 168 to 160 bytes. The gateway queues decoded
+  messages and reuses one plan, so neither saving shrinks resting orders or
+  the command FIFO. A probe specializing all four kinds across both `prepare`
+  and `commit` grew emitted code from 15,241 to 20,073 bytes. Mixed traffic
+  may bring more of that code into the instruction cache. Check cycles on a
+  representative command mix to see whether fewer branches repay that cost.
+- **Change kind and order type.** A single sweep can emit several change kinds.
+  A one-byte runtime change tag placed in tail padding can reduce `BookChange`
+  from 64 to 56 bytes. The commit loop could exploit the prefix of complete
+  maker removals followed by at most one partial maker and any incoming-order
+  change. Preserve publication order and stage allocations before mutating
+  makers. The resting book already holds only limit orders and has no
+  order-type field.
+
+## Measurements to run
+
+Use the [sweep-churn runner](../tools/sweep_scenario.py) to compare the list and
+aligned-vector versions on the same pinned RedZone cores. Compare clean and churned
+queues with one and 16 fills. Check the ordered fills and final book before
+comparing client p50 and p99 send-to-ack and send-to-last-fill latency.
+
+For `Side`, add sweeps spanning several prices and exercise both sides. For
+`MatchKind`, time a representative mix of New, Cancel, and Replace separately
+by operation. The current scenario times taker New orders and keeps churn
+outside the timed interval. For attribution, measure preparation and commit
+separately and collect scoped branch and instruction-cache counters where
+available. The existing acceptance controls are disabled in RedZone, so use
+separate measurements for matcher timings. Compare one change at a time.
+[Benchmark guide](matcher-benchmark.md) · [RedZone placement](redzone.md#launch-and-record)

@@ -1,6 +1,7 @@
 ## @file
 # @brief Runs the repeated FIFO sweep scenario against a fresh exchange.
 # @see [RedZone sweep scenario](../docs/matcher-benchmark.md#redzone-sweep-scenario) for the run procedure and report.
+# @see [Latency experiments](../docs/order-entry-latency.md#measurements-to-run) for the cases this runner helps compare.
 """Measure and verify a clean or churned FIFO sweep over order entry and Level 3 TCP."""
 
 import argparse
