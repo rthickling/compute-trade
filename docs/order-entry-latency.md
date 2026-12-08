@@ -54,10 +54,10 @@ across the vector. Measure the whole sweep as well as the record density.
 
 ## Compile-time specialization
 
-- **Side.** Dispatch once to the buy or sell price walk so the opposite side
-  and comparison direction become compile-time constants. The shared tree
-  still has side in its keys. The maker loop mainly carries side as output
-  data. Removing it alone leaves `BookOrder`, the list node, `PriceKey`, and
+- **Side.** The matcher dispatches once to the buy or sell price walk. The
+  opposite side and comparison direction are compile-time constants. The
+  shared tree still has side in its keys. The maker loop mainly carries side
+  as output data. Removing it alone leaves `BookOrder`, the list node, `PriceKey`, and
   `MatchFill` the same size. Specializing the whole sweep raised machine-code
   size in a probe from about 2.9 KB to 5.7 KB.
 - **Firm.** Keep ownership as runtime data because firms come from config and

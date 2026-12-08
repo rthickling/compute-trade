@@ -471,13 +471,20 @@ private:
     }
   }
 
+  /// @brief Selects a sweep using the taker side already validated by prepare().
+  std::size_t plan_sweep(MatchPlan &plan) const {
+    return plan.result.side == Side::Buy ? plan_sweep_for<Side::Buy>(plan)
+                                         : plan_sweep_for<Side::Sell>(plan);
+  }
+
   /// @brief Walks crossing opposite-side levels in FIFO order and records fills and leaves.
+  /// @tparam TakerSide Fixes the maker side and price comparison for the whole walk.
   /// @param[in,out] plan Receives sweep outputs and the remaining taker quantity.
   /// @return The number of price levels fully consumed by the proposed sweep.
   /// @details Exceeding the fill limit rejects the entire plan.
-  std::size_t plan_sweep(MatchPlan &plan) const {
+  template <Side TakerSide> std::size_t plan_sweep_for(MatchPlan &plan) const {
     BookOrder &incoming = plan.result;
-    const Side opposite = incoming.side == Side::Buy ? Side::Sell : Side::Buy;
+    constexpr Side opposite = TakerSide == Side::Buy ? Side::Sell : Side::Buy;
     const auto first = levels_.lower_bound(
         {incoming.instrument, opposite,
          opposite == Side::Buy ? std::numeric_limits<std::int64_t>::max() : 1});
@@ -487,8 +494,8 @@ private:
       const auto &maker_key = level->first;
       if (maker_key.instrument != incoming.instrument ||
           maker_key.side != opposite ||
-          (incoming.side == Side::Buy ? incoming.price < maker_key.price
-                                      : incoming.price > maker_key.price))
+          (TakerSide == Side::Buy ? incoming.price < maker_key.price
+                                  : incoming.price > maker_key.price))
         break;
       ++plan.price_visits;
       const auto &queue = level->second;
