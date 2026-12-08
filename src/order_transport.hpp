@@ -25,9 +25,6 @@ class Diagnostics;
 
 namespace order_transport {
 
-/// @brief Per-slot inbound capacity and frame budget for a connection turn.
-inline constexpr std::size_t inbound_frames = 4;
-
 /// @brief Fixed-capacity single-producer/single-consumer ring.
 /// @details Each side owns one cursor. Release and acquire operations publish
 /// new values and allow popped slots to be reused. One sentinel slot separates
@@ -58,12 +55,19 @@ public:
 
   /// @brief Copies a value then publishes it to the consumer. Called by the producer.
   void push(const T &value) {
+    if (!try_push(value))
+      throw std::logic_error("order transport ring overflow");
+  }
+
+  /// @brief Publishes a value if a slot is free and returns whether it was queued.
+  bool try_push(const T &value) {
     const auto write = write_.load(std::memory_order_relaxed);
     const auto after = next(write);
     if (after == read_.load(std::memory_order_acquire))
-      throw std::logic_error("order transport ring overflow");
+      return false;
     storage_[write] = value;
     write_.store(after, std::memory_order_release);
+    return true;
   }
 
   /// @return A pointer valid until the consumer pops the slot, or null when empty. Called by the consumer.
@@ -117,8 +121,8 @@ struct Reply {
 /// @brief Stable connection slot shared by the TCP worker and the matcher.
 struct Slot {
   /// @brief Allocates both SPSC queues for the slot.
-  explicit Slot(std::size_t reply_slots)
-      : inbound(inbound_frames), outbound(reply_slots) {}
+  Slot(std::size_t inbound_slots, std::size_t reply_slots)
+      : inbound(inbound_slots), outbound(reply_slots) {}
 
   SpscRing<optiq::Frame> inbound; ///< BlueZone produces, the matcher consumes.
   SpscRing<Reply> outbound; ///< The matcher produces, BlueZone consumes.

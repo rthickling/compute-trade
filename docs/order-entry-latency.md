@@ -97,4 +97,6 @@ outside the timed interval. For attribution, measure preparation and commit
 separately and collect scoped branch and instruction-cache counters where
 available. The existing acceptance controls are disabled in RedZone, so use
 separate measurements for matcher timings. Compare one change at a time.
+An instrumented build can record [backpressure observations](redzone.md#backpressure-observations)
+for output waits and sampled queue peaks during RedZone runs.
 [Benchmark guide](matcher-benchmark.md) · [RedZone placement](redzone.md#launch-and-record)

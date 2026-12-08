@@ -24,7 +24,6 @@ using app_io::Socket;
 using Clock = std::chrono::steady_clock;
 using tredzone::Actor;
 
-constexpr std::size_t replies_per_turn = 8;
 constexpr short peer_terminal_events = POLLRDHUP | POLLHUP | POLLERR;
 
 /// @brief Converts a clock duration to the application's unsigned nanosecond representation.
@@ -133,7 +132,8 @@ class TcpWorker : public Actor, public Actor::Callback {
   void read_frames(Slot &slot, TcpConnection &connection, Clock::time_point now, bool readable) {
     bool read = false;
     std::size_t submitted = 0;
-    while (submitted < inbound_frames && slot.inbound.available()) {
+    while (submitted < transport_.config.limits.receive_frames_per_connection_turn &&
+           slot.inbound.available()) {
       if (connection.buffered >= optiq::header_size) {
         const auto input = std::span(connection.input)
                                .subspan(connection.input_start, connection.buffered);
@@ -318,7 +318,7 @@ class TcpWorker : public Actor, public Actor::Callback {
         continue;
       }
       const bool writable = events & (POLLOUT | POLLHUP | POLLERR);
-      for (std::size_t sent = 0; sent < replies_per_turn; ++sent) {
+      for (std::size_t sent = 0; sent < transport_.config.limits.replies_per_connection_turn; ++sent) {
         if (!write_frame(slot, connection, now, writable))
           break;
       }
@@ -373,7 +373,7 @@ Transport::Transport(const Config &configuration)
     : config(configuration), send_gates(config.sessions.size()) {
   const auto count = config.sessions.size() * 2 + 4;
   for (std::size_t index = 0; index < count; ++index)
-    slots.emplace_back(config.limits.reply_slots);
+    slots.emplace_back(config.limits.inbound_slots, config.limits.reply_slots);
 }
 
 /// @brief Passes startup inputs and the exchange's failure callback to the BlueZone actor.

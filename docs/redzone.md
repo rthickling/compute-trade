@@ -203,6 +203,35 @@ so collect timing separately under equivalent placement. Shared last-level
 cache, memory bandwidth, power management, firmware and kernel work can
 still affect timing. Keep the evidence with the run and build IDs.
 
+## Backpressure observations
+
+Backpressure telemetry is compiled out by default. Build an instrumented
+exchange separately and use its executable in the
+[manual launch command](#launch-and-record).
+
+```sh
+CXX=g++-16 cmake --preset release -B build/backpressure \
+  -DCOMPUTE_TRADE_BACKPRESSURE_TELEMETRY=ON
+cmake --build build/backpressure --target ct_exchange
+```
+
+The instrumented build records reply and publication waits in RedZone or
+ordinary mode. It writes to standard error by default. To write to a file,
+set `backpressure_log` at the top level of the exchange configuration. The
+supervisor opens the path at startup and replaces any previous contents. Use
+a fresh filename to keep separate runs. The default build rejects a
+`backpressure_log` path.
+
+Each wait start and end records the command sequence, reason, required and
+available credits when the wait began, and the blocking session identity for
+private replies. End records include the duration in monotonic nanoseconds.
+A wait still active at shutdown is marked `wait_interrupted`. The final
+summary records the command FIFO peak, sampled publication and per-session
+reply queue peaks, and any dropped telemetry events. The matcher uses a
+fixed-size handoff and only the supervisor writes the log. See
+[configured limits](architecture.md#configured-limits) for queue capacities
+and per-turn budgets.
+
 ## Fresh Event pages during a stalled notice burst
 
 Use a dedicated GCC build to measure fresh Event backing allocations during

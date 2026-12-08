@@ -282,7 +282,7 @@ def same_iteration(command, worker):
 
 
 ## @brief Submits a burst large enough to observe the bounded callback turn.
-def case_burst_yields_between_callback_turns(exchange):
+def case_burst_yields_between_callback_turns(exchange, *, decode_limit=4, command_limit=32):
     exchange.subscribe()
     client = exchange.connect()
     exchange.control("gate", name="command_processing", value=False)
@@ -299,7 +299,7 @@ def case_burst_yields_between_callback_turns(exchange):
     assert [command["command_sequence"] for command in applied] == list(
         range(last["command_sequence"] - len(ids) + 1, last["command_sequence"] + 1)
     )
-    for phase, limit in (("frame_complete", 4), ("book_applied", 32)):
+    for phase, limit in (("frame_complete", decode_limit), ("book_applied", command_limit)):
         turns = [command["stages"][phase]["iteration"] for command in applied]
         assert turns == sorted(turns), turns
         assert all(len(list(turn)) <= limit for _, turn in itertools.groupby(turns)), turns
@@ -592,6 +592,12 @@ CASES = {
     "active_price_capacity": (case_price_capacity, {"active_prices": 1}),
     "sweep_capacity_is_atomic": (case_sweep_capacity_is_atomic, {"matching_max_fills": 1}),
     "burst_yields_between_callback_turns": (case_burst_yields_between_callback_turns, {}),
+    "asymmetric_callback_budgets": (
+        lambda exchange: case_burst_yields_between_callback_turns(exchange, decode_limit=2, command_limit=3),
+        {"inbound_slots_per_connection": 7, "receive_frames_per_connection_turn": 6,
+         "decode_frames_per_connection_turn": 2, "decode_frames_per_turn": 5,
+         "commands_per_turn": 3, "replies_per_connection_turn": 1},
+    ),
     "actual_simplx_iteration": (case_actual_simplx_iteration, {}),
     "private_fills_and_replay": (case_private_fills_and_replay, {}),
     "injector_reports_incomplete_recovery": (case_injector_reports_incomplete_recovery, {

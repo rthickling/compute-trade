@@ -185,6 +185,17 @@ the hard maximum accepted for each override.
 | `notice_handoff_slots` | 4 | In-flight notice batches |
 | `notice_batch_size` | 32 | Maximum records per notice batch |
 | `publication_capacity` | 1024 | Outstanding immutable market updates |
+| `inbound_slots_per_connection` | 4 | Complete inbound frames buffered per connection |
+| `receive_frames_per_connection_turn` | 4 | Frames BlueZone can hand off per connection per turn |
+| `decode_frames_per_connection_turn` | 4 | Frames the matcher can decode per connection per turn |
+| `decode_frames_per_turn` | 32 | Total frames the matcher can decode per turn |
+| `commands_per_turn` | 32 | Commands the matcher can retire per turn |
+| `replies_per_connection_turn` | 8 | Private replies BlueZone can send per connection per turn |
+
+Set these values in `limits` at startup. Capacity controls buffering, while
+per-turn budgets control how much work an actor does before yielding. The
+[RedZone backpressure log](redzone.md#backpressure-observations) can help
+identify which limit the workload is reaching.
 
 The maximum single-command publication batch must fit the configured
 publisher capacity. Orders beyond a logical order, sweep, reply-per-command,

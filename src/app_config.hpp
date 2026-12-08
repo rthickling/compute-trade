@@ -43,6 +43,12 @@ struct Limits {
   std::size_t notice_handoff{4};
   std::size_t notice_batch{32};
   std::size_t publication{1024};
+  std::size_t inbound_slots{4}; ///< Buffered frames per transport connection.
+  std::size_t receive_frames_per_connection_turn{4}; ///< BlueZone frame handoff budget.
+  std::size_t decode_frames_per_connection_turn{4}; ///< Matcher decode budget for one connection.
+  std::size_t decode_frames_per_turn{32}; ///< Matcher decode budget across connections.
+  std::size_t commands_per_turn{32}; ///< Matcher command execution budget.
+  std::size_t replies_per_connection_turn{8}; ///< BlueZone private reply send budget.
 };
 
 /// @brief Immutable startup configuration shared by exchange actors.
@@ -50,6 +56,7 @@ struct Config {
   Limits limits;
   std::vector<std::uint32_t> instruments;
   std::vector<SessionRule> sessions;
+  std::string backpressure_log; ///< Optional supervisor JSON Lines output path.
 };
 
 /// @brief Reads a small configuration or kernel text file.
@@ -81,6 +88,8 @@ inline std::size_t bounded(const Json &value, std::size_t maximum, const char *n
 inline Config load_config(const std::string &path) {
   const auto root = Json::parse(read_file(path));
   Config result;
+  if (root.has("backpressure_log"))
+    result.backpressure_log = root.get("backpressure_log").string();
   auto instruments = root.get("instruments");
   auto sessions = root.get("sessions");
   if (instruments.size() == 0 || instruments.size() > 32 ||
@@ -129,6 +138,12 @@ inline Config load_config(const std::string &path) {
         {"notice_handoff_slots", &l.notice_handoff, 32},
         {"notice_batch_size", &l.notice_batch, 128},
         {"publication_capacity", &l.publication, 16384},
+        {"inbound_slots_per_connection", &l.inbound_slots, 512},
+        {"receive_frames_per_connection_turn", &l.receive_frames_per_connection_turn, 512},
+        {"decode_frames_per_connection_turn", &l.decode_frames_per_connection_turn, 512},
+        {"decode_frames_per_turn", &l.decode_frames_per_turn, 1024},
+        {"commands_per_turn", &l.commands_per_turn, 1024},
+        {"replies_per_connection_turn", &l.replies_per_connection_turn, 512},
     };
     for (const auto &[name, target, max] : entries) {
       if (limits.has(name))

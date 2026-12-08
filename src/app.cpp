@@ -5,6 +5,7 @@
 #include "compute_trade/workers.hpp"
 #include "app_config.hpp"
 #include "app_io.hpp"
+#include "backpressure.hpp"
 #include "diagnostics.hpp"
 #include "order_transport.hpp"
 
@@ -36,8 +37,6 @@ using Clock = std::chrono::steady_clock;
 
 constexpr std::size_t no_connection = SIZE_MAX;
 constexpr std::size_t no_notice = SIZE_MAX;
-/// @brief Separate intake and execution budgets in one matcher callback.
-constexpr std::size_t commands_per_turn = 32;
 
 using order_transport::Phase;
 using order_transport::Reply;
@@ -210,6 +209,7 @@ struct AppState {
   std::shared_ptr<Workers> workers;
   order_transport::Transport transport;
   Diagnostics diag;
+  [[no_unique_address]] BackpressureTelemetry backpressure;
   std::atomic<bool> failed{};
   std::atomic<int> matcher_tid{-1};
   std::atomic<int> matcher_cpu{-1};
@@ -217,7 +217,8 @@ struct AppState {
   std::array<char, 512> error{};
 
   /// @brief Allocates transport state and selects whether the diagnostic log is enabled.
-  AppState(const Config &config, bool diagnostics) : transport(config), diag(diagnostics) {}
+  AppState(const Config &config, bool diagnostics)
+      : transport(config), diag(diagnostics), backpressure(config) {}
 
   /// @brief Publishes the first fatal error to the supervisor without throwing.
   /// @details The winning writer releases the failure flag after filling the error buffer.
@@ -347,6 +348,7 @@ class Gateway : public Actor, public Actor::Callback {
       event("command_sequenced", with_command(command));
     commands_.push(command);
     queue_peak_ = std::max(queue_peak_, commands_.size());
+    state_->backpressure.record([&](auto &log) { log.observe_commands(commands_.size()); });
   }
 
   /// @brief Detaches the TCP binding and schedules removal of the session's live orders.
@@ -380,6 +382,11 @@ class Gateway : public Actor, public Actor::Callback {
 
   /// @brief Publishes one private reply to the transport ring on the matcher thread.
   void append(Connection &connection, const Reply &message) {
+    state_->backpressure.record([&](auto &log) {
+      if (connection.session)
+        log.observe_replies(*connection.session,
+            limits_.reply_slots - connection.transport.outbound.available() + 1);
+    });
     connection.transport.outbound.push(message);
   }
 
@@ -870,8 +877,13 @@ class Gateway : public Actor, public Actor::Callback {
       const auto demand = reply_demand_[i];
       if (!demand)
         continue;
-      if (demand > connection_capacity(i))
+      const auto available = connection_capacity(i);
+      if (demand > available) {
+        state_->backpressure.record([&](auto &log) {
+          log.wait(command.sequence, "reply", i, demand, available);
+        });
         return blocked(command, "reply", 0);
+      }
       if (demand > UINT32_MAX - 2 - sessions_[i].outbound)
         throw std::overflow_error("private application sequence exhausted before applying command");
     }
@@ -884,11 +896,20 @@ class Gateway : public Actor, public Actor::Callback {
     }
 
     auto book_in_time = optiq::null_order_id;
+    std::size_t market_room = 0;
     if (rejection.empty()) {
-      const auto available = std::min(state_->workers->market_available(),
+      market_room = state_->workers->market_available();
+      const auto available = std::min(market_room,
                                       publication_cap_.value_or(limits_.publication));
-      if (available < plan_.changes.size())
+      if (available < plan_.changes.size()) {
+        state_->backpressure.record([&](auto &log) {
+          log.wait(command.sequence, "publication", {}, plan_.changes.size(), available);
+        });
         return blocked(command, "publication", plan_.changes.size());
+      }
+    }
+    state_->backpressure.record([](auto &log) { log.resume(); });
+    if (rejection.empty()) {
       book_in_time = command.disconnect
                          ? state_->transport.epoch_ns.load(std::memory_order_acquire)
                          : command.book_in_time;
@@ -920,8 +941,12 @@ class Gateway : public Actor, public Actor::Callback {
         if (++next_execution_id_ == UINT32_MAX)
           throw std::overflow_error("execution sequence exhausted");
       }
-      if (!plan_.changes.empty())
+      if (!plan_.changes.empty()) {
         state_->workers->publish(*this, plan_.changes, command.sequence);
+        state_->backpressure.record([&](auto &log) {
+          log.observe_publication(limits_.publication - market_room + plan_.changes.size());
+        });
+      }
     }
     update_peaks();
     state_->workers->record_command();
@@ -1141,11 +1166,11 @@ class Gateway : public Actor, public Actor::Callback {
     const auto size = active_slots_.size();
     const auto start = next == active_slots_.end() ? 0
                                                   : static_cast<std::size_t>(next - active_slots_.begin());
-    std::size_t remaining = commands_per_turn;
+    std::size_t remaining = limits_.decode_frames_per_turn;
     std::size_t count = 0;
     for (; count < size && commands_.available() && remaining; ++count) {
       const auto slot = active_slots_[(start + count) % size];
-      remaining -= service_input(slot, std::min(remaining, order_transport::inbound_frames));
+      remaining -= service_input(slot, std::min(remaining, limits_.decode_frames_per_connection_turn));
     }
     const auto advance = count > 0 && count < size ? count : 1;
     input_start_ = active_slots_[(start + advance) % size];
@@ -1206,7 +1231,7 @@ public:
         event("intake_paused", Json::object().set("reason", "command_queue_full").set("queue_depth", commands_.size()));
       }
       for (std::size_t applied = 0;
-           applied < commands_per_turn && process_commands_ && !commands_.empty() &&
+           applied < limits_.commands_per_turn && process_commands_ && !commands_.empty() &&
            apply(commands_.front()); ++applied)
         commands_.pop();
       if (commands_.available())
@@ -1257,6 +1282,10 @@ int run_app(const AppOptions &options, const volatile std::sig_atomic_t &stoppin
   if (options.redzone && !options.control_path.empty())
     throw std::invalid_argument("--acceptance-control is incompatible with --redzone; use --placement-file");
   const auto config = load_config(options.config);
+  if constexpr (!build::backpressure_telemetry) {
+    if (!config.backpressure_log.empty())
+      throw std::invalid_argument("backpressure_log requires a build with COMPUTE_TRADE_BACKPRESSURE_TELEMETRY=ON");
+  }
   const auto cores = choose_cores(options);
   if (options.redzone) {
     cpu_set_t housekeeping;
@@ -1341,8 +1370,27 @@ int run_app(const AppOptions &options, const volatile std::sig_atomic_t &stoppin
             << " matcher_cpu=" << cores.matcher << " publisher_cpu=" << cores.publisher
             << " blue_cpu=" << cores.blue << " scheduling=" << (options.redzone ? "redzone" : "ordinary")
             << std::endl;
-  while (!stopping && !state->failed.load())
+  // Only the supervisor touches the file. A failed sink leaves matching active.
+  bool write_backpressure = true;
+  while (!stopping && !state->failed.load()) {
+    state->backpressure.record([&](auto &log) {
+      if (write_backpressure) {
+        try {
+          log.drain();
+        } catch (const std::exception &error) {
+          std::cerr << "ct_exchange: " << error.what() << '\n';
+          write_backpressure = false;
+        }
+      }
+    });
     std::this_thread::sleep_for(20ms);
+  }
+  state->backpressure.record([&](auto &log) {
+    if (write_backpressure) {
+      engine.reset();
+      log.finish();
+    }
+  });
   if (state->failed.load())
     throw std::runtime_error(state->error.data());
   return 0;

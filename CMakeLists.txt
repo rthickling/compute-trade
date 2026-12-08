@@ -65,6 +65,9 @@ pkg_check_modules(JSON_C REQUIRED IMPORTED_TARGET json-c)
 ## @brief Link the exchange CLI to the actor implementation and its internal dependencies.
 add_library(compute_trade_exchange STATIC src/app.cpp src/order_transport.cpp src/workers.cpp)
 target_link_libraries(compute_trade_exchange PUBLIC compute_trade_headers PRIVATE engine PkgConfig::JSON_C)
+option(COMPUTE_TRADE_BACKPRESSURE_TELEMETRY "Compile matcher backpressure telemetry" OFF)
+configure_file(src/build_options.hpp.in generated/compute_trade/build_options.hpp @ONLY)
+target_include_directories(compute_trade_exchange PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 add_executable(ct_exchange src/main.cpp)
 target_link_libraries(ct_exchange PRIVATE compute_trade_exchange)
