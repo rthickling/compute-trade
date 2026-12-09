@@ -501,8 +501,8 @@ def run_case(executable, scenario, name, run_id, build_id, window, drain_ns):
                     "market_updates": published,
                     "private_fills_read": len(private_fills),
                 },
-                "queue_peak": gauges["peak_command_queue_depth"],
-                "queue_entry_size": gauges["command_queue_entry_size"],
+                "last_committed": gauges["last_committed"],
+                "last_published": gauges["last_published"],
                 "worker_placement": placement["workers"],
                 "client_and_subscriber_cpus": client_cpus,
                 "command_diagnostics": "streamed"

@@ -36,18 +36,17 @@ struct SessionRule {
 /// @see The [configuration reference](../docs/architecture.md#configured-limits) maps JSON keys to defaults.
 struct Limits {
   MatchLimits book{1024, 64, 512, 16};
-  std::size_t queue{128};
   std::size_t reply_slots{64};
   std::size_t ordinary_replay{128};
   std::size_t notices{2048};
   std::size_t notice_handoff{4};
   std::size_t notice_batch{32};
   std::size_t publication{1024};
-  std::size_t inbound_slots{4}; ///< Buffered frames per transport connection.
+  std::size_t inbound_slots{64}; ///< Maximum outstanding frames per connection, including in-flight Events.
   std::size_t receive_frames_per_connection_turn{4}; ///< BlueZone frame handoff budget.
-  std::size_t decode_frames_per_connection_turn{4}; ///< Matcher decode budget for one connection.
-  std::size_t decode_frames_per_turn{32}; ///< Matcher decode budget across connections.
-  std::size_t commands_per_turn{32}; ///< Matcher command execution budget.
+  std::size_t decode_frames_per_connection_turn{4}; ///< Per-connection input selection budget.
+  std::size_t decode_frames_per_turn{32}; ///< Aggregate input selection budget.
+  std::size_t commands_per_turn{32}; ///< Additional aggregate dispatch cap per BlueZone poll.
   std::size_t replies_per_connection_turn{8}; ///< BlueZone private reply send budget.
 };
 
@@ -131,7 +130,6 @@ inline Config load_config(const std::string &path) {
         {"live_orders_per_session", &l.book.live_orders_per_session, 1024},
         {"active_prices", &l.book.active_prices, 16384},
         {"matching_max_fills", &l.book.matching_max_fills, 128},
-        {"command_queue_capacity", &l.queue, 1024},
         {"reply_slots_per_session", &l.reply_slots, 512},
         {"ordinary_replay_capacity", &l.ordinary_replay, 2048},
         {"notice_slots", &l.notices, 16384},

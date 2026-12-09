@@ -64,14 +64,6 @@ bool would_retry() noexcept {
     return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
 }
 
-/// @brief Immutable typed update until TCP returns the slot's credit.
-/// @details Separate cache lines let the matcher write beside an update being read by the publisher.
-struct alignas(64) MarketSlot {
-    MarketUpdate update;
-    std::uint64_t command_sequence;
-};
-static_assert(sizeof(MarketSlot) == 64);
-
 /// @brief Projects a matcher change onto the Level 3 wire fields.
 MarketUpdate market_update(const BookChange &change) {
     const auto &order = change.order;
@@ -85,20 +77,27 @@ MarketUpdate market_update(const BookChange &change) {
             order.price, action == MarketUpdate::Action::remove ? 0 : order.remaining, order.priority};
 }
 
-/// @brief Transfers the position and count of one command's market slots to the publisher.
-/// @details Thread and CPU IDs are used only for diagnostic handoff observations.
-struct MarketEvent : Actor::Event {
+/// @brief One command's price-time ordered updates live on the same Simplx
+/// batch as this envelope. The publisher must consume them inside onEvent.
+struct MarketPayload {
     std::uint64_t first;
-    std::size_t count;
     std::uint64_t command_sequence;
+    std::span<const MarketUpdate> updates;
     int sender_tid;
     int sender_cpu;
+};
 
-    /// @brief Initializes a contiguous logical span of market slots and its command metadata.
-    MarketEvent(std::uint64_t begin, std::size_t size, std::uint64_t command,
-                int thread, int cpu) noexcept
-        : first(begin), count(size), command_sequence(command),
-          sender_tid(thread), sender_cpu(cpu) {}
+struct MarketEvent : Actor::Event {
+    MarketPayload payload;
+    explicit MarketEvent(const MarketPayload &row) : payload(row) {}
+};
+
+/// @brief Release encoded TCP storage to the socket actor. The bytes remain
+/// valid across partial writes until BlueZone returns whole-frame credits.
+struct EncodedEvent : Actor::Event {
+    std::uint64_t first;
+    std::size_t count;
+    EncodedEvent(std::uint64_t begin, std::size_t size) : first(begin), count(size) {}
 };
 
 /// @brief Identifies a notice lane offered to BlueZone for copying.
@@ -144,7 +143,7 @@ struct WorkerThread {
 
 } // namespace
 
-/// @brief Shared worker storage with atomic producer, encoder and sender frontiers.
+/// @brief Stable worker storage. Each actor owns its cursor and BlueZone publishes returned credits.
 struct Workers::Impl {
     class Publisher;
     class Blue;
@@ -152,10 +151,10 @@ struct Workers::Impl {
 
     /// @brief Preallocates market and notice storage and validates positive capacities.
     explicit Impl(WorkersConfig value)
-        : config(std::move(value)), market(config.market_capacity),
+        : config(std::move(value)),
           encoded_market(config.market_capacity),
           lanes(config.notice_handoff_slots), retained(config.notice_capacity) {
-        if (market.empty() || lanes.empty() || retained.empty() || !config.notice_batch_size)
+        if (encoded_market.empty() || lanes.empty() || retained.empty() || !config.notice_batch_size)
             throw std::invalid_argument("all worker capacities must be positive");
         for (auto &lane : lanes)
             lane.records.resize(config.notice_batch_size);
@@ -169,12 +168,12 @@ struct Workers::Impl {
     }
 
     WorkersConfig config;
-    std::vector<MarketSlot> market; ///< Matcher-written order deltas keyed by ring position.
-    std::vector<market_wire::UpdateFrame> encoded_market; ///< Publisher-written frames at the same positions.
+    std::vector<market_wire::UpdateFrame> encoded_market; ///< Final wire storage, released after TCP sends.
     std::vector<NoticeLane> lanes; ///< Reusable batches offered by the matcher to BlueZone.
     std::vector<RetainedNotice> retained; ///< Independent copies kept after a lane is released.
     std::vector<std::uint64_t> collected;
     Actor::ActorId publisher_id;
+    Actor::ActorId market_transport_id;
     Actor::ActorId blue_id;
     WorkerThread publisher_thread;
     WorkerThread blue_thread;
@@ -183,15 +182,14 @@ struct Workers::Impl {
     std::atomic<bool> market_broken{false};
     std::atomic<bool> notice_copy{true};
     alignas(64) std::atomic<std::uint64_t> market_read{}; ///< Slots retired by BlueZone after complete sends.
-    alignas(64) std::atomic<std::uint64_t> market_published{}; ///< Typed slots published by the matcher.
-    alignas(64) std::atomic<std::uint64_t> market_encoded{}; ///< Encoded slots published by the publisher.
+    alignas(64) std::uint64_t market_published{}; ///< Solely matcher-owned, includes Events in flight.
     alignas(64) std::atomic<std::uint64_t> completed{};
     alignas(64) std::atomic<std::uint64_t> sampled_completed{};
     std::atomic<std::uint64_t> copied_notices{};
     std::atomic<std::uint64_t> publisher_callbacks{};
 };
 
-/// @brief Event-driven publisher actor that encodes market slots on the second worker.
+/// @brief Event-driven publisher that consumes an immutable payload on the second core.
 class Workers::Impl::Publisher : public Actor, public Actor::Callback {
 public:
     /// @brief Registers the market Event handler and schedules the placement callback.
@@ -201,16 +199,35 @@ public:
         registerCallback(*this);
     }
 
-    /// @brief Extends the contiguous notified frontier and arms the encoding callback.
-    void onEvent(const MarketEvent &event) {
-        if (event.first != event_tail_)
+    /// @brief Only placement needs a callback. All subsequent work is Event-driven.
+    void onCallback() noexcept {
+        state_.publisher_thread.identify();
+        if (state_.config.diagnostic)
+            state_.publisher_callbacks.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    /// @brief Check continuity, encode directly into the already reserved
+    /// transport space and notify the socket actor before returning the page.
+    void onEvent(const MarketEvent &batch) {
+        const auto &event = batch.payload;
+        if (event.first != encoded_)
             throw std::logic_error("market Event out of sequence");
-        event_tail_ += event.count;
-        registerCallback(*this);
+        const auto capacity = state_.encoded_market.size();
+        auto slot = encoded_ % capacity;
+        for (const auto &update : event.updates) {
+            market_wire::encode(state_.encoded_market[slot], update,
+                                event.command_sequence, ++encoded_);
+            if (++slot == capacity)
+                slot = 0;
+        }
+        Event::Pipe(*this, state_.market_transport_id).push<EncodedEvent>(
+            event.first, event.updates.size());
         if (state_.config.diagnostic) {
+            state_.publisher_callbacks.fetch_add(1, std::memory_order_relaxed);
             const auto self = state_.publisher_thread.location("publisher");
             state_.log("market_event_received",
                        "{\"command_sequence\":" + std::to_string(event.command_sequence) +
+                       ",\"updates\":" + std::to_string(event.updates.size()) +
                        ",\"sender_thread_id\":" + std::to_string(event.sender_tid) +
                        ",\"sender_cpu\":" + std::to_string(event.sender_cpu) +
                        ",\"receiver_thread_id\":" + std::to_string(self.thread_id) +
@@ -218,45 +235,9 @@ public:
         }
     }
 
-    /// @brief Encodes up to 32 notified and published slots, then releases the encoded frontier.
-    /// @details The publisher leaves its callback unarmed between batches. It re-arms itself while an
-    /// Event's range still has work after the current turn.
-    void onCallback() noexcept {
-        if (state_.config.diagnostic)
-            state_.publisher_callbacks.fetch_add(1, std::memory_order_relaxed);
-        if (!identified_) {
-            state_.publisher_thread.identify();
-            identified_ = true;
-        }
-        if (encoded_ == event_tail_)
-            return;
-
-        const auto published = state_.market_published.load(std::memory_order_acquire);
-        const auto limit = std::min(event_tail_, published);
-        const auto count = std::min<std::uint64_t>(limit - encoded_, 32);
-        if (count) {
-            const auto capacity = state_.market.size();
-            auto slot = encoded_ % capacity;
-            for (std::uint64_t end = encoded_ + count; encoded_ != end; ++encoded_) {
-                const auto &record = state_.market[slot];
-                market_wire::encode(state_.encoded_market[slot], record.update,
-                                    record.command_sequence, encoded_ + 1);
-                if (++slot == capacity)
-                    slot = 0;
-            }
-            state_.market_encoded.store(encoded_, std::memory_order_release);
-        }
-        // Continue only while a received Event has work left. A batch may
-        // span several callbacks or still be awaiting the matcher's frontier.
-        if (encoded_ != event_tail_)
-            registerCallback(*this);
-    }
-
 private:
     Impl &state_;
-    std::uint64_t encoded_{}; ///< Number of frames encoded so far.
-    std::uint64_t event_tail_{}; ///< Exclusive logical end of all received market Event ranges.
-    bool identified_{};
+    std::uint64_t encoded_{};
 };
 
 /// @brief BlueZone actor for the single-subscriber market data TCP stream.
@@ -264,6 +245,8 @@ class Workers::Impl::MarketTransport : public Actor, public Actor::Callback {
 public:
     /// @brief Opens the nonblocking market listener and publishes its actual port.
     explicit MarketTransport(Impl *state) : state_(*state) {
+        state_.market_transport_id = getActorId();
+        registerEventHandler<EncodedEvent>(*this);
         listener_.reset(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
         if (!listener_)
             socket_error("market socket");
@@ -285,6 +268,13 @@ public:
         state_.port.store(ntohs(address.sin_port), std::memory_order_release);
 
         registerCallback(*this);
+    }
+
+    /// @brief Only contiguous ranges can be offered on the TCP stream.
+    void onEvent(const EncodedEvent &event) {
+        if (event.first != visible_)
+            throw std::logic_error("encoded market Event out of sequence");
+        visible_ += event.count;
     }
 
     /// @brief Advances the subscriber handshake or drains market data in a bounded turn.
@@ -376,10 +366,9 @@ private:
     /// @details The first buffer resumes at the previous partial-write offset. Credits
     /// return only for whole frames. A terminal error or sustained stall breaks the feed.
     void drain_updates() noexcept {
-        const auto visible = state_.market_encoded.load(std::memory_order_acquire);
-        if (read_ == visible)
+        if (read_ == visible_)
             return;
-        const auto batch = std::min<std::uint64_t>(visible - read_, max_send_frames);
+        const auto batch = std::min<std::uint64_t>(visible_ - read_, max_send_frames);
         std::array<iovec, max_send_frames> buffers;
         for (std::size_t i = 0; i < batch; ++i) {
             auto &frame = state_.encoded_market[(read_ + i) % state_.encoded_market.size()].bytes;
@@ -422,6 +411,7 @@ private:
     }
 
     Impl &state_;
+    std::uint64_t visible_{}; ///< Exclusive end of released encoded frames.
     Socket listener_;
     Socket client_;
     std::array<std::byte, market_wire::subscribe.size()> input_{};
@@ -538,32 +528,38 @@ std::size_t Workers::market_available() const noexcept {
     if (!impl_->market_ready.load(std::memory_order_acquire) ||
         impl_->market_broken.load(std::memory_order_acquire))
         return 0;
-    const auto written = impl_->market_published.load(std::memory_order_relaxed);
     const auto read = impl_->market_read.load(std::memory_order_acquire);
-    return impl_->market.size() - static_cast<std::size_t>(written - read);
+    return impl_->encoded_market.size() - static_cast<std::size_t>(impl_->market_published - read);
 }
 
-void Workers::publish(Actor &sender, std::span<const BookChange> changes,
-                      std::uint64_t command_sequence) {
-    if (changes.empty())
-        return;
-    const auto consumed = impl_->market_read.load(std::memory_order_acquire);
-    const auto first = impl_->market_published.load(std::memory_order_relaxed);
-    const auto room = impl_->market.size() - static_cast<std::size_t>(first - consumed);
-    if (changes.size() > room)
-        throw std::logic_error("market publication was not reserved");
-    const auto capacity = impl_->market.size();
-    auto slot = first % capacity;
-    for (const auto &change : changes) {
-        impl_->market[slot] = {market_update(change), command_sequence};
-        if (++slot == capacity)
-            slot = 0;
+const Actor::ActorId &Workers::publisher_id() const noexcept {
+    return impl_->publisher_id;
+}
+
+void Workers::stage_market(Actor::Event::BufferedPipe &pipe,
+                           std::span<const BookChange> changes, std::uint64_t command_sequence) {
+    // Splitting at a fixed page-safe count also bounds each publisher handler.
+    // All chunks remain private until the matcher has committed this command.
+    constexpr std::size_t chunk = 128;
+    static_assert(chunk * sizeof(MarketUpdate) <= tredzone::Engine::DEFAULT_EVENT_ALLOCATOR_PAGE_SIZE);
+    auto first = impl_->market_published;
+    const bool diagnostic = static_cast<bool>(impl_->config.diagnostic);
+    while (!changes.empty()) {
+        const auto count = std::min(chunk, changes.size());
+        auto *records = pipe.allocate<MarketUpdate>(count);
+        for (std::size_t i = 0; i < count; ++i)
+            std::construct_at(records + i, market_update(changes[i]));
+        pipe.push<MarketEvent>(MarketPayload{
+            first, command_sequence, {records, count}, diagnostic ? ::gettid() : -1,
+            diagnostic ? ::sched_getcpu() : -1});
+        first += count;
+        changes = changes.subspan(count);
     }
-    const auto diagnostic = static_cast<bool>(impl_->config.diagnostic);
-    Actor::Event::Pipe(sender, impl_->publisher_id).push<MarketEvent>(
-        first, changes.size(), command_sequence, diagnostic ? ::gettid() : -1,
-        diagnostic ? ::sched_getcpu() : -1);
-    impl_->market_published.store(first + changes.size(), std::memory_order_release);
+}
+
+void Workers::publish(Actor::Event::BufferedPipe &pipe, std::size_t count) {
+    pipe.flush();
+    impl_->market_published += count;
 }
 
 bool Workers::offer_notices(Actor &sender, std::uint64_t batch_id,

@@ -32,7 +32,7 @@ original live order intact. Side and order type are fixed.
 The supported Optiq envelope contains an inclusive frame length followed by
 the fixed block length, template ID, schema ID and version. Each is a
 little-endian 16-bit value. The Optiq subset uses schema 0 and version 354.
-The gateway assembles fragmented frames and processes coalesced frames.
+BlueZone assembles fragmented frames and delimits coalesced frames.
 A frame with invalid length, layout, or a template unexpected in the
 connection's current state closes that connection. Supported layouts include
 NewOrder (01), Ack (03), Fill (04), Kill (05), CancelReplace (06), Reject (07),
@@ -42,7 +42,7 @@ in the supported workflow. The selected segment is continuous lit limit
 trading. Use instrument IDs configured for this run and prices in integer
 ticks. [Optiq OEG SBE specification](https://connect.euronext.com/sites/default/files/it-documentation/Optiq%20OEG%20SBE%20Messages%20-%20Interface%20Specification%20-%20Euronext%20Cash%20and%20Derivatives%20Markets%20-%20External%20-%20v5.354.0.pdf)
 
-Each application request admitted to the command FIFO produces one Ack, Kill
+Each completed application request produces one Ack, Kill
 or Reject carrying its Client Order ID. Ack Type identifies entry or replace.
 The Ack includes the exchange ID, submitted total quantity, symbol, side, limit price,
 priority and the executed-on-entry flags. Fill (04) identifies each side's
@@ -55,7 +55,7 @@ precedes any fills routed to the same session for that command.
 
 Book IN and Trade Time are UTC epoch times in nanoseconds drawn from clock
 samples published by BlueZone. A successful live request keeps the Book IN
-sample observed at decode, even if it waits in the queue. A disconnect takes
+sample observed at decode. A disconnect takes
 its sample before committing its removals. A trading command uses one
 post-commit sample for both sides of all its fills. Reject Book IN Time and
 unmeasured optional gateway transport timings use their numeric nulls.
@@ -74,27 +74,53 @@ close the stream without a reply.
 See [order-entry latency notes](order-entry-latency.md) for the hot-path review
 and the layout and specialization experiments.
 
-BlueZone owns the TCP sockets. It passes framed bytes to the matcher
-through per-connection queues. The matcher sequences application requests
-and detected disconnects in a global FIFO. With no earlier work or output
-backpressure, decode, book mutation and response encoding can share one
-Simplx iteration. See the [acceptance controls](../tests/acceptance/README.md#test-controls)
-for the observations used to check that path.
+The [redesign decisions](https://docs.google.com/document/d/16YkcHgexLb4-eBLsT93cQI0PLOQ6L3OCbQpH6GUTkQ8/edit)
+describe the trade-offs. The current TCP implementation has one ingress actor,
+one writer for all configured books and a separate market encoder.
 
-The matcher plans exact book and output changes before applying them. It
-checks live order, price and sweep limits, notice reservations, complete
-private reply space, and publication credits. A temporary shortage at the
-head pauses matching while output drains. Later requests remain queued.
-Intake pauses if the command queue fills. A private socket that makes no
-write progress for 30 seconds closes. A market write that detects subscriber
-loss or remains blocked for 30 seconds ends the run. An idle feed can detect
-a lost subscriber on the next write.
+1. BlueZone polls sockets in rotating order and sends complete frames in
+   `InputEvent` batches. Within a connection TCP byte order wins. Across
+   connections the order of pushes from this one actor wins, including
+   closes. This is software arbitration. It makes no claim about arrival
+   order at the NIC. A socket index stays unavailable until a return
+   `Retired` Event follows all private output for the old connection.
+2. The gateway decodes one frame, checks its session and assigns a
+   global command number to each order request or disconnect. It prepares
+   the full change and counts every private reply by destination, including
+   the Ack and both sides of a self-match. It checks sequence space,
+   disconnect reservations and the number of market updates.
+3. Before mutation the gateway stages both output chains in Simplx
+   `Event::BufferedPipe` storage. It commits the plan once, encodes private
+   replies in replay history, copies them into the reserved Events and
+   flushes the chains before decoding another frame. A business rejection
+   uses one private credit and leaves the book unchanged. There is no
+   decoded-command FIFO or retry of a blocked plan.
+4. The publisher consumes each `MarketEvent` inside its handler. It assigns
+   feed sequences and encodes directly into the final TCP frame storage.
+   An `EncodedEvent` releases that range to BlueZone. BlueZone also copies
+   private Event bytes to its own socket storage. Both paths return credits
+   only after a complete frame is sent, including any short-write retries.
 
-The matching worker converts its planned book changes directly into
-immutable handoff slots and sends their indexes through Simplx Events.
-The publisher assigns consecutive market sequence numbers, encodes the
-frames and releases them to the BlueZone socket actor. BlueZone returns
-publication credits after sending complete frames.
+Event arrays use the same batch as their envelope. Each output chunk holds
+at most 128 records. Ordinary private Events reserve space for the largest
+encoded reply (145 bytes) plus routing metadata. Receivers discard all
+references before their handlers return. Credits bound in-flight frames,
+including unsent bytes, but Simplx can still allocate additional Event pages.
+Flush makes work eligible for transfer at the batch boundary. It does not guarantee delivery in that turn.
+See the [Event definitions](../src/order_transport.hpp) and
+[acceptance controls](../tests/acceptance/README.md#test-controls).
+
+**Overload during qualification.** If a selected input batch, a private
+destination or the publisher lacks credits, the exchange stops with a
+diagnostic on standard error. A request that needs market output before
+the subscriber is ready also hits this condition. The failing command
+cannot mutate the book. A later failure in delivery cannot undo an
+execution. The diagnostic reports `last_committed` (command committed),
+`last_published` (command flushed to the publisher) and `market_sent`
+(complete feed frames sent to TCP). These are different milestones.
+A private connection that stalls for 30 seconds closes and uses normal
+disconnect recovery. A market send that detects loss or stalls for 30
+seconds ends the run. An idle feed can detect loss on its next write.
 
 The market client sends Subscribe (template 1) and waits for Ready (2) at
 sequence zero. BookUpdate (3) uses a 64-byte frame, including the same
@@ -107,9 +133,8 @@ See the [market data schema](../schema/market-data.xml) for field order and
 types and the [subscriber](../tools/market_subscriber.py) for a reader.
 
 The Actor allocator holds book records and price and ID indexes across
-requests. Simplx Events carry temporary handoff metadata. Bounded
-publication and disconnect arrays hold the records referred to by Events.
-The writer can reuse handoff slots when the receiving actor releases them.
+requests. Disconnect records have their own reserved lifetime through
+confirmation, independent of the transient Event batches.
 BlueZone periodically samples the cumulative command count. Verbose
 diagnostics are available only when the explicitly local Unix control
 socket is enabled.
@@ -168,8 +193,7 @@ numeric nulls. Firm names use one to eight non-NUL ASCII bytes.
 
 Missing limit keys use the defaults below. Socket slots are bounded by twice
 the configured session count plus four. Input storage is 4,096 bytes per
-connection and the largest supported frame is 256 bytes. A full queue applies
-TCP backpressure. See the [configuration parser](../src/app_config.hpp) for
+connection and the largest supported frame is 256 bytes. See the [configuration parser](../src/app_config.hpp) for
 the hard maximum accepted for each override.
 
 | Configuration | Default | Effect |
@@ -178,28 +202,35 @@ the hard maximum accepted for each override.
 | `live_orders_per_session` | 64 | Live orders and maximum disconnect removal work per session |
 | `active_prices` | 512 | Active price levels across instruments and sides |
 | `matching_max_fills` | 16 | Maximum maker fills per order or amendment |
-| `command_queue_capacity` | 128 | Waiting commands in the global FIFO |
-| `reply_slots_per_session` | 64 | Unsent private frame slots per connection |
+| `reply_slots_per_session` | 64 | Private frames in flight or pending TCP delivery per connection |
 | `ordinary_replay_capacity` | 128 | Newest ordinary messages retained per session |
 | `notice_slots` | 2048 | Live reservations plus unconfirmed disconnect notices |
 | `notice_handoff_slots` | 4 | In-flight notice batches |
 | `notice_batch_size` | 32 | Maximum records per notice batch |
-| `publication_capacity` | 1024 | Outstanding immutable market updates |
-| `inbound_slots_per_connection` | 4 | Complete inbound frames buffered per connection |
+| `publication_capacity` | 1024 | Market updates from admission to complete TCP send |
+| `inbound_slots_per_connection` | 64 | Frames dispatched to the gateway and still unconsumed |
 | `receive_frames_per_connection_turn` | 4 | Frames BlueZone can hand off per connection per turn |
-| `decode_frames_per_connection_turn` | 4 | Frames the matcher can decode per connection per turn |
-| `decode_frames_per_turn` | 32 | Total frames the matcher can decode per turn |
-| `commands_per_turn` | 32 | Commands the matcher can retire per turn |
+| `decode_frames_per_connection_turn` | 4 | Additional per-connection cap on frames selected by BlueZone |
+| `decode_frames_per_turn` | 32 | Aggregate BlueZone dispatch cap per turn |
+| `commands_per_turn` | 32 | Additional aggregate cap on frames dispatched per BlueZone turn |
 | `replies_per_connection_turn` | 8 | Private replies BlueZone can send per connection per turn |
 
-Set these values in `limits` at startup. Capacity controls buffering, while
-per-turn budgets control how much work an actor does before yielding. The
-[RedZone backpressure log](redzone.md#backpressure-observations) can help
-identify which limit the workload is reaching.
+Set these values in `limits` at startup. The old `command_queue_capacity`
+setting has no effect. The inbound default increased from four to 64 to
+allow several dispatches in flight without pausing intake. Tune it against
+measured bursts. Each BlueZone poll uses the smaller receive/decode limit
+per connection and the smaller decode/command limit overall. Every selected
+frame counts, even a session message. A close travels as a separate Event.
+On a failed private write BlueZone first dispatches the eligible complete
+frames remaining in its receive buffer, even beyond the normal turn budget.
+Simplx can deliver multiple batches in one matcher iteration, so these
+settings do not cap work per receiving iteration.
 
-The maximum single-command publication batch must fit the configured
-publisher capacity. Orders beyond a logical order, sweep, reply-per-command,
-price or notice limit receive a rejection before book mutation. Retries use
-the next inbound sequence and a suitable request identifier. Exhausting an
-identifier or hitting an internal invariant stops the run. Operating rates
-and sustained backlog evidence are reported by the paced workload runner.
+The publication capacity must accommodate the maximum single-command batch.
+For a session trading with its own resting orders, a sweep of `N` makers
+needs `1 + 2N` free private credits. Allow for earlier unsent replies too.
+An order that exceeds a business limit on live orders, prices, sweep depth
+or notice reservations receives a Reject if its reply fits. An internal
+output shortage halts the run. See the
+[optional occupancy log](redzone.md#backpressure-observations) and
+[paced workload guide](workloads.md) for sizing evidence.

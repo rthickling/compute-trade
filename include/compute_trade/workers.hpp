@@ -56,7 +56,7 @@ struct WorkerStatistics {
   std::uint64_t commands_completed;
   std::uint64_t market_updates_sent;
   std::uint64_t notices_copied;
-  std::uint64_t publisher_callbacks; ///< Publisher callback count collected only with diagnostics.
+  std::uint64_t publisher_callbacks; ///< Publisher startup and payload handlers observed in diagnostics.
 };
 
 /// @brief Listener and storage capacities plus the optional acceptance diagnostic sink.
@@ -72,8 +72,8 @@ struct WorkersConfig {
 };
 
 /// @brief Matcher-facing API for market publication and disconnect notice handoff.
-/// @details The matcher is the single producer. The publisher encodes notified
-/// market slots and BlueZone owns TCP delivery and notice copies. See the
+/// @details The matcher is the single producer. The publisher consumes Event payloads
+/// in its handler and BlueZone owns TCP delivery and notice copies. See the
 /// [exchange architecture](../../docs/architecture.md#sequencing-publication-and-memory).
 class Workers {
 public:
@@ -105,13 +105,14 @@ public:
 
   /// @return Producer credits available after the subscriber is ready. A credit returns after a complete send.
   std::size_t market_available() const noexcept;
-  /// @brief Converts ordered book changes into immutable market slots and sends one Event.
-  /// @param sender Matcher actor that owns the producer side.
-  /// @param changes Ordered, committed changes from one command.
-  /// @param command_sequence Global command number carried by each market update.
-  /// @pre The matcher checked enough publication credits for all changes before commit.
-  void publish(tredzone::Actor &sender, std::span<const BookChange> changes,
-               std::uint64_t command_sequence);
+  /// @return Destination for this command's buffered market Events.
+  const tredzone::Actor::ActorId &publisher_id() const noexcept;
+  /// @brief Project a complete plan into unpublished, batch-owned Event data.
+  /// No pointer into the matcher or its reusable plan crosses cores.
+  void stage_market(tredzone::Actor::Event::BufferedPipe &pipe,
+                    std::span<const BookChange> changes, std::uint64_t command_sequence);
+  /// @brief Charge credits and release the staged Events in the same turn after commit.
+  void publish(tredzone::Actor::Event::BufferedPipe &pipe, std::size_t count);
 
   /// @brief Copies records into an available lane and sends its index to BlueZone.
   /// @param sender Matcher actor that owns the producer side.

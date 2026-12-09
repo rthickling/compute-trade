@@ -215,22 +215,18 @@ CXX=g++-16 cmake --preset release -B build/backpressure \
 cmake --build build/backpressure --target ct_exchange
 ```
 
-The instrumented build records reply and publication waits in RedZone or
-ordinary mode. It writes to standard error by default. To write to a file,
-set `backpressure_log` at the top level of the exchange configuration. The
-supervisor opens the path at startup and replaces any previous contents. Use
-a fresh filename to keep separate runs. The default build rejects a
+The instrumented build records peak outstanding publication credits and
+private replies per session. At shutdown the supervisor writes a single
+`backpressure_summary` JSON record to standard error. To use a file, set
+`backpressure_log` at the top level of the exchange configuration. The
+supervisor replaces the file at startup. The default build rejects a
 `backpressure_log` path.
 
-Each wait start and end records the command sequence, reason, required and
-available credits when the wait began, and the blocking session identity for
-private replies. End records include the duration in monotonic nanoseconds.
-A wait still active at shutdown is marked `wait_interrupted`. The final
-summary records the command FIFO peak, sampled publication and per-session
-reply queue peaks, and any dropped telemetry events. The matcher uses a
-fixed-size handoff and only the supervisor writes the log. See
-[configured limits](architecture.md#configured-limits) for queue capacities
-and per-turn budgets.
+The matcher never waits for output space. Both builds report fatal
+capacity failures on standard error, including the stage and available
+credits. Use the [configuration reference](architecture.md#configured-limits)
+to size for bursts and the [sequencing notes](architecture.md#sequencing-publication-and-memory)
+to interpret the last committed, published and sent positions.
 
 ## Fresh Event pages during a stalled notice burst
 
@@ -255,7 +251,7 @@ one older unconfirmed notice. With BlueZone copying paused it disconnects
 all 16 sessions, observes four full handoff batches and 896 notices
 waiting in reserved storage, and then checks all removals, replay and
 confirmations. The timestamps delimit the burst after prefill. The report
-records both sending CPUs, explicit counts and capture losses, plus
+records both RedZone CPUs and the BlueZone ingress CPU separately, capture losses,
 binary hashes, inline call stacks and the pinned Simplx source revision.
 Use this build for allocation evidence and a regular build for latency
 measurement. It can run without hardware performance counter or tracing

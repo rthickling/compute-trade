@@ -173,6 +173,9 @@ struct Layout {
   std::span<const std::uint8_t> groups{}; ///< Block width expected in each two-byte group header.
   std::uint16_t schema{};
   std::uint16_t version{354};
+
+  /// @return Inclusive wire length when all optional groups are empty.
+  constexpr std::size_t encoded_size() const { return header_size + size + 2 * groups.size(); }
 };
 
 /// @name Repeating-group widths in v354 wire order
@@ -191,7 +194,7 @@ constexpr std::int32_t null_int = std::numeric_limits<std::int32_t>::min();
 
 /// @brief Selects the required layout, including the schema and version.
 /// @throws std::invalid_argument If the template is outside the implemented subset.
-inline Layout layout(Template type) {
+constexpr Layout layout(Template type) {
   switch (type) {
   case Template::NewOrder:
     return {74, new_order_groups};
@@ -270,6 +273,13 @@ inline void read_request_instrument(Message &message,
 
 } // namespace detail
 
+/// @brief Largest ordinary private reply produced by this encoder, with empty groups.
+/// The handoff can reserve each record before the book is committed.
+inline constexpr auto max_reply_size = std::max({
+    detail::layout(Template::Ack).encoded_size(), detail::layout(Template::Fill).encoded_size(),
+    detail::layout(Template::Kill).encoded_size(), detail::layout(Template::Reject).encoded_size()});
+static_assert(max_reply_size <= max_frame_size);
+
 /// @brief Validates the inclusive TCP frame length in a complete envelope header.
 /// @return Declared frame size. Its body may still be arriving on the socket.
 /// @throws std::invalid_argument If the envelope header is incomplete or the length is out of bounds.
@@ -291,7 +301,7 @@ inline std::size_t frame_length(std::span<const std::byte> bytes) {
 inline void encode_into(const Message &message, Frame &frame) {
   using namespace detail;
   const auto description = layout(message.type);
-  frame.size = header_size + description.size + 2 * description.groups.size();
+  frame.size = description.encoded_size();
   const auto bytes = std::span(frame.bytes).first(frame.size);
   store(bytes, 0, static_cast<std::uint16_t>(frame.size));
   store(bytes, 2, description.size);

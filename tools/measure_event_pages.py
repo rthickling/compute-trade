@@ -101,7 +101,7 @@ def read_trace(path, identity):
     return trace
 
 
-## @brief Resets a session and returns the global sequence of its queued disconnect.
+## @brief Resets a session and returns the global sequence of its ordered disconnect.
 def disconnect(exchange, session, access):
     session.close(reset=True)
     return exchange.wait_for("command_sequenced", kind="disconnect", logical_access_id=access,
@@ -186,13 +186,16 @@ def capture(exchange_binary, identity, raw_trace_path):
         require(len(initial["orders"]) == MAX_LIVE and initial["notice_slots_occupied"] == NOTICE_LIMIT,
                 "starting book did not fill both the live cap and reservation capacity")
         exchange.control("gate", name="notice_copy", value=False)
-        exchange.control("gate", name="command_processing", value=False)
-        commands = [(disconnect(exchange, clients[access], access), access) for access in clients]
-        queued = exchange.snapshot()["queued_command_sequences"]
-        require(queued == [seq for seq, _ in commands], "disconnects were not staged as one burst")
-
+        # Reset all streams before any diagnostic round trip. BlueZone
+        # arbitrates simultaneous closes, so consume removals in observed order.
         started = time.monotonic_ns()
-        exchange.control("gate", name="command_processing", value=True)
+        for client in clients.values():
+            client.close(reset=True)
+        commands = sorted(
+            (exchange.wait_for("command_sequenced", kind="disconnect", logical_access_id=access,
+                               partition_id=1)["command_sequence"], access)
+            for access in clients
+        )
         for seq, access in commands:
             done = exchange.wait_for("command_complete", command_sequence=seq)
             require(done["market_update_count"] == ENTRIES, "disconnect removed the wrong order count")
@@ -220,11 +223,13 @@ def capture(exchange_binary, identity, raw_trace_path):
 
     trace = read_trace(raw_trace_path, identity)
     live = [row for row in trace["allocations"] if started <= row["monotonic_ns"] <= stopped]
-    # Keep both configured sending cores even if one did not create Events in
-    # this scenario. The evidence validator requires an explicit zero count.
+    # BlueZone now sends ordered close Events. Keep this count separate
+    # from the RedZone evidence schema, which requires both reserved CPUs.
     observed_cpus = {worker["cpu"] for worker in placement["workers"]
                      if worker["role"] in ("gateway_matcher", "publisher")}
-    require(all(row["cpu"] in observed_cpus for row in live),
+    blue_cpu = next(worker["cpu"] for worker in placement["workers"]
+                    if worker["role"] == "order_transport")
+    require(all(row["cpu"] in observed_cpus | {blue_cpu} for row in live),
             "unexpected worker allocated fresh Event backing in the measured window")
     counts = Counter(row["cpu"] for row in live)
     burst = {
@@ -235,6 +240,7 @@ def capture(exchange_binary, identity, raw_trace_path):
         "ready_waiting_at_peak": stalled["notice_ready_waiting"],
         "probe": "GNU linker wrap=malloc at DWARF-verified fresh Event backing call sites",
         "lost_samples": trace["lost_samples"],
+        "bluezone_event_pages": {"cpu": blue_cpu, "count": counts[blue_cpu]},
         "fresh_event_pages_by_cpu": {cpu: counts[cpu] for cpu in sorted(observed_cpus)},
     }
     hardware.validate_notice_burst(burst, observed_cpus)

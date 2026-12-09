@@ -252,6 +252,11 @@ class Exchange:
         self.control_path = control_path
         self.connections = []
         self.injector: Path | None = None
+        self.failure_fields = ()
+
+    ## @brief Require a spontaneous, diagnosed exit before fixture cleanup sends any signal.
+    def expect_failure(self, *fields):
+        self.failure_fields = fields
 
     ## @brief Opens a timed raw TCP connection to the order-entry endpoint.
     def raw_connection(self):
@@ -348,6 +353,7 @@ def launch(executable, limits=None, *, session_fixtures=None, env=None, placemen
         output.start()
         exchange = None
         failed = False
+        expected_status = 0
         try:
             try:
                 line = readiness.get(timeout=TIMEOUT)
@@ -360,6 +366,13 @@ def launch(executable, limits=None, *, session_fixtures=None, env=None, placemen
                 raise AssertionError(f"invalid exchange READY endpoint: {line!r}")
             exchange = Exchange(ports, control)
             yield exchange
+            if exchange.failure_fields:
+                expected_status = 1
+                process.wait(timeout=TIMEOUT)
+                output.join(timeout=TIMEOUT)
+                failures = [line for line in lines if line.startswith("ct_exchange: ")]
+                if len(failures) != 1 or not all(field in failures[0] for field in exchange.failure_fields):
+                    raise AssertionError(f"expected one fatal diagnostic containing {exchange.failure_fields}")
         except BaseException as error:
             failed = True
             error.add_note("ct_exchange output (last 40 lines):\n" + "\n".join(lines))
@@ -378,5 +391,5 @@ def launch(executable, limits=None, *, session_fixtures=None, env=None, placemen
                 if exchange is not None:
                     exchange.close()
                 output.join(timeout=TIMEOUT)
-            if not failed and result != 0:
+            if not failed and result != expected_status:
                 raise AssertionError(f"exchange exited with status {result}:\n" + "\n".join(lines))

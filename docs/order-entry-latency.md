@@ -6,11 +6,11 @@ GCC 16 x86-64 probes. They give hypotheses for RedZone timing runs.
 
 ## Where latency can accumulate
 
-BlueZone receives TCP frames. The gateway on the matcher core decodes and
-sequences them, prepares a book plan, checks output capacity, commits the
-plan, and encodes the private replies. It then publishes the book changes for
-market encoding on the second RedZone core. A reply or publication stall can
-hold the FIFO head and cause the next turn to prepare that command again.
+BlueZone selects complete frames and sends them in Simplx Events. The
+gateway decodes, plans, reserves output, commits and flushes each request
+before decoding the next. Measure the time between dispatch and handling
+as well as the work on the matcher. Several frames can share a Simplx
+transfer, and the first output can wait for the rest of the turn.
 `book_in_time` and `trade_time` are samples from the BlueZone clock feed, so use
 separate elapsed-time measurements for matcher work.
 [Gateway flow](../src/app.cpp) · [Exchange architecture](architecture.md#sequencing-publication-and-memory)
@@ -30,8 +30,10 @@ session's order for the same firm.
 The live book already uses Simplx's Actor allocator for the price map, order
 lists, and ID index. A newly resting order allocates a list node and an ID node,
 plus a map node when it opens a price. The allocator replenishes its free lists
-on demand. The plan vectors and the command, replay, and transport rings are
-allocated up front. Publication has a separate Simplx Event allocator.
+on demand. The plan vectors, replay history and socket storage are allocated up front.
+Ingress, private replies and market updates use the Simplx Event allocator.
+The [page probe](redzone.md#fresh-event-pages-during-a-stalled-notice-burst)
+measures fresh backing allocations during a burst.
 [Gateway setup](../src/app.cpp) · [Publication](../src/workers.cpp)
 
 `BookOrder` is 64 bytes, its list node is 80 bytes, and the Actor allocator
@@ -69,9 +71,9 @@ across the vector. Measure the whole sweep as well as the record density.
   lookup to recover the eight wire bytes.
 - **Kind.** `MatchKind` could select a narrow operation-specific helper after
   runtime dispatch. Removing the tag reduces `MatchCommand` from 64 to 56
-  bytes and `MatchPlan` from 168 to 160 bytes. The gateway queues decoded
-  messages and reuses one plan, so neither saving shrinks resting orders or
-  the command FIFO. A probe specializing all four kinds across both `prepare`
+  bytes and `MatchPlan` from 168 to 160 bytes. The gateway uses stack-local
+  commands and reuses one plan, so neither saving shrinks resting orders.
+  A probe specializing all four kinds across both `prepare`
   and `commit` grew emitted code from 15,241 to 20,073 bytes. Mixed traffic
   may bring more of that code into the instruction cache. Check cycles on a
   representative command mix to see whether fewer branches repay that cost.
@@ -98,5 +100,5 @@ separately and collect scoped branch and instruction-cache counters where
 available. The existing acceptance controls are disabled in RedZone, so use
 separate measurements for matcher timings. Compare one change at a time.
 An instrumented build can record [backpressure observations](redzone.md#backpressure-observations)
-for output waits and sampled queue peaks during RedZone runs.
+for peak outstanding replies and market updates during RedZone runs.
 [Benchmark guide](matcher-benchmark.md) · [RedZone placement](redzone.md#launch-and-record)

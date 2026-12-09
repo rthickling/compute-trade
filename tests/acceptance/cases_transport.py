@@ -5,6 +5,8 @@
 import itertools
 import json
 import os
+import socket
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -92,6 +94,22 @@ def case_malformed_suffix_follows_complete_frame(exchange):
     assert added["order_id"] == removed["order_id"]
 
 
+## @brief A clean EOF must follow all complete frames, even across dispatch turns.
+def case_eof_after_burst(exchange):
+    market = exchange.subscribe()
+    client = exchange.connect()
+    # The incomplete suffix must create neither a command nor an order.
+    burst = [client.encode_new_order(cid, 1, wire.SELL, 100, 1) for cid in range(1, 11)]
+    client.send(b"".join(burst) + burst[-1][:20])
+    client.socket.shutdown(socket.SHUT_WR)
+    close = exchange.wait_for("command_complete", kind="disconnect", **SESSION)
+    assert close["command_sequence"] == 11 and close["market_update_count"] == 10, close
+    changes = market.consume(20)
+    assert [row["command_sequence"] for row in changes] == list(range(1, 11)) + [11] * 10
+    assert [row["action"] for row in changes] == ["add"] * 10 + ["remove"] * 10
+    assert exchange.snapshot()["orders"] == []
+
+
 ## @brief Confirms that sending an application frame before Logon closes the connection.
 def case_logon_required(exchange):
     with exchange.raw_connection() as socket_without_logon:
@@ -162,34 +180,92 @@ def case_partial_ack_disconnect_replays_full_frame(exchange):
     assert acks(returning, 109).fields["sequence"] == notice.fields["sequence"] + 1
 
 
-## @brief Holds private output and checks that a full command FIFO stalls intake and resumes in order.
-def case_queue_full_and_reply_blocked(exchange):
+## @brief A pending Ack occupies its credit until the final byte is written.
+def case_reply_capacity_halts(exchange):
     exchange.subscribe()
-    first = exchange.connect()
-    second = exchange.connect(access=2)
+    client = exchange.connect()
     exchange.control("gate", name="private_send", value=False, **SESSION)
-    first.new_order(110, 1, wire.SELL, 110, 1)
+    client.new_order(110, 1, wire.SELL, 110, 1)
     completed(exchange, 110)
-    first.new_order(111, 1, wire.SELL, 105, 1)
-    head = exchange.wait_for("command_blocked", reason="reply", client_order_id=111, **SESSION)
-    second.new_order(112, 1, wire.SELL, 105, 1)
-    queued = exchange.wait_for("command_sequenced", client_order_id=112, **OTHER)
-    second.new_order(113, 1, wire.SELL, 105, 1)
-    exchange.wait_for("intake_paused", reason="command_queue_full", queue_depth=2)
-    waiting = exchange.snapshot()
-    assert waiting["queued_command_sequences"] == [
-        head["command_sequence"], queued["command_sequence"]
-    ], waiting
-    assert len(waiting["orders"]) == 1
-    second.expect_quiet()
+    exchange.wait_for("private_write_blocked", **SESSION)
+    client.new_order(111, 1, wire.SELL, 105, 1)
+    exchange.expect_failure("stage=reply command=2 ", "access=1 partition=1 required=1 available=0",
+                            "last_committed=1 last_published=1")
 
-    exchange.control("gate", name="private_send", value=True, **SESSION)
-    for client, cid in [(first, 110), (first, 111), (second, 112), (second, 113)]:
-        acks(client, cid)
-    applied = [completed(exchange, cid, session)["command_sequence"]
-               for cid, session in [(111, SESSION), (112, OTHER), (113, OTHER)]]
-    assert applied == list(range(applied[0], applied[0] + 3)), applied
-    assert exchange.snapshot()["peak_command_queue_depth"] == 2
+
+## @brief Even an empty one-slot destination cannot accommodate an Ack plus a Fill.
+def case_sweep_reply_capacity(exchange):
+    market = exchange.subscribe()
+    seller, buyer = exchange.connect(), exchange.connect(access=2)
+    seller.new_order(112, 1, wire.SELL, 100, 1)
+    acks(seller, 112)
+    market.consume(1)
+    buyer.new_order(113, 1, wire.BUY, 100, 1)
+    exchange.expect_failure("stage=reply command=2 ", "access=2 partition=1 required=2 available=1",
+                            "last_committed=1 last_published=1")
+
+
+## @brief A coalesced batch larger than the ingress allowance fails before dispatch.
+def case_ingress_capacity(exchange):
+    exchange.subscribe()
+    client = exchange.connect()
+    client.send(b"".join(client.encode_new_order(cid, 1, wire.SELL, 100, 1) for cid in (114, 115)))
+    exchange.expect_failure("capacity exceeded stage=ingress", "required=2 available=1")
+
+
+## @brief Cross page and chunk boundaries with an exact-fit self-match.
+# A single slot of replay history is overwritten at each Fill. Every prior
+# reply must survive in its own Event bytes with the correct sequence.
+def case_chunked_sweep(exchange):
+    market = exchange.subscribe()
+    client = exchange.connect()
+    makers = []
+    for cid in range(1, 129):
+        client.new_order(cid, 1, wire.SELL, 100, 1)
+        makers.append(acks(client, cid).fields["order_id"])
+    assert [row["order_id"] for row in market.consume(128)] == makers
+    client.new_order(129, 1, wire.BUY, 100, 129)
+    ack = acks(client, 129).fields
+    assert ack["sequence"] == 129
+    for offset, order in enumerate(makers):
+        client.expect(wire.FILL, order_id=order, side=wire.SELL, leaves_quantity=0,
+                      execution_quantity=1, sequence=130 + 2 * offset)
+        client.expect(wire.FILL, order_id=ack["order_id"], side=wire.BUY,
+                      leaves_quantity=128 - offset, execution_quantity=1, sequence=131 + 2 * offset)
+    rows = market.consume(129)
+    assert [row["sequence"] for row in rows] == list(range(129, 258))
+    assert all(row["command_sequence"] == 129 for row in rows)
+    assert [(row["action"], row["order_id"]) for row in rows] == [
+        *(("remove", order) for order in makers), ("add", ack["order_id"])
+    ]
+    same_iteration(completed(exchange, 129), worker_for(exchange.control("placement"), "gateway_matcher"))
+
+
+## @brief Fail after staging both chains. Neither destination may receive a byte.
+def case_discard_staged_events(exchange):
+    market = exchange.subscribe()
+    client = exchange.connect()
+    exchange.control("gate", name="fail_staging", value=True)
+    client.new_order(1, 1, wire.SELL, 100, 1)
+    exchange.expect_failure("injected Event staging failure command=1 ",
+                            "last_committed=0 last_published=0 market_sent=0")
+    for stream in (client.socket, market.socket):
+        try:
+            assert stream.recv(1) == b"", "uncommitted output escaped"
+        except ConnectionResetError:
+            pass
+
+
+## @brief A market send failure must distinguish a committed order from a delivered update.
+def case_market_lost_after_commit(exchange):
+    market = exchange.subscribe()
+    client = exchange.connect()
+    # A reset makes the first send fail. The feed detects loss on write.
+    market.socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    market.close()
+    client.new_order(1, 1, wire.SELL, 100, 1)
+    exchange.expect_failure("market subscriber lost or blocked",
+                            "last_committed=1 last_published=1 market_sent=0")
 
 
 ## @brief Checks per-session and global limits and reuse after a live order is removed.
@@ -285,13 +361,10 @@ def same_iteration(command, worker):
 def case_burst_yields_between_callback_turns(exchange, *, decode_limit=4, command_limit=32):
     exchange.subscribe()
     client = exchange.connect()
-    exchange.control("gate", name="command_processing", value=False)
     ids = range(200, 240)
     client.send(b"".join(client.encode_new_order(cid, 1, wire.SELL, 100, 1) for cid in ids))
     last = exchange.wait_for("command_sequenced", client_order_id=239, **SESSION)
-    assert len(exchange.snapshot()["queued_command_sequences"]) == len(ids)
 
-    exchange.control("gate", name="command_processing", value=True)
     replies = [acks(client, cid) for cid in ids]
     assert 0 < last["book_in_time"] < (1 << 64) - 1
     assert replies[-1].fields["book_in_time"] == last["book_in_time"]
@@ -299,10 +372,25 @@ def case_burst_yields_between_callback_turns(exchange, *, decode_limit=4, comman
     assert [command["command_sequence"] for command in applied] == list(
         range(last["command_sequence"] - len(ids) + 1, last["command_sequence"] + 1)
     )
-    for phase, limit in (("frame_complete", decode_limit), ("book_applied", command_limit)):
-        turns = [command["stages"][phase]["iteration"] for command in applied]
-        assert turns == sorted(turns), turns
-        assert all(len(list(turn)) <= limit for _, turn in itertools.groupby(turns)), turns
+    # BlueZone chooses bounded batches. Several can arrive in a single
+    # Simplx turn on the receiving core, each processed without deferral.
+    frame = 2  # Logon was the first inbound frame.
+    previous_turn = -1
+    while frame < len(ids) + 2:
+        batch = exchange.wait_for("input_batch", first_frame=frame, **SESSION)
+        assert 0 < batch["count"] <= min(decode_limit, command_limit), batch
+        assert batch["iteration"] > previous_turn, batch
+        previous_turn = batch["iteration"]
+        frame += batch["count"]
+    assert frame == len(ids) + 2
+    worker = worker_for(exchange.control("placement"), "gateway_matcher")
+    for cid, command in zip(ids, applied):
+        same_iteration(command, worker)
+        if cid != ids[-1]:
+            following = exchange.wait_for("command_sequenced", client_order_id=cid + 1, **SESSION)
+            assert command["event_index"] < following["event_index"], (command, following)
+    snapshot = exchange.snapshot()
+    assert snapshot["last_committed"] == snapshot["last_published"] == last["command_sequence"]
 
 
 ## @brief Verifies actual decode, matching and reply stage observations across matcher and transport.
@@ -555,36 +643,41 @@ def case_publisher_encodes_only_when_an_event_arrives(exchange):
     acks(session, 170)
 
 
-## @brief Queues a crossing request behind a hold and compares its decode-time sample with the later trade sample.
+## @brief Both sides of an immediate match share the trade sample, which can equal the decode sample.
 def case_execution_clock_is_sampled_after_the_match(exchange):
     """book_in_time stays at decode; the fill time is taken when the match commits."""
     exchange.subscribe()
     seller, buyer = exchange.connect(), exchange.connect(access=2)
     seller.new_order(180, 1, wire.SELL, 100, 1)
     acks(seller, 180)
-    exchange.control("gate", name="command_processing", value=False)
     buyer.new_order(181, 1, wire.BUY, 100, 1)
     sequenced = exchange.wait_for("command_sequenced", client_order_id=181, **OTHER)
-    time.sleep(0.08)
-    exchange.control("gate", name="command_processing", value=True)
     done = completed(exchange, 181, OTHER)
     assert done["book_in_time"] == sequenced["book_in_time"]
-    acks(buyer, 181)
+    assert acks(buyer, 181).fields["book_in_time"] == done["book_in_time"]
     fill = buyer.expect(wire.FILL, execution_quantity=1, leaves_quantity=0)
-    assert fill.fields["trade_time"] > done["book_in_time"] + 30_000_000
+    maker = seller.expect(wire.FILL, execution_quantity=1, leaves_quantity=0)
+    assert fill.fields["trade_time"] == maker.fields["trade_time"] >= done["book_in_time"]
 
 
 CASES = {
     "fragmented_and_coalesced": (case_fragmented_and_coalesced, {}),
     "invalid_framing_is_connection_local": (case_invalid_framing_is_connection_local, {}),
     "malformed_suffix_follows_complete_frame": (case_malformed_suffix_follows_complete_frame, {}),
+    "eof_after_burst": (case_eof_after_burst, {"commands_per_turn": 1}),
     "logon_required": (case_logon_required, {}),
     "partial_output_retry": (case_partial_output_retry, {"ordinary_replay_capacity": 1}),
     "partial_ack_disconnect_replays_full_frame": (
         case_partial_ack_disconnect_replays_full_frame, {"reply_slots_per_session": 1},
     ),
-    "queue_full_and_reply_blocked": (case_queue_full_and_reply_blocked, {
-        "reply_slots_per_session": 1, "command_queue_capacity": 2,
+    "reply_capacity_halts": (case_reply_capacity_halts, {"reply_slots_per_session": 1}),
+    "sweep_reply_capacity": (case_sweep_reply_capacity, {"reply_slots_per_session": 1}),
+    "ingress_capacity": (case_ingress_capacity, {"inbound_slots_per_connection": 1}),
+    "discard_staged_events": (case_discard_staged_events, {}),
+    "market_lost_after_commit": (case_market_lost_after_commit, {}),
+    "chunked_sweep": (case_chunked_sweep, {
+        "matching_max_fills": 128, "live_orders_per_session": 128,
+        "reply_slots_per_session": 257, "ordinary_replay_capacity": 1,
     }),
     "live_order_capacity": (case_live_order_capacity, {
         "live_orders_per_session": 1, "live_orders_total": 2,
@@ -594,7 +687,7 @@ CASES = {
     "burst_yields_between_callback_turns": (case_burst_yields_between_callback_turns, {}),
     "asymmetric_callback_budgets": (
         lambda exchange: case_burst_yields_between_callback_turns(exchange, decode_limit=2, command_limit=3),
-        {"inbound_slots_per_connection": 7, "receive_frames_per_connection_turn": 6,
+        {"inbound_slots_per_connection": 48, "receive_frames_per_connection_turn": 6,
          "decode_frames_per_connection_turn": 2, "decode_frames_per_turn": 5,
          "commands_per_turn": 3, "replies_per_connection_turn": 1},
     ),

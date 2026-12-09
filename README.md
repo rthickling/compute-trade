@@ -74,6 +74,8 @@ The READY line reports the TCP ports, the worker CPUs and the scheduling
 mode. The defaults are loopback ports 9000 for order entry and 9001 for
 market data. Start the subscriber in another terminal and wait for its
 ready message, then select a configured injector session with `--logical-access`.
+A book change without a ready subscriber triggers the
+[capacity halt](docs/architecture.md#sequencing-publication-and-memory).
 
 ```sh
 python3 tools/market_subscriber.py --port 9001

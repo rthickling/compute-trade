@@ -38,8 +38,19 @@ struct TcpConnection {
   std::array<std::byte, 4096> input{};
   std::size_t input_start{}; ///< Offset of the next unconsumed byte in input.
   std::size_t buffered{}; ///< Unconsumed bytes, including any fragment of the next frame.
-  std::size_t written{}; ///< Bytes sent from the current outbound ring entry.
-  optiq::Frame session_frame{}; ///< Cached encoding for an outbound deferred message.
+  std::size_t written{}; ///< Offset into a partially written TCP frame.
+  bool free{true}; ///< A closed socket waits for Retired before it is reusable.
+  std::uint64_t submitted{}; ///< Input credits charged by this socket.
+  std::vector<Reply> output; ///< Only BlueZone accesses the pending TCP bytes.
+  std::uint64_t received{};
+  std::uint64_t sent{};
+
+  /// @brief The matcher charged a credit for this frame before releasing its Event.
+  Reply &reserve() {
+    if (received - sent >= output.size())
+      throw std::logic_error("TCP delivery exceeded private reservation");
+    return output[received++ % output.size()];
+  }
   Clock::time_point pending_since{}; ///< First attempt or last write progress for the current reply.
   bool malformed_input{};
   bool write_reported{};
@@ -63,6 +74,7 @@ class TcpWorker : public Actor, public Actor::Callback {
   std::vector<TcpConnection> connections_;
   std::vector<pollfd> readiness_;
   std::vector<std::size_t> readiness_slots_;
+  std::size_t first_input_{}; ///< Rotate the first eligible socket after each poll.
   int tid_{-1};
   int cpu_{-1};
 
@@ -74,18 +86,13 @@ class TcpWorker : public Actor, public Actor::Callback {
         .set("iteration", getCorePerformanceCounters().getLoopTotalCount());
   }
 
-  /// @brief Releases the descriptor and publishes closed for logical detachment.
-  static void close(Slot &slot, TcpConnection &connection) {
+  /// @brief Order EOF after every frame already offered on this pipe. The
+  /// reverse Retired Event fences old replies before the index can be reused.
+  void close(std::size_t index) {
+    auto &connection = connections_[index];
     connection.fd.reset();
-    slot.phase.store(Phase::closed, std::memory_order_release);
-  }
-
-  /// @brief Clears both queues after retirement, then returns the slot to the free pool.
-  static void recycle(Slot &slot, TcpConnection &connection) {
-    connection.fd.reset();
-    slot.inbound.reset();
-    slot.outbound.reset();
-    slot.phase.store(Phase::free, std::memory_order_release);
+    Event::Pipe(*this, transport_.gateway_id).push<InputEvent>(
+        index, std::span<const std::byte>{}, connection.submitted);
   }
 
   /// @brief Accepts one socket into a free slot and publishes its initialized state.
@@ -95,14 +102,17 @@ class TcpWorker : public Actor, public Actor::Callback {
       return;
     for (std::size_t index = 0; index < connections_.size(); ++index) {
       auto &slot = transport_.slots[index];
-      if (slot.phase.load(std::memory_order_relaxed) != Phase::free)
-        continue;
       auto &connection = connections_[index];
+      if (!connection.free)
+        continue;
+      connection.free = false;
+      connection.submitted = connection.received = connection.sent = 0;
+      slot.consumed.store(0, std::memory_order_relaxed);
+      slot.written.store(0, std::memory_order_relaxed);
       connection.fd = std::move(fd);
       connection.input_start = 0;
       connection.buffered = 0;
       connection.written = 0;
-      connection.session_frame.size = 0;
       connection.pending_since = {};
       connection.malformed_input = false;
       connection.write_reported = false;
@@ -110,8 +120,6 @@ class TcpWorker : public Actor, public Actor::Callback {
       slot.session.store(SIZE_MAX, std::memory_order_relaxed);
       slot.allow_intake.store(true, std::memory_order_relaxed);
       slot.opened_ns = nanoseconds(now.time_since_epoch());
-      slot.phase.store(Phase::open, std::memory_order_release);
-      transport_.accepted_connections.fetch_add(1, std::memory_order_release);
       return;
     }
   }
@@ -125,101 +133,122 @@ class TcpWorker : public Actor, public Actor::Callback {
       diag_.record("input_buffered", with_session(session).set("buffered_bytes", connection.buffered));
   }
 
-  /// @brief Extracts bounded complete frames and preserves fragmented tails between callbacks.
-  /// @details An invalid header is passed to the matcher behind earlier complete
-  /// frames. A new receive waits for the inbound ring to drain so EOF is ordered
-  /// after those frames.
-  void read_frames(Slot &slot, TcpConnection &connection, Clock::time_point now, bool readable) {
-    bool read = false;
-    std::size_t submitted = 0;
-    while (submitted < transport_.config.limits.receive_frames_per_connection_turn &&
-           slot.inbound.available()) {
-      if (connection.buffered >= optiq::header_size) {
-        const auto input = std::span(connection.input)
-                               .subspan(connection.input_start, connection.buffered);
-        std::size_t length;
-        try {
-          // Decode the SOFH length to delimit the stream. The matcher decodes
-          // the SBE message after taking ownership of its complete frame.
-          length = optiq::frame_length(input);
-        } catch (const std::invalid_argument &) {
-          // Let the matcher reject this header after any earlier frames.
-          optiq::Frame header;
-          header.size = optiq::header_size;
-          std::memcpy(header.bytes.data(), input.data(), header.size);
-          slot.inbound.push(header);
-          connection.malformed_input = true;
-          return;
-        }
-        if (length <= connection.buffered) {
-          optiq::Frame frame;
-          std::memcpy(frame.bytes.data(), input.data(), length);
-          frame.size = length;
-          slot.inbound.push(frame);
-          connection.buffered -= length;
-          connection.input_start = connection.buffered ? connection.input_start + length : 0;
-          ++submitted;
-          continue;
-        }
+  /// @brief Offer complete frames already in the TCP buffer, in byte order.
+  /// A malformed header travels last so earlier frames execute before close.
+  std::size_t dispatch_buffered(std::size_t index, std::size_t budget, bool logon) {
+    auto &connection = connections_[index];
+    auto &slot = transport_.slots[index];
+    std::size_t frames = 0;
+    std::size_t bytes = 0;
+    while (frames < budget && connection.buffered - bytes >= optiq::header_size) {
+      const auto input = std::span(connection.input)
+                             .subspan(connection.input_start + bytes, connection.buffered - bytes);
+      std::size_t length;
+      try {
+        length = optiq::frame_length(input);
+      } catch (const std::invalid_argument &) {
+        length = optiq::header_size;
+        connection.malformed_input = true;
       }
-      if (read || submitted) {
-        if (read)
-          record_partial_input(slot, connection);
-        return;
-      }
-      // EOF observed by recv must follow frames already handed to the matcher.
-      if (!slot.inbound.empty())
-        return;
-      const bool logon_timed_out =
-          slot.session.load(std::memory_order_acquire) == SIZE_MAX &&
-          nanoseconds(now.time_since_epoch()) - slot.opened_ns > nanoseconds(5s);
-      if (!readable) {
-        if (logon_timed_out)
-          close(slot, connection);
-        return;
-      }
-      auto end = connection.input_start + connection.buffered;
-      if (end == connection.input.size()) {
-        std::memmove(connection.input.data(), connection.input.data() + connection.input_start,
-                     connection.buffered);
-        connection.input_start = 0;
-        end = connection.buffered;
-      }
-      const auto size = ::recv(connection.fd.get(), connection.input.data() + end,
-                               connection.input.size() - end, 0);
-      if (size <= 0) {
-        if (size == 0 || !app_io::retryable() || logon_timed_out)
-          close(slot, connection);
-        return;
-      }
-      connection.buffered += static_cast<std::size_t>(size);
-      read = true;
+      if (length > input.size())
+        break;
+      bytes += length;
+      ++frames;
+      if (connection.malformed_input)
+        break;
     }
+    if (!frames)
+      return 0;
+
+    const auto outstanding = connection.submitted - slot.consumed.load(std::memory_order_acquire);
+    const auto available = transport_.config.limits.inbound_slots - outstanding;
+    if (frames > available)
+      throw std::runtime_error("capacity exceeded stage=ingress slot=" + std::to_string(index) +
+                               " required=" + std::to_string(frames) +
+                               " available=" + std::to_string(available));
+
+    // Simplx appends allocations by byte count. Round the wire payload up
+    // so the following Event wrapper starts on an eight-byte boundary.
+    Event::Pipe pipe(*this, transport_.gateway_id);
+    auto *payload = pipe.allocate<std::byte>((bytes + 7) & ~std::size_t{7});
+    std::memcpy(payload, connection.input.data() + connection.input_start, bytes);
+    if (logon)
+      slot.allow_intake.store(false, std::memory_order_release);
+    if (diag_.enabled() && !logon)
+      diag_.record("input_batch", with_session(slot.session.load(std::memory_order_relaxed))
+                       .set("first_frame", connection.submitted + 1).set("count", frames));
+    connection.submitted += frames;
+    pipe.push<InputEvent>(index, std::span<const std::byte>(payload, bytes), connection.submitted);
+    connection.buffered -= bytes;
+    connection.input_start = connection.buffered ? connection.input_start + bytes : 0;
+    return frames;
+  }
+
+  /// @brief Use buffered bytes first, then try a single nonblocking read.
+  /// Logon travels alone until the gateway reopens intake after replay.
+  std::size_t read_frames(std::size_t index, Clock::time_point now, bool readable,
+                          std::size_t budget) {
+    auto &connection = connections_[index];
+    auto &slot = transport_.slots[index];
+    const bool logon = slot.session.load(std::memory_order_acquire) == SIZE_MAX;
+    if (logon)
+      budget = 1;
+    if (connection.buffered >= optiq::header_size) {
+      if (const auto frames = dispatch_buffered(index, budget, logon))
+        return frames;
+    }
+    const bool expired = logon && nanoseconds(now.time_since_epoch()) - slot.opened_ns > nanoseconds(5s);
+    if (!readable) {
+      if (expired)
+        close(index);
+      return 0;
+    }
+    auto end = connection.input_start + connection.buffered;
+    if (end == connection.input.size()) {
+      std::memmove(connection.input.data(), connection.input.data() + connection.input_start,
+                   connection.buffered);
+      connection.input_start = 0;
+      end = connection.buffered;
+    }
+    const auto size = ::recv(connection.fd.get(), connection.input.data() + end,
+                             connection.input.size() - end, 0);
+    if (size <= 0) {
+      if (!size || !app_io::retryable() || expired)
+        close(index);
+      return 0;
+    }
+    connection.buffered += static_cast<std::size_t>(size);
+    const auto frames = dispatch_buffered(index, budget, logon);
+    record_partial_input(slot, connection);
+    return frames;
+  }
+
+  /// @brief A failed send may precede this socket's next input turn. Finish
+  /// the eligible prefix already read from TCP before reporting the close.
+  /// This exceptional path is bounded by the receive buffer and ingress credits.
+  void write_failed(std::size_t index) {
+    const auto &connection = connections_[index];
+    const auto &slot = transport_.slots[index];
+    if (connection.buffered >= optiq::header_size && !connection.malformed_input &&
+        slot.allow_intake.load(std::memory_order_acquire) &&
+        !slot.close_requested.load(std::memory_order_acquire))
+      dispatch_buffered(index, SIZE_MAX, false);
+    close(index);
   }
 
   /// @brief Advances a single private reply, preserving its offset across retries.
-  /// @details Deferred session frames are encoded once on BlueZone. The outbound
-  /// slot is released only after the final byte, and a terminal reply then closes the socket.
+  /// @details Return a credit only after TCP has accepted the complete frame.
   /// @return True if a full reply was sent and the caller may send another this turn.
-  bool write_frame(Slot &slot, TcpConnection &connection, Clock::time_point now, bool writable) {
-    const auto *reply = slot.outbound.front();
-    if (!reply)
+  bool write_frame(std::size_t index, Clock::time_point now, bool writable) {
+    auto &connection = connections_[index];
+    auto &slot = transport_.slots[index];
+    if (connection.sent == connection.received)
       return false;
+    const auto &reply = connection.output[connection.sent % connection.output.size()];
     if (connection.pending_since == Clock::time_point{})
       connection.pending_since = now;
     const auto session = slot.session.load(std::memory_order_acquire);
-    if (reply->frame.size == 0 && connection.session_frame.size == 0) {
-      optiq::encode_into(slot.session_message, connection.session_frame);
-      if (diag_.enabled() && session != SIZE_MAX) {
-        const auto type = slot.session_message.type;
-        const auto event = type == optiq::Template::LogonAck ? "logon_ack_encoded" : "replay_frame_encoded";
-        diag_.record(event, with_session(session)
-                        .set("sequence", reply->sequence)
-                        .set("template_id", static_cast<unsigned>(type)));
-      }
-    }
-    const auto &encoded = reply->frame.size ? reply->frame : connection.session_frame;
-    const auto frame = encoded.view().subspan(connection.written);
+    const auto frame = reply.frame.view().subspan(connection.written);
     auto *gate = session == SIZE_MAX ? nullptr : &transport_.send_gates[session];
     auto budget = gate ? gate->remaining.load(std::memory_order_acquire) : SIZE_MAX;
     auto limit = std::min(frame.size(), budget);
@@ -227,7 +256,7 @@ class TcpWorker : public Actor, public Actor::Callback {
       limit = 0;
     if (!limit) {
       if (diag_.enabled() && !connection.write_reported && session != SIZE_MAX) {
-        diag_.record("private_write_blocked", with_session(session).set("sequence", reply->sequence)
+        diag_.record("private_write_blocked", with_session(session).set("sequence", reply.sequence)
                          .set("bytes_written", connection.written));
         connection.write_reported = true;
       }
@@ -235,14 +264,14 @@ class TcpWorker : public Actor, public Actor::Callback {
     }
     if (!writable) {
       if (now - connection.pending_since > 30s)
-        close(slot, connection);
+        write_failed(index);
       return false;
     }
 
     const auto sent = ::send(connection.fd.get(), frame.data(), limit, MSG_NOSIGNAL);
     if (sent <= 0) {
       if (sent == 0 || !app_io::retryable() || now - connection.pending_since > 30s)
-        close(slot, connection);
+        write_failed(index);
       return false;
     }
     const auto count = static_cast<std::size_t>(sent);
@@ -250,31 +279,24 @@ class TcpWorker : public Actor, public Actor::Callback {
     connection.written += count;
     if (gate && budget != SIZE_MAX)
       gate->remaining.compare_exchange_strong(budget, budget - count, std::memory_order_relaxed);
-    if (connection.written != encoded.size)
+    if (connection.written != reply.frame.size)
       return false;
 
-    if (diag_.enabled() && reply->sequence && session != SIZE_MAX)
-      diag_.record("private_frame_written", with_session(session).set("sequence", reply->sequence));
-    const bool end_connection = reply->end_connection;
-    connection.session_frame.size = 0;
-    slot.outbound.pop();
+    if (diag_.enabled() && reply.sequence && session != SIZE_MAX)
+      diag_.record("private_frame_written", with_session(session).set("sequence", reply.sequence));
+    const bool end_connection = reply.end_connection;
+    slot.written.store(++connection.sent, std::memory_order_release);
     connection.written = 0;
     connection.write_reported = false;
     connection.pending_since = {};
     if (end_connection)
-      close(slot, connection);
+      close(index);
     return !end_connection;
   }
 
-  /// @brief Checks both the slot's protocol hold and the global command-FIFO backpressure flag.
-  bool intake_allowed(const Slot &slot) const {
-    return slot.allow_intake.load(std::memory_order_acquire) &&
-           !transport_.intake_paused.load(std::memory_order_acquire);
-  }
-
-  /// @brief Recycles retired slots, polls descriptors, then services a bounded amount of I/O.
-  /// @details A peer hangup can be handled while reads are paused. Writes are
-  /// processed before reads for each ready socket.
+  /// @brief Select one bounded, rotating input turn on the single socket
+  /// owner. The order of pushes to the gateway is the cross-session tie-break.
+  /// Output service continues even after the input budget has been used.
   void poll_connections(Clock::time_point now) {
     readiness_.clear();
     readiness_slots_.clear();
@@ -282,21 +304,16 @@ class TcpWorker : public Actor, public Actor::Callback {
     for (std::size_t index = 0; index < connections_.size(); ++index) {
       auto &slot = transport_.slots[index];
       auto &connection = connections_[index];
-      const auto phase = slot.phase.load(std::memory_order_acquire);
-      if (phase == Phase::retired) {
-        recycle(slot, connection);
-        continue;
-      }
-      if (phase != Phase::open)
+      if (!connection.fd)
         continue;
       if (slot.close_requested.load(std::memory_order_acquire)) {
-        close(slot, connection);
+        close(index);
         continue;
       }
       short interests = POLLRDHUP;
-      if (intake_allowed(slot) && !connection.malformed_input)
+      if (slot.allow_intake.load(std::memory_order_acquire) && !connection.malformed_input)
         interests |= POLLIN;
-      if (!slot.outbound.empty())
+      if (connection.received != connection.sent)
         interests |= POLLOUT;
       readiness_.push_back({connection.fd.get(), interests, 0});
       readiness_slots_.push_back(index);
@@ -307,26 +324,39 @@ class TcpWorker : public Actor, public Actor::Callback {
       return;
     }
 
-    for (std::size_t entry = 0; entry < readiness_slots_.size(); ++entry) {
+    const auto &limits = transport_.config.limits;
+    auto remaining = std::min(limits.decode_frames_per_turn, limits.commands_per_turn);
+    const auto size = readiness_slots_.size();
+    const auto start = first_input_ < size ? first_input_ : 0;
+    first_input_ = start + 1;
+    for (std::size_t turn = 0; turn < size; ++turn) {
+      const auto entry = (start + turn) % size;
       const auto index = readiness_slots_[entry];
       auto &connection = connections_[index];
       auto &slot = transport_.slots[index];
       const auto events = readiness_[entry + 1].revents;
-      const bool intake = intake_allowed(slot);
-      if ((events & POLLNVAL) || (!intake && (events & peer_terminal_events))) {
-        close(slot, connection);
+      const bool intake = slot.allow_intake.load(std::memory_order_acquire);
+      // A FIN can follow valid pipelined bytes while ReplayComplete is
+      // still in flight. Drain those bytes once eligible, then sequence EOF.
+      if ((events & POLLNVAL) || (!intake && (events & (POLLHUP | POLLERR)))) {
+        close(index);
         continue;
       }
       const bool writable = events & (POLLOUT | POLLHUP | POLLERR);
       for (std::size_t sent = 0; sent < transport_.config.limits.replies_per_connection_turn; ++sent) {
-        if (!write_frame(slot, connection, now, writable))
+        if (!write_frame(index, now, writable))
           break;
       }
-      if (intake && connection.fd && !connection.malformed_input) {
+      if (remaining && intake && connection.fd && !connection.malformed_input) {
         const bool readable = events & (POLLIN | peer_terminal_events);
         if (readable || connection.buffered >= optiq::header_size ||
-            slot.session.load(std::memory_order_acquire) == SIZE_MAX)
-          read_frames(slot, connection, now, readable);
+            slot.session.load(std::memory_order_acquire) == SIZE_MAX) {
+          const auto budget = std::min({remaining, limits.receive_frames_per_connection_turn,
+                                        limits.decode_frames_per_connection_turn});
+          remaining -= read_frames(index, now, readable, budget);
+          if (!remaining)
+            first_input_ = entry + 1;
+        }
       }
     }
     if (readiness_.front().revents & POLLIN)
@@ -339,10 +369,52 @@ public:
       : transport_(init.transport), diag_(init.diagnostics), fail_(init.fail),
         listener_(app_io::listener(init.options.bind_address, init.options.port, transport_.port)),
         connections_(transport_.slots.size()) {
+    transport_.tcp_id = getActorId();
+    registerEventHandler<ReplyEvent>(*this);
+    registerEventHandler<SessionEvent>(*this);
+    registerEventHandler<Retired>(*this);
+    for (auto &connection : connections_)
+      connection.output.resize(transport_.config.limits.reply_slots);
     readiness_.reserve(connections_.size() + 1);
     readiness_slots_.reserve(connections_.size());
     registerCallback(*this);
   }
+
+  /// @brief Copy only the live prefix while the Event page is still valid.
+  /// History retains a separate copy if the connection closed in transit.
+  void onEvent(const ReplyEvent &batch) {
+    for (const auto &entry : batch.records) {
+      auto &connection = connections_[entry.slot];
+      if (!connection.fd)
+        continue;
+      auto &reply = connection.reserve();
+      reply.sequence = entry.sequence;
+      reply.end_connection = false;
+      reply.frame.size = entry.size;
+      std::memcpy(reply.frame.bytes.data(), entry.bytes.data(), entry.size);
+    }
+  }
+
+  /// @brief Encode session control once. A partial write resumes from local storage.
+  void onEvent(const SessionEvent &event) {
+    auto &connection = connections_[event.slot];
+    if (!connection.fd)
+      return;
+    auto &reply = connection.reserve();
+    reply.sequence = event.sequence;
+    reply.end_connection = event.close;
+    optiq::encode_into(event.message, reply.frame);
+    const auto session = transport_.slots[event.slot].session.load(std::memory_order_acquire);
+    if (diag_.enabled() && session != SIZE_MAX) {
+      const auto type = event.message.type;
+      diag_.record(type == optiq::Template::LogonAck ? "logon_ack_encoded" : "replay_frame_encoded",
+                   with_session(session).set("sequence", event.sequence)
+                       .set("template_id", static_cast<unsigned>(type)));
+    }
+  }
+
+  /// @brief Only the gateway can release a closed slot for another socket.
+  void onEvent(const Retired &event) { connections_[event.slot].free = true; }
 
   /// @brief Publishes clock samples and advances nonblocking I/O on each BlueZone turn.
   void onCallback() noexcept {
@@ -373,7 +445,7 @@ Transport::Transport(const Config &configuration)
     : config(configuration), send_gates(config.sessions.size()) {
   const auto count = config.sessions.size() * 2 + 4;
   for (std::size_t index = 0; index < count; ++index)
-    slots.emplace_back(config.limits.inbound_slots, config.limits.reply_slots);
+    slots.emplace_back();
 }
 
 /// @brief Passes startup inputs and the exchange's failure callback to the BlueZone actor.

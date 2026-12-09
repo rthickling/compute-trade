@@ -26,14 +26,14 @@ def _scope(access, partition=1):
     return {"logical_access_id": access, "partition_id": partition}
 
 
-## @brief Waits for one request to be admitted and returns its global FIFO sequence.
+## @brief Waits for one request to be admitted and returns its global sequence.
 def _sequenced(exchange, access, client_order_id):
     return exchange.wait_for(
         "command_sequenced", client_order_id=client_order_id, **_scope(access)
     )["command_sequence"]
 
 
-## @brief Resets the socket and waits until its cancellation command joins the FIFO.
+## @brief Resets the socket and waits until its cancellation command is sequenced.
 def _stage_disconnect(exchange, session, access, partition=1):
     session.close(reset=True)
     return exchange.wait_for(
@@ -124,9 +124,9 @@ def _assert_increasing_private_sequences(messages):
     _equal(sequences, sorted(set(sequences)), "replayed private sequence order")
 
 
-## @brief Withholds publication credits until both crossing and later commands are queued, then checks FIFO completion.
-def publication_overtake(exchange):
-    """A later order that fits must wait behind one requiring more output credits."""
+## @brief Verify that an older crossing completes before the next session is sequenced.
+def publication_order(exchange):
+    """The first buyer gets the only fill and publishes the remainder first."""
     subscriber = exchange.subscribe()
     seller = exchange.connect(access=4)
     first = exchange.connect(access=2)
@@ -135,29 +135,14 @@ def publication_overtake(exchange):
     _equal(_changes(subscriber.consume(1)), [("add", maker)], "resting maker")
 
     # Market data publishes one removal for the fill, plus an add if any quantity rests.
-    exchange.control("gate", name="publication_credits", value=1)
     first.new_order(2, 1, wire.BUY, 100, 2)
     first_sequence = _sequenced(exchange, 2, 2)
-    exchange.wait_for(
-        "command_blocked",
-        command_sequence=first_sequence,
-        reason="publication",
-        required_updates=2,
-    )
     second.new_order(3, 1, wire.BUY, 100, 1, firm="FIRM2")
-    second_sequence = _sequenced(exchange, 3, 3)
+    second_start = exchange.wait_for("command_sequenced", client_order_id=3, **_scope(3))
+    second_sequence = second_start["command_sequence"]
     _equal(second_sequence, first_sequence + 1, "cross-session command order")
-    blocked = exchange.snapshot()
-    _equal(
-        blocked["queued_command_sequences"],
-        [first_sequence, second_sequence],
-        "both commands wait despite space for the later order",
-    )
-    _require(blocked["command_queue_entry_size"] > 0, "missing command queue entry size")
-    _require(blocked["peak_command_queue_depth"] >= 2, "queue peak did not reach two")
-    _assert_live(exchange, {maker: (1, wire.SELL, 100, 1)})
-
-    exchange.control("gate", name="publication_credits", value=None)
+    _require(_completed(exchange, first_sequence)["event_index"] < second_start["event_index"],
+             "later buyer sequenced before the first completed")
     first_id = _ack(first, 2)["order_id"]
     second_id = _ack(second, 3)["order_id"]
     first_command = _completed(exchange, first_sequence)
@@ -180,7 +165,33 @@ def publication_overtake(exchange):
     _assert_live(exchange, {first_id: (1, wire.BUY, 100, 1), second_id: (1, wire.BUY, 100, 1)})
 
 
-## @brief Stages requests before and after a disconnect and compares the resulting private and market changes.
+## @brief A removal and a new remainder need two credits even when a later add would fit.
+def publication_failure(exchange):
+    market = exchange.subscribe()
+    seller, buyer = exchange.connect(), exchange.connect(access=2)
+    _add(seller, 1, wire.SELL, 100, 1)
+    market.consume(1)
+    exchange.control("gate", name="publication_credits", value=1)
+    buyer.send(buyer.encode_new_order(2, 1, wire.BUY, 100, 2) +
+               buyer.encode_new_order(3, 1, wire.BUY, 99, 1))
+    exchange.expect_failure("capacity exceeded stage=publication command=2 ", "required=2 available=1",
+                            "last_committed=1 last_published=1 market_sent=1")
+
+
+## @brief An ordered close cannot partially cancel a session when publication runs out.
+def disconnect_failure(exchange):
+    market = exchange.subscribe()
+    seller = exchange.connect()
+    for cid in (1, 2):
+        _add(seller, cid, wire.SELL, 100, 1)
+    market.consume(2)
+    exchange.control("gate", name="publication_credits", value=1)
+    seller.close(reset=True)
+    exchange.expect_failure("stage=publication command=3 ", "required=2 available=1",
+                            "last_committed=2 last_published=2 market_sent=2")
+
+
+## @brief Exercise requests before and after a disconnect and compare private and market changes.
 def disconnect_command_order(exchange):
     """The disconnect removes precisely the orders entered on its session."""
     subscriber = exchange.subscribe()
@@ -205,18 +216,13 @@ def disconnect_command_order(exchange):
     amend_updates = subscriber.consume(1)
     _equal(_changes(amend_updates), [("modify", partial["order_id"])], "amend update")
 
-    exchange.control("gate", name="command_processing", value=False)
     before.new_order(13, 1, wire.BUY, 100, 3, firm="FIRM2")
     before_sequence = _sequenced(exchange, 3, 13)
     disconnect = _stage_disconnect(exchange, departing, 1)
     after.new_order(14, 1, wire.BUY, 102, 2, firm="FIRM3")
     after_sequence = _sequenced(exchange, 4, 14)
-    _equal(
-        exchange.snapshot()["queued_command_sequences"],
-        [before_sequence, disconnect, after_sequence],
-        "earlier crossing, disconnect and later crossing are queued in order",
-    )
-    exchange.control("gate", name="command_processing", value=True)
+    _equal([disconnect, after_sequence], [before_sequence + 1, before_sequence + 2],
+           "crossing, disconnect and later crossing execute in order")
 
     before_id = _ack(before, 13)["order_id"]
     after_id = _ack(after, 14)["order_id"]
@@ -316,17 +322,12 @@ def notice_capacity(exchange):
     _equal(exchange.snapshot()["notice_slots_occupied"], 5, "prior notice plus four reservations")
 
     exchange.control("gate", name="notice_copy", value=False)
-    exchange.control("gate", name="command_processing", value=False)
     disconnects = [
         _stage_disconnect(exchange, session, access)
         for access, session in [(1, first), (2, second), (3, third)]
     ]
-    _equal(
-        exchange.snapshot()["queued_command_sequences"],
-        disconnects,
-        "three disconnects wait in gateway order",
-    )
-    exchange.control("gate", name="command_processing", value=True)
+    _equal(disconnects, list(range(disconnects[0], disconnects[0] + 3)),
+           "three disconnects execute in gateway order")
     for sequence in disconnects:
         _equal(_fills(_completed(exchange, sequence)), [], "disconnect cannot trade")
     _assert_live(exchange, {})
@@ -553,7 +554,9 @@ def ordinary_reply_gap(exchange):
 
 
 CASES = {
-    "publication_overtake": (publication_overtake, {}),
+    "publication_order": (publication_order, {}),
+    "publication_failure": (publication_failure, {}),
+    "disconnect_failure": (disconnect_failure, {}),
     # The two removals follow five updates and wrap within one batch.
     "disconnect_command_order": (disconnect_command_order, {
         "publication_capacity": 6,

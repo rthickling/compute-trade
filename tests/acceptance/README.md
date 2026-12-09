@@ -26,7 +26,7 @@ ctest --preset acceptance
 cd tests
 python3 -m acceptance.runner --list
 python3 -m acceptance.runner --exchange ../build/acceptance/bin/ct_exchange \
-    --case flow.publication_overtake
+    --case flow.publication_order
 ```
 
 Add `-DSIMPLX_SOURCE_DIR=/absolute/path/to/simplx` at configure time for a
@@ -42,7 +42,7 @@ available to the exchange process.
 | --- | --- |
 | Wire and framing | Independent golden bytes for supported v354 messages and session-control frames, malformed headers and groups, mandatory logon, fragmented input, coalesced requests, ordered replies, short writes, retry and reconnect after a partial Ack |
 | Matching and ownership | Exact price/time order, partial fills, price sweeps, separate instruments, stale IDs, selected amendment rules, exchange-ID precedence, request reference echo, firm authorisation across sessions, and two fixed-seed tests |
-| Limits and ordering | Price and live-order capacity, atomic refusal above the sweep bound, FIFO under reply and publication pressure, full command queue and recovery |
+| Limits and ordering | Price and live-order capacity, atomic refusal above the sweep bound, immediate execution, exact-fit multi-chunk sweep, diagnosed halt on ingress, reply or publication exhaustion |
 | Disconnect and replay | Command-order disconnect, original session provenance across firms, notices and reservations, saturated handoff, ordinary-reply eviction, retained fills, replay-before-new-work, interrupted replay and confirmation |
 | Level 3 | Reconstruct after normal commands and disconnect, compare with the matcher, and invalidate the view on a missing update |
 | Runtime | Compare the worker and actual Simplx loop counter at decode start, match and encoded Ack. Check BlueZone socket I/O placement and the market-data Simplx Event handoff |
@@ -84,9 +84,10 @@ real requests through the TCP gateway.
 
 - `gate` sets a named gate, with `value` and optional `logical_access_id`
   and `partition_id`. `publication_credits` limits available update slots.
+  `fail_staging` injects a pre-commit failure after both output chains are ready.
   `private_send_bytes` gives the selected session a byte budget, preserving
   offsets and producing retryable backpressure after the budget is consumed.
-  `private_send`, `notice_copy` and `command_processing` pause their
+  `private_send` and `notice_copy` pause their
   respective work when false. `replay_send_through` permits replay through
   an inclusive private sequence and holds later replay and its completion.
   It leaves Logon Ack eligible. A null numeric gate value removes the override.
@@ -96,9 +97,8 @@ real requests through the TCP gateway.
   tests to verify ordering across actors.
 - `snapshot` returns the live `orders` as market records without
   `action`, `sequence`, or `command_sequence`. It also returns
-  `queued_command_sequences`, `command_queue_entry_size` and
-  `peak_command_queue_depth`. Separate notice counters track current and
-  peak occupied slots, current and peak outstanding handoffs, ready records
+  `last_committed` and `last_published` command positions. Separate notice
+  counters track current and peak occupied slots, current and peak outstanding handoffs, ready records
   waiting for a slot and IDs for batches in flight.
 - `placement` returns `workers`. A worker has a `role`, `cpu` and
   `thread_id` as a Linux thread ID. Exchange roles used in the portable
@@ -106,7 +106,8 @@ real requests through the TCP gateway.
   `disconnect_replay`, and `order_transport`. The last three roles share
   a single BlueZone thread.
 - `statistics` reports the sampled completed-command count, fully sent market
-  updates, copied notices and publisher callbacks observed with diagnostics.
+  updates, copied notices and publisher activity. `publisher_callbacks` counts
+  the startup callback and each payload handler when diagnostics are enabled.
 
 The injector recovery case invokes `ct_injector --replay-only` with the
 session's `--logical-access`, `--partition`, and `--firm` in addition to
@@ -115,8 +116,11 @@ private sequence and pending Client Order IDs. Its `--report-json` output
 records gaps, unknown Client Order IDs, received disconnect Order IDs and
 the new processed frontier. This checks the application's own recovery report.
 
-Command events include `command_sequenced`, `command_blocked` and
-`command_complete`. They identify commands by `command_sequence`, session
+Overload cases require the exchange to exit on its own with status 1 and a
+single matching error. They check the last successful command positions
+described in the [architecture](../../docs/architecture.md#sequencing-publication-and-memory).
+
+Command events include `command_sequenced` and `command_complete`. They identify commands by `command_sequence`, session
 and per-request Client Order ID. A sequenced disconnect has
 `kind="disconnect"`. Completion includes every ordered fill and the number
 of market updates. A reject that leaves the book untouched has an empty
@@ -131,8 +135,10 @@ Iteration records in `command_complete.stages` are keyed by
 `decode_started`, `book_applied` and `ack_encoded`. The retained
 `frame_complete` key is an alias for `decode_started` on the matcher.
 Each record contains `thread_id`, `cpu` and `iteration`, read from the
-actual executing worker and Simplx per-core loop counter. When earlier work
-and output capacity permit, the three stages share one matcher iteration.
+actual executing worker and Simplx per-core loop counter. All three stages
+of a completed request share one matcher iteration. `input_batch` records
+the first frame number, count and BlueZone iteration at dispatch. The
+burst cases check that each command completes before the next is sequenced.
 `input_buffered`, `private_write_blocked` and `private_frame_written`
 identify the BlueZone transport thread and CPU. BlueZone emits
 `private_frame_written` after sending the final byte, including any retries.
@@ -160,7 +166,7 @@ Use the capture output as the manifest's `host` section. The manifest also
 records any verified cgroup v2 isolated CPUs and a `notice_burst` observation
 at the largest permitted live-order count with the notice reader delayed.
 Record fresh backing allocation from Simplx's Event allocator on each
-sending RedZone core, the probe and sample losses, the notice capacity,
+sending RedZone core, the separate BlueZone count, probe and sample losses, notice capacity,
 previously unconfirmed notices, effective live-order limit and handoff peaks.
 A recycled page is distinct from a fresh allocation.
 The [hardware fixture](test_framework.py) shows the manifest fields.

@@ -99,7 +99,9 @@ Level 3 subscriber before prefill, and uses the normal Optiq request entry
 point. The client and subscriber use an affinity mask excluding the matcher
 and publisher physical cores. The [runner](../tools/paced_load.py) records
 the role placement, build hash, trace hash, command timings, matcher durations by operation and phase,
-ordered fills, market update count, and final subscriber book parity. The
+ordered fills, market update count and final subscriber book parity.
+The run records the [last committed and published command numbers](architecture.md#sequencing-publication-and-memory)
+at the final snapshot. A later rejection can leave both numbers unchanged. The
 matcher duration covers book preparation and commit. The runner enables
 exchange diagnostics to verify completed work. For the isolated allocator
 experiment, see the [matcher benchmark](matcher-benchmark.md).

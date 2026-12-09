@@ -23,7 +23,7 @@
 
 namespace compute_trade {
 
-/// @brief Operations that can occupy a position in the exchange command FIFO.
+/// @brief Operations sequenced and executed by the sole writer of a book.
 enum class MatchKind {
   New,       ///< Enter a limit order.
   Cancel,    ///< Explicitly remove an existing order.
