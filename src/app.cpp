@@ -230,6 +230,25 @@ struct AppState {
   AppState(const Config &config, bool diagnostics)
       : transport(config), diag(diagnostics), backpressure(config) {}
 
+  /// @brief After join, diagnose any TCP frame whose suffix was abandoned at shutdown.
+  /// Each socket owner captured its final offset before closing. Keep an earlier fatal cause.
+  void check_shutdown_output() {
+    if (failed.load())
+      return;
+    const auto &reply = transport.partial_reply_at_stop;
+    const auto market_bytes = workers->partial_market_bytes_at_stop();
+    if (!reply && !market_bytes)
+      return;
+    std::string reason = "shutdown with partial TCP write";
+    if (reply)
+      reason += std::format(" private_slot={} private_sequence={} private_bytes_written={} private_frame_bytes={}",
+                            reply->slot, reply->sequence, reply->bytes_written, reply->frame_bytes);
+    if (market_bytes)
+      reason += std::format(" market_sequence={} market_bytes_written={}",
+                            workers->statistics().market_updates_sent + 1, market_bytes);
+    fail(reason);
+  }
+
   /// @brief Publishes the first fatal error to the supervisor without throwing.
   /// @details The winning writer releases the failure flag after filling the error buffer.
   void fail(std::string_view message) noexcept {
@@ -1021,6 +1040,8 @@ class Gateway : public Actor, public Actor::Callback {
     auto value = request.get("value");
     if (tag == "publication_credits") {
       publication_cap_ = value.is_null() ? std::nullopt : std::optional<std::size_t>(value.number());
+    } else if (tag == "market_frame_prefix_bytes") {
+      state_->workers->set_market_frame_prefix(value.is_null() ? SIZE_MAX : value.number());
     } else if (tag == "misroute_market_event") {
       // The TCP actor has no MarketEvent handler. Simplx returns the genuine
       // committed batch to this gateway through its normal cross-core path.
@@ -1385,6 +1406,7 @@ int run_app(const AppOptions &options, const volatile std::sig_atomic_t &stoppin
   while (!stopping && !state->failed.load())
     std::this_thread::sleep_for(20ms);
   engine.reset();
+  state->check_shutdown_output();
   state->backpressure.record([](auto &log) { log.finish(); });
   if (state->failed.load())
     throw std::runtime_error(std::string(state->error.data()) +

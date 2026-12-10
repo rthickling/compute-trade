@@ -180,6 +180,52 @@ def case_partial_ack_disconnect_replays_full_frame(exchange):
     assert acks(returning, 109).fields["sequence"] == notice.fields["sequence"] + 1
 
 
+## @brief Hold an Ack inside a real TCP frame and signal the exchange after the feed has caught up.
+def case_sigterm_with_partial_private_reply(exchange):
+    market = exchange.subscribe()
+    client = exchange.connect()
+    exchange.control("gate", name="private_send_bytes", value=5, **SESSION)
+    client.new_order(1, 1, wire.SELL, 100, 1)
+    check_fields(market.read(), {"sequence": 1, "command_sequence": 1})
+    prefix = read_exact(client.socket, 5)
+    size, _, template = struct.unpack("<HHB", prefix)
+    assert template == wire.ACK and size > len(prefix), prefix
+    exchange.expect_failure("shutdown with partial TCP write", "private_slot=",
+                            f"private_sequence=1 private_bytes_written=5 private_frame_bytes={size}",
+                            "last_committed=1 last_published=1 market_sent=1", on_sigterm=True)
+
+
+## @brief Stop inside the second feed frame. Both private Acks and the first update reach TCP in full.
+def case_sigterm_with_partial_market_update(exchange):
+    market = exchange.subscribe()
+    client = exchange.connect()
+    client.new_order(1, 1, wire.SELL, 100, 1)
+    acks(client, 1)
+    check_fields(market.read(), {"sequence": 1, "command_sequence": 1})
+    exchange.control("gate", name="market_frame_prefix_bytes", value=5)
+    client.new_order(2, 1, wire.SELL, 101, 1)
+    acks(client, 2)
+    assert read_exact(market.socket, 5) == bytes.fromhex("4000360003")
+    exchange.expect_failure("shutdown with partial TCP write", "market_sequence=2 market_bytes_written=5",
+                            "last_committed=2 last_published=2 market_sent=1", on_sigterm=True)
+
+
+## @brief Once both sockets send their suffixes, the fixture's SIGTERM must exit cleanly.
+def case_sigterm_after_partial_writes_complete(exchange):
+    market = exchange.subscribe()
+    client = exchange.connect()
+    exchange.control("gate", name="private_send_bytes", value=5, **SESSION)
+    exchange.control("gate", name="market_frame_prefix_bytes", value=5)
+    client.new_order(1, 1, wire.SELL, 100, 1)
+    reply_prefix = read_exact(client.socket, 5)
+    market_prefix = read_exact(market.socket, 5)
+    exchange.control("gate", name="private_send_bytes", value=None, **SESSION)
+    exchange.control("gate", name="market_frame_prefix_bytes", value=None)
+    ack = client.read(prefix=reply_prefix)
+    assert ack.template_id == wire.ACK, ack
+    check_fields(market.read(prefix=market_prefix), {"sequence": 1, "order_id": ack.fields["order_id"]})
+
+
 ## @brief A pending Ack occupies its credit until the final byte is written.
 def case_reply_capacity_halts(exchange):
     exchange.subscribe()
@@ -687,6 +733,9 @@ CASES = {
     "partial_ack_disconnect_replays_full_frame": (
         case_partial_ack_disconnect_replays_full_frame, {"reply_slots_per_session": 1},
     ),
+    "sigterm_with_partial_private_reply": (case_sigterm_with_partial_private_reply, {}),
+    "sigterm_with_partial_market_update": (case_sigterm_with_partial_market_update, {}),
+    "sigterm_after_partial_writes_complete": (case_sigterm_after_partial_writes_complete, {}),
     "reply_capacity_halts": (case_reply_capacity_halts, {"reply_slots_per_session": 1}),
     "sweep_reply_capacity": (case_sweep_reply_capacity, {"reply_slots_per_session": 1}),
     "ingress_capacity": (case_ingress_capacity, {"inbound_slots_per_connection": 1}),

@@ -98,6 +98,9 @@ public:
   std::uint16_t market_port() const noexcept;
   /// @return Whether a market write detected a terminal subscriber error or a sustained stall.
   bool market_failed() const noexcept;
+  /// @return Bytes already sent from the incomplete market update, or zero at a frame boundary.
+  /// @pre The engine has stopped and joined all workers.
+  std::size_t partial_market_bytes_at_stop() const noexcept;
   /// @return Observed publisher and BlueZone locations, in that order. IDs start at -1.
   std::array<WorkerLocation, 2> placement() const noexcept;
   /// @return A snapshot of independent counters. The command total is sampled on BlueZone.
@@ -130,6 +133,9 @@ public:
   /// @brief Releases a retained record after its batch is copied and the client confirms it.
   /// @param slot The retained record's index, available for a subsequent handoff.
   void release_notice(std::size_t slot) noexcept;
+  /// @brief Acceptance control limiting the prefix of the current market update sent to TCP.
+  /// A value at least as large as a frame restores unrestricted batch writes.
+  void set_market_frame_prefix(std::size_t bytes) noexcept;
   /// @brief Enables or pauses notice copying for acceptance tests.
   void set_notice_copy(bool enabled) noexcept;
   /// @brief Records matcher completion for the periodic BlueZone statistics sample.

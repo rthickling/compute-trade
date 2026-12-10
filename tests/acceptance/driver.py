@@ -227,9 +227,9 @@ class Subscriber:
     def close(self):
         self.socket.close()
 
-    ## @brief Reads a complete 64-byte order update and exposes named market fields.
-    def read(self):
-        frame = read_exact(self.socket, 64)
+    ## @brief Reads a complete update, including any prefix already consumed during a short write.
+    def read(self, prefix=b""):
+        frame = prefix + read_exact(self.socket, 64 - len(prefix))
         assert frame[:10] == bytes.fromhex("40003600030002000100"), frame
         sequence, command, action, instrument, order, side, price, remaining, priority = (
             struct.unpack_from("<QQBIQBqQQ", frame, 10)
@@ -253,10 +253,12 @@ class Exchange:
         self.connections = []
         self.injector: Path | None = None
         self.failure_fields = ()
+        self.signal_before_failure = False
 
-    ## @brief Require a spontaneous, diagnosed exit before fixture cleanup sends any signal.
-    def expect_failure(self, *fields):
+    ## @brief Require one diagnosed exit, optionally triggering it with SIGTERM while clients stay open.
+    def expect_failure(self, *fields, on_sigterm=False):
         self.failure_fields = fields
+        self.signal_before_failure = on_sigterm
 
     ## @brief Opens a timed raw TCP connection to the order-entry endpoint.
     def raw_connection(self):
@@ -368,6 +370,10 @@ def launch(executable, limits=None, *, session_fixtures=None, env=None, placemen
             yield exchange
             if exchange.failure_fields:
                 expected_status = 1
+                if exchange.signal_before_failure:
+                    if process.poll() is not None:
+                        raise AssertionError("exchange exited before the test sent SIGTERM")
+                    process.terminate()
                 process.wait(timeout=TIMEOUT)
                 output.join(timeout=TIMEOUT)
                 failures = [line for line in lines if line.startswith("ct_exchange: ")]

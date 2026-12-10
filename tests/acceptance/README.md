@@ -91,6 +91,10 @@ real requests through the TCP gateway.
   the Simplx return and reports the [delivery watermarks](../../docs/architecture.md#sequencing-publication-and-memory).
   `private_send_bytes` gives the selected session a byte budget, preserving
   offsets and producing retryable backpressure after the budget is consumed.
+  `market_frame_prefix_bytes` caps how many bytes of the current market update
+  may reach TCP until the gate is cleared with `null`. The shutdown cases read
+  the actual prefix on the client socket before signaling the live exchange.
+  They check the exit status and [shutdown diagnostic](../../docs/architecture.md#sequencing-publication-and-memory).
   `private_send` and `notice_copy` pause their
   respective work when false. `replay_send_through` permits replay through
   an inclusive private sequence and holds later replay and its completion.

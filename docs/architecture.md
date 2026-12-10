@@ -132,6 +132,14 @@ A private connection that stalls for 30 seconds closes and uses normal
 disconnect recovery. A market send that detects loss or stalls for 30
 seconds ends the run. An idle feed can detect loss on its next write.
 
+On SIGTERM or SIGINT, each TCP actor records any frame still partly written
+when it closes its sockets. If a live private reply or market update has an
+unsent suffix, the supervisor exits with status 1 and reports the stream
+sequence, byte offset and final watermarks. The private diagnostic identifies
+the first affected socket slot. The check covers frames for which the local
+kernel accepted a prefix. Once it accepts the final byte, the frame is complete
+for this check.
+
 The market client sends Subscribe (template 1) and waits for Ready (2) at
 sequence zero. BookUpdate (3) uses a 64-byte frame, including the same
 two-byte TCP length and eight-byte SBE header as order entry. Its sequence

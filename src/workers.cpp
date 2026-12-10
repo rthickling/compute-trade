@@ -161,6 +161,8 @@ struct Workers::Impl {
     std::atomic<bool> market_ready{false};
     std::atomic<bool> market_broken{false};
     std::atomic<bool> notice_copy{true};
+    std::atomic<std::size_t> market_frame_prefix{SIZE_MAX}; ///< Only consulted with acceptance controls.
+    std::size_t partial_market_bytes_at_stop{}; ///< Written once by the market socket owner at teardown.
     alignas(64) std::atomic<std::uint64_t> market_read{}; ///< Slots retired by BlueZone after complete sends.
     alignas(64) std::uint64_t market_published{}; ///< Solely matcher-owned, includes Events in flight.
     alignas(64) std::atomic<std::uint64_t> completed{};
@@ -256,6 +258,12 @@ public:
         state_.port.store(ntohs(address.sin_port), std::memory_order_release);
 
         registerCallback(*this);
+    }
+
+    /// @brief Capture the last send offset before closing the feed. Ready has its own handshake.
+    ~MarketTransport() noexcept override {
+        if (ready_)
+            state_.partial_market_bytes_at_stop = sent_;
     }
 
     /// @brief Only contiguous ranges can be offered on the TCP stream.
@@ -366,6 +374,17 @@ private:
         msghdr message{};
         message.msg_iov = buffers.data();
         message.msg_iovlen = batch;
+        // A diagnostic run can hold a real short write at a known byte boundary.
+        // The production socket always offers the entire scatter/gather batch.
+        if (state_.config.diagnostic) {
+            const auto prefix = state_.market_frame_prefix.load(std::memory_order_acquire);
+            if (prefix < market_wire::UpdateFrame{}.bytes.size()) {
+                if (sent_ >= prefix)
+                    return;
+                buffers[0].iov_len = prefix - sent_;
+                message.msg_iovlen = 1;
+            }
+        }
         const auto count = ::sendmsg(client_.get(), &message, MSG_NOSIGNAL);
         if (count <= 0) {
             const bool closed = count == 0 || !would_retry();
@@ -500,6 +519,10 @@ bool Workers::market_failed() const noexcept {
     return impl_->market_broken.load(std::memory_order_acquire);
 }
 
+std::size_t Workers::partial_market_bytes_at_stop() const noexcept {
+    return impl_->partial_market_bytes_at_stop;
+}
+
 std::array<WorkerLocation, 2> Workers::placement() const noexcept {
     return {impl_->publisher_thread.location("publisher"),
             impl_->blue_thread.location("bluezone")};
@@ -598,6 +621,10 @@ std::optional<NoticeRecord> Workers::retained_notice(std::size_t slot) const noe
 
 void Workers::release_notice(std::size_t slot) noexcept {
     impl_->retained[slot].available.store(false, std::memory_order_release);
+}
+
+void Workers::set_market_frame_prefix(std::size_t bytes) noexcept {
+    impl_->market_frame_prefix.store(bytes, std::memory_order_release);
 }
 
 void Workers::set_notice_copy(bool enabled) noexcept {

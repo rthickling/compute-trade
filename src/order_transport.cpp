@@ -383,6 +383,19 @@ public:
     registerCallback(*this);
   }
 
+  /// @brief Preserve a truncated reply before actor destruction releases its socket and buffers.
+  /// An earlier peer disconnect has already handed recovery to the session replay path.
+  ~TcpWorker() noexcept override {
+    for (std::size_t slot = 0; slot < connections_.size(); ++slot) {
+      const auto &connection = connections_[slot];
+      if (connection.fd && connection.written) {
+        const auto &reply = connection.output[connection.sent % connection.output.size()];
+        transport_.partial_reply_at_stop = {slot, reply.sequence, connection.written, reply.frame.size};
+        break;
+      }
+    }
+  }
+
   /// @brief A lost batch or close marker breaks the socket's input sequence.
   void onUndeliveredEvent(const InputEvent &event) {
     throw std::runtime_error(std::format(

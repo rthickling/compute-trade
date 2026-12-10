@@ -16,6 +16,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -156,6 +157,14 @@ struct SendGate {
   std::atomic<std::size_t> remaining{SIZE_MAX}; ///< Byte limit, with SIZE_MAX meaning unlimited.
 };
 
+/// @brief First live socket whose current reply was truncated by exchange shutdown.
+struct PartialReply {
+  std::size_t slot;
+  std::uint32_t sequence;
+  std::size_t bytes_written;
+  std::size_t frame_bytes;
+};
+
 /// @brief Shared order transport state. Only the BlueZone actor owns socket descriptors.
 struct Transport {
   /// @brief Reserves the connection slots and diagnostic gates derived from the session configuration.
@@ -164,6 +173,7 @@ struct Transport {
   const Config &config;
   std::deque<Slot> slots;
   std::vector<SendGate> send_gates;
+  std::optional<PartialReply> partial_reply_at_stop; ///< Supervisor reads only after the engine joins.
   tredzone::Actor::ActorId tcp_id; ///< Set before event loops start.
   tredzone::Actor::ActorId gateway_id;
   std::atomic<std::uint64_t> monotonic_ns{}; ///< BlueZone steady-clock sample for logon timeouts.
