@@ -6,6 +6,7 @@ import time
 
 from . import extensions, wire
 from .driver import read_exact
+from .ingress import hold_complete_frame
 from .level3 import Level3View, ordered_book, visible_order
 
 
@@ -122,6 +123,40 @@ def _assert_increasing_private_sequences(messages):
         if message.template_id != extensions.REPLAY_GAP
     ]
     _equal(sequences, sorted(set(sequences)), "replayed private sequence order")
+
+
+## @brief B completes first at ingress, although the order transport services A first.
+def frame_completion_priority(exchange):
+    market = exchange.subscribe()
+    seller = exchange.connect(access=4)
+    a = exchange.connect(access=1)
+    b = exchange.connect(access=2)
+    maker = _add(seller, 1, wire.SELL, 100, 1, firm="FIRM3")["order_id"]
+    _equal(_changes(market.consume(1)), [("add", maker)], "one resting unit")
+
+    # A is one byte short. Observe B's whole frame in the exchange socket
+    # before sending that byte. Both buyers are logged on and eligible.
+    a_frame = a.encode_new_order(101, 1, wire.BUY, 100, 1)
+    b_frame = b.encode_new_order(102, 1, wire.BUY, 100, 1)
+    a.send(a_frame[:-1])
+    exchange.wait_for("input_buffered", buffered_bytes=len(a_frame) - 1, **_scope(1))
+    with hold_complete_frame(exchange.pid, b, b_frame):
+        a.send(a_frame[-1:])
+        # Release B as soon as transport frames A, independently of matcher progress.
+        a_batch = exchange.wait_for("input_batch", first_frame=2, count=1, **_scope(1))
+    b_batch = exchange.wait_for("input_batch", first_frame=2, count=1, **_scope(2))
+    _require(a_batch["event_index"] < b_batch["event_index"], "setup requires A serviced before B")
+
+    winners = []
+    for name, session, access, cid in (("A", a, 1, 101), ("B", b, 2, 102)):
+        taker = _ack(session, cid)["order_id"]
+        fills = _fills(_completed(exchange, _sequenced(exchange, access, cid)))
+        if fills:
+            _equal(fills, [(maker, taker, 100, 1)], "fill against the single resting unit")
+            session.expect(wire.FILL, order_id=taker, execution_quantity=1, leaves_quantity=0)
+            winners.append(name)
+    seller.expect(wire.FILL, order_id=maker, execution_quantity=1, leaves_quantity=0)
+    _equal(winners, ["B"], "fill winner (B completed first at ingress, A serviced first)")
 
 
 ## @brief Verify that an older crossing completes before the next session is sequenced.
@@ -554,6 +589,7 @@ def ordinary_reply_gap(exchange):
 
 
 CASES = {
+    "frame_completion_priority": (frame_completion_priority, {}),
     "publication_order": (publication_order, {}),
     "publication_failure": (publication_failure, {}),
     "disconnect_failure": (disconnect_failure, {}),

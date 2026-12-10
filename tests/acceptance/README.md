@@ -36,6 +36,22 @@ The live tests use TCP and a local Unix socket under ordinary scheduling.
 The transport placement case requires three distinct physical cores
 available to the exchange process.
 
+### Frame-completion priority
+
+Run `--case flow.frame_completion_priority` to check which of two buyers
+gets the only resting unit. A sends all but its final byte. The
+[loopback fixture](ingress.py) peeks at B's complete SBE frame on the exchange
+side of its TCP connection before A sends that final byte. A temporary
+`SO_RCVLOWAT` setting holds B out of socket readiness until the transport
+reports A's input batch. The [case](cases_flow.py) then releases B, verifies
+service order, and checks the matcher outcome against the private Fill.
+
+The rule requires B to win. The current socket-poll sequencer gives the fill
+to A, so this is a failing acceptance test. Loopback establishes relative
+completion order without measuring NIC time. The fixture uses Linux procfs
+and the libc `pidfd_getfd` wrapper, with permission to duplicate a socket
+from its own child process.
+
 ## Coverage
 
 | Area | Automated check |

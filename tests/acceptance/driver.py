@@ -247,9 +247,10 @@ class Subscriber:
 ## @brief Owns an exchange fixture's endpoint addresses and the clients opened against them.
 class Exchange:
     ## @brief Records assigned ports and the Unix control path for one child process.
-    def __init__(self, ports, control_path):
+    def __init__(self, ports, control_path, pid):
         self.ports = ports
         self.control_path = control_path
+        self.pid = pid
         self.connections = []
         self.injector: Path | None = None
         self.failure_fields = ()
@@ -366,7 +367,7 @@ def launch(executable, limits=None, *, session_fixtures=None, env=None, placemen
             ports = dict(item.split("=", 1) for item in line.split()[1:])
             if any(not 0 < int(ports[name]) < 65536 for name in ("port", "market_port")):
                 raise AssertionError(f"invalid exchange READY endpoint: {line!r}")
-            exchange = Exchange(ports, control)
+            exchange = Exchange(ports, control, process.pid)
             yield exchange
             if exchange.failure_fields:
                 expected_status = 1
