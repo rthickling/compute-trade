@@ -549,10 +549,12 @@ const Actor::ActorId &Workers::publisher_id() const noexcept {
 
 void Workers::stage_market(Actor::Event::BufferedPipe &pipe,
                            std::span<const BookChange> changes, std::uint64_t command_sequence) {
-    // Splitting at a fixed page-safe count also bounds each publisher handler.
-    // All chunks remain private until the matcher has committed this command.
+    // The plan already contains the market changes. Copy each chunk directly into its Event
+    // while the plan is valid. The publisher will receive the chunks in push order.
     constexpr std::size_t chunk = 128;
     static_assert(chunk * sizeof(MarketUpdate) <= tredzone::Engine::DEFAULT_EVENT_ALLOCATOR_PAGE_SIZE);
+    // first is a zero-based position across all chunks. The publisher uses it to check continuity
+    // and emits first + 1 as the first wire sequence. publish() advances market_published after flush.
     auto first = impl_->market_published;
     const bool diagnostic = static_cast<bool>(impl_->config.diagnostic);
     while (!changes.empty()) {

@@ -283,6 +283,7 @@ class TcpWorker : public Actor, public Actor::Callback {
   /// An earlier packet can belong to a socket serviced on a later turn.
   /// Hold the later frame until its predecessor has been framed, without
   /// waiting on a socket in the matcher or using a timer to guess readiness.
+  /// @see [Order-entry ingress](../docs/architecture.md#order-entry-ingress) for the priority rule.
   void sequence(bool capture_drained, std::size_t budget, Clock::time_point now) {
     if (std::ranges::none_of(connections_, [](const auto &c) { return c.staged_frames || c.closing; })) {
       awaiting_tcp_.reset();
@@ -302,6 +303,8 @@ class TcpWorker : public Actor, public Actor::Callback {
       }
     }
     for (;;) {
+      // Only each connection's head can win because TCP preserves byte order. Pass the runner-up
+      // to release() so it ends the winning batch before a later frame would overtake that competitor.
       std::optional<Priority> first, second;
       std::size_t winner{};
       for (std::size_t i = 0; i < connections_.size(); ++i) {

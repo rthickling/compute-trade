@@ -106,8 +106,9 @@ encoded reply (145 bytes) plus routing metadata. Receivers discard all
 references before their handlers return. Credits bound in-flight frames,
 including unsent bytes, but Simplx can still allocate additional Event pages.
 Flush makes work eligible for transfer at the batch boundary. It does not guarantee delivery in that turn.
-See the [order transport Events](../src/order_transport.hpp),
-[worker Events](../src/worker_events.hpp) and
+See [private reply reservation and filling](../src/order_transport.hpp),
+[market update staging and publication](../src/workers.cpp),
+[worker Event layouts](../src/worker_events.hpp) and
 [acceptance controls](../tests/acceptance/README.md#test-controls).
 
 **Overload during qualification.** If a selected input batch, a private

@@ -91,35 +91,46 @@ struct RoutedReply {
 /// @brief One chunk of a command's private output, backed by the same Event batch.
 struct ReplyEvent : tredzone::Actor::Event {
   std::span<RoutedReply> records;
-  ReplyEvent *next{}; ///< Sender-only cursor when staging a multi-page command.
+  ReplyEvent *next{}; ///< Next chunk for the sender's append() cursor. BlueZone consumes each Event separately.
   explicit ReplyEvent(std::span<RoutedReply> entries) : records(entries) {}
 };
 
-/// @brief Discard unflushed Events on every exit, including constructor failure.
-/// After flush the chain is empty. Simplx reclaims storage at batch retirement.
+/// @brief Clear buffered Events on scope exit. If PrivateOutput construction throws halfway
+/// through a reservation, this already-constructed member discards the partial batch of replies.
+/// Simplx reclaims the underlying storage at batch retirement.
 class StagedPipe final : public tredzone::Actor::Event::BufferedPipe {
 public:
   using BufferedPipe::BufferedPipe;
   ~StagedPipe() { clear(); }
 };
 
-/// @brief Reserve the command's private output before mutation, one page-safe
-/// chunk at a time. Neither a shared reply ring nor a pointer into history
-/// is needed by the receiving actor.
+/// @brief Stage ordinary private replies in the current Simplx Event batch.
+/// @see [Sequencing, publication and memory](../docs/architecture.md#sequencing-publication-and-memory)
+/// for how this reservation fits around book commit and TCP delivery.
 class PrivateOutput {
   StagedPipe pipe_;
-  ReplyEvent *current_{};
-  std::size_t offset_{};
+  ReplyEvent *current_{}; ///< First chunk with an unfilled row, or null once all rows are filled.
+  std::size_t offset_{}; ///< Index of the next row to fill in current_.
 
 public:
+  /// @brief Reserve all rows and buffer their ReplyEvents before the first append().
+  /// @param sender Gateway actor whose current Event batch owns the rows and envelopes.
+  /// @param target BlueZone order transport actor. Each row identifies its own destination socket.
+  /// @param count Exact number of replies to deliver to live sockets. Zero leaves the pipe empty.
   PrivateOutput(tredzone::Actor &sender, const tredzone::Actor::ActorId &target, std::size_t count)
       : pipe_(sender, target) {
+    // Each contiguous row array must fit in one allocator page. A larger reservation spans chunks.
     constexpr std::size_t chunk = 128;
     static_assert(chunk * sizeof(RoutedReply) <= tredzone::Engine::DEFAULT_EVENT_ALLOCATOR_PAGE_SIZE);
+    // tail points to the link we need to fill next. The first assignment sets current_ to the head.
+    // Each later assignment fills the preceding Event's next link. append() walks these links,
+    // while BufferedPipe keeps its own list of Events for delivery.
     auto **tail = &current_;
     while (count) {
       const auto n = std::min(count, chunk);
       auto *rows = pipe_.allocate<RoutedReply>(n);
+      // Start the row lifetimes in raw batch storage. append() writes each header and its used payload
+      // bytes, so the unused space in each fixed-size reply buffer can stay uninitialized.
       std::uninitialized_default_construct_n(rows, n);
       *tail = &pipe_.push<ReplyEvent>(std::span(rows, n));
       tail = &(*tail)->next;
@@ -144,6 +155,8 @@ public:
     }
   }
 
+  /// @brief Release the buffered Events in push order. A remaining cursor means the caller
+  /// supplied fewer replies than it reserved and some rows would reach BlueZone unfilled.
   void flush() {
     if (current_)
       throw std::logic_error("private output did not fill reservation");

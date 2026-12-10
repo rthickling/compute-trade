@@ -903,6 +903,8 @@ class Gateway : public Actor, public Actor::Callback {
       const auto available = connection_capacity(i);
       if (demand > available)
         capacity_failure(command, "reply", i, demand, available);
+      // Every reply consumes a private sequence number. Only a live destination also needs
+      // an Event row, because send_private() writes history even for a disconnected session.
       if (sessions_[i].active != no_connection)
         private_count += demand;
       if (demand > UINT32_MAX - 2 - sessions_[i].outbound)

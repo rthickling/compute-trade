@@ -180,6 +180,8 @@ void Stream::observe(std::uint32_t seq, std::span<const std::byte> data, Arrival
     verify(begin, data.first(std::min(received.end, frontier_) - begin));
   if (received.end <= frontier_)
     return;
+  // Ranges are half-open. An end equal to begin touches this packet, so include that range
+  // in the merge. Only a strictly overlapping interval contains bytes that need verification.
   auto it =
       std::lower_bound(ahead_.begin(), ahead_.end(), begin, [](Range r, auto pos) { return r.end < pos; });
   Range merged{std::max(frontier_, begin), received.end};
@@ -200,6 +202,8 @@ void Stream::observe(std::uint32_t seq, std::span<const std::byte> data, Arrival
     data = data.subspan(part.size());
   }
   if (merged.begin == frontier_) {
+    // This packet closes the first hole. Bytes already waiting beyond it become contiguous
+    // at this packet's arrival time, including any additional frames they complete.
     frontier_ = merged.end;
     marks_.push_back({frontier_, arrival});
   } else {
@@ -262,8 +266,10 @@ PacketObserver::PacketObserver(int listener, const std::string &interface, const
                               : SOF_TIMESTAMPING_RX_HARDWARE | SOF_TIMESTAMPING_RAW_HARDWARE;
   option(fd(), SOL_SOCKET, SO_TIMESTAMPING, flags);
 
-  // SOCK_DGRAM starts at the IP header. Receive fragments to the dedicated
-  // endpoint as an explicit fault: their TCP port may be absent.
+  // The classic BPF jump offsets count instructions from the following instruction. A protocol
+  // or address mismatch jumps to RET 0. A fragment jumps straight to the final accept so the
+  // parser can report it even when it has no TCP header. For an unfragmented packet, MSH puts
+  // the IPv4 header length in X and the indirect load reads the destination port at X + 2.
   sock_filter filter[]{BPF_STMT(BPF_LD | BPF_B | BPF_ABS, ip_protocol),
                        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, IPPROTO_TCP, 0, 7),
                        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, ip_destination),
