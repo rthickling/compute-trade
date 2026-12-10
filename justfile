@@ -29,7 +29,7 @@ test mode="debug": (build mode)
     if [[ -s /sys/devices/system/cpu/isolated ]]; then
         ctest --preset "{{ mode }}" -E '^redzone_isolation$'
         sudo systemd-run --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
-            -p LimitRTPRIO=10 -p TimeoutStopSec=5s --working-directory="$PWD" \
+            -p PrivateNetwork=yes -p AmbientCapabilities=CAP_NET_RAW -p LimitRTPRIO=10 -p TimeoutStopSec=5s --working-directory="$PWD" \
             python3 tests/isolation_test.py "$PWD/build/{{ mode }}/bin/ct_exchange"
     else
         ctest --preset "{{ mode }}"

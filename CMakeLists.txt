@@ -63,7 +63,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(JSON_C REQUIRED IMPORTED_TARGET json-c)
 
 ## @brief Link the exchange CLI to the actor implementation and its internal dependencies.
-add_library(compute_trade_exchange STATIC src/app.cpp src/order_transport.cpp src/workers.cpp)
+add_library(compute_trade_exchange STATIC src/app.cpp src/ingress_order.cpp src/order_transport.cpp src/workers.cpp)
 target_link_libraries(compute_trade_exchange PUBLIC compute_trade_headers PRIVATE engine PkgConfig::JSON_C)
 option(COMPUTE_TRADE_BACKPRESSURE_TELEMETRY "Compile matcher backpressure telemetry" OFF)
 configure_file(src/build_options.hpp.in generated/compute_trade/build_options.hpp @ONLY)
@@ -98,6 +98,10 @@ target_link_libraries(ct_matcher_bench PRIVATE compute_trade_headers engine)
 
 ## @brief Register portable unit and integration tests and the host-dependent isolation check.
 if(BUILD_TESTING)
+    add_executable(ingress_order_test tests/ingress_order_test.cpp)
+    target_include_directories(ingress_order_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(ingress_order_test PRIVATE compute_trade_exchange)
+    add_test(NAME ingress_order COMMAND ingress_order_test)
     add_executable(matcher_test tests/matcher_test.cpp)
     target_link_libraries(matcher_test PRIVATE compute_trade_headers)
     add_test(NAME matcher COMMAND matcher_test)
@@ -113,7 +117,8 @@ if(BUILD_TESTING)
     add_test(NAME simplx_alignment COMMAND simplx_alignment_test)
     set_tests_properties(simplx_alignment PROPERTIES TIMEOUT 15)
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME exchange_integration COMMAND "${Python3_EXECUTABLE}"
+    set(live_loopback "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/with_loopback.py")
+    add_test(NAME exchange_integration COMMAND ${live_loopback} "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration_test.py"
         "$<TARGET_FILE:ct_exchange>" "$<TARGET_FILE:ct_injector>")
     set_tests_properties(exchange_integration PROPERTIES TIMEOUT 60)
@@ -132,7 +137,7 @@ if(BUILD_TESTING)
     ## @brief Register serial groups that drive a fresh live exchange for each case.
     if(COMPUTE_TRADE_ACCEPTANCE_LIVE)
         foreach(group IN ITEMS book flow transport)
-            add_test(NAME acceptance_${group} COMMAND "${Python3_EXECUTABLE}"
+            add_test(NAME acceptance_${group} COMMAND ${live_loopback} "${Python3_EXECUTABLE}"
                 -m acceptance.runner --group "${group}" --exchange "$<TARGET_FILE:ct_exchange>"
                 --injector "$<TARGET_FILE:ct_injector>")
             set_tests_properties(acceptance_${group} PROPERTIES

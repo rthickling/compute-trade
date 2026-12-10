@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
       const std::string_view option(argv[i]);
       if (option == "--help") {
         std::cout
-            << "Usage: ct_exchange --config FILE [--bind IPv4] [--port PORT]\n"
+            << "Usage: ct_exchange --config FILE [--bind IPv4] [--ingress-interface IFACE] [--port PORT]\n"
                "                   [--market-port PORT] [--core CPU]\n"
                "                   [--publisher-core CPU] [--blue-core CPU] [--redzone]\n"
                "Default listeners: 127.0.0.1:9000 for order entry, 127.0.0.1:9001 for market data.\n"
@@ -62,6 +62,8 @@ int main(int argc, char **argv) {
         app.core = static_cast<int>(number(value, 255));
       else if (option == "--port")
         app.port = static_cast<std::uint16_t>(number(value, 65535));
+      else if (option == "--ingress-interface")
+        app.ingress_interface = value;
       else if (option == "--bind")
         app.bind_address = value;
       else if (option == "--config")

@@ -6,6 +6,7 @@
 #include "app_config.hpp"
 #include "app_io.hpp"
 #include "diagnostics.hpp"
+#include "ingress_order.hpp"
 
 #include <poll.h>
 #include <sched.h>
@@ -26,6 +27,9 @@ using app_io::Socket;
 using Clock = std::chrono::steady_clock;
 using tredzone::Actor;
 
+// A missing TCP delivery can invalidate packet provenance. This deadline
+// halts a stalled sequencer and never grants a later order priority.
+constexpr auto ingress_delivery_timeout = 30s;
 constexpr short peer_terminal_events = POLLRDHUP | POLLHUP | POLLERR;
 
 /// @brief Converts a clock duration to the application's unsigned nanosecond representation.
@@ -40,6 +44,12 @@ struct TcpConnection {
   std::array<std::byte, 4096> input{};
   std::size_t input_start{}; ///< Offset of the next unconsumed byte in input.
   std::size_t buffered{}; ///< Unconsumed bytes, including any fragment of the next frame.
+  ingress::Peer peer{};
+  std::uint64_t dispatched_bytes{}; ///< TCP stream offset immediately preceding input_start.
+  std::size_t staged_bytes{}, staged_frames{}; ///< Complete frames selected by the socket service budget.
+  bool closing{}; ///< Finish staged input before emitting the ordered close marker.
+  std::optional<ingress::Arrival> close_boundary; ///< Last observed packet when the local close is sequenced.
+  std::size_t released_this_turn{}; ///< Enforce the per-connection limit when a held prefix becomes eligible.
   std::size_t written{}; ///< Offset into a partially written TCP frame.
   bool free{true}; ///< A closed socket waits for Retired before it is reusable.
   std::uint64_t submitted{}; ///< Input credits charged by this socket.
@@ -73,9 +83,13 @@ class TcpWorker : public Actor, public Actor::Callback {
   Diagnostics &diag_;
   std::function<void(std::string_view)> fail_;
   Socket listener_;
+  ingress::PacketObserver ingress_;
   std::vector<TcpConnection> connections_;
   std::vector<pollfd> readiness_;
   std::vector<std::size_t> readiness_slots_;
+  bool probe_again_{}; ///< A bounded capture read stopped before proving the queue was empty.
+  std::optional<ingress::Arrival> awaiting_tcp_; ///< Ranked packet whose frame has yet to reach socket service.
+  Clock::time_point awaiting_since_{};
   std::size_t first_input_{}; ///< Rotate the first eligible socket after each poll.
   int tid_{-1};
   int cpu_{-1};
@@ -93,15 +107,17 @@ class TcpWorker : public Actor, public Actor::Callback {
   void close(std::size_t index) {
     auto &connection = connections_[index];
     connection.fd.reset();
-    Event::Pipe(*this, transport_.gateway_id).push<InputEvent>(
-        index, std::span<const std::byte>{}, connection.submitted);
+    connection.closing = true;
+    connection.buffered = connection.staged_bytes; // A partial trailing frame has no priority.
   }
 
   /// @brief Accepts one socket into a free slot and publishes its initialized state.
   void accept_connection(Clock::time_point now) {
-    auto fd = app_io::accept(listener_);
+    sockaddr_in address{};
+    auto fd = app_io::accept(listener_, true, &address);
     if (!fd)
       return;
+    const ingress::Peer peer{ntohl(address.sin_addr.s_addr), ntohs(address.sin_port)};
     for (std::size_t index = 0; index < connections_.size(); ++index) {
       auto &slot = transport_.slots[index];
       auto &connection = connections_[index];
@@ -111,6 +127,10 @@ class TcpWorker : public Actor, public Actor::Callback {
       connection.submitted = connection.received = connection.sent = 0;
       slot.consumed.store(0, std::memory_order_relaxed);
       slot.written.store(0, std::memory_order_relaxed);
+      connection.peer = peer;
+      connection.dispatched_bytes = connection.staged_bytes = connection.staged_frames = 0;
+      connection.closing = false;
+      connection.close_boundary.reset();
       connection.fd = std::move(fd);
       connection.input_start = 0;
       connection.buffered = 0;
@@ -124,66 +144,201 @@ class TcpWorker : public Actor, public Actor::Callback {
       slot.opened_ns = nanoseconds(now.time_since_epoch());
       return;
     }
+    ingress_.forget(peer); // A connection refused for lack of a slot owns no packet history.
   }
 
   /// @brief Reports retained bytes after a receive for logged-on sessions with diagnostics enabled.
   void record_partial_input(const Slot &slot, const TcpConnection &connection) {
-    if (!diag_.enabled() || !connection.buffered)
+    if (!diag_.enabled() || connection.buffered == connection.staged_bytes)
       return;
     const auto session = slot.session.load(std::memory_order_acquire);
     if (session != SIZE_MAX)
-      diag_.record("input_buffered", with_session(session).set("buffered_bytes", connection.buffered));
+      diag_.record("input_buffered", with_session(session).set("buffered_bytes", connection.buffered - connection.staged_bytes));
   }
 
-  /// @brief Offer complete frames already in the TCP buffer, in byte order.
-  /// A malformed header travels last so earlier frames execute before close.
-  std::size_t dispatch_buffered(std::size_t index, std::size_t budget, bool logon) {
-    auto &connection = connections_[index];
+  /// Inspect the SBE framing header. Forward a malformed header to the gateway
+  /// after earlier valid frames so its normal connection-local rejection applies.
+  static std::size_t next_length(std::span<const std::byte> input, bool &malformed) {
+    if (input.size() < optiq::header_size)
+      return optiq::header_size;
+    try {
+      return optiq::frame_length(input);
+    } catch (const std::invalid_argument &) {
+      malformed = true;
+      return optiq::header_size;
+    }
+  }
+
+  /// Socket service only. The packet observer independently decides when a
+  /// staged frame may enter the one gateway pipe.
+  std::size_t stage_buffered(std::size_t index, std::size_t budget, bool logon) {
+    auto &c = connections_[index];
     auto &slot = transport_.slots[index];
+    if ((logon && c.staged_frames) || c.malformed_input)
+      return 0;
     std::size_t frames = 0;
-    std::size_t bytes = 0;
-    while (frames < budget && connection.buffered - bytes >= optiq::header_size) {
-      const auto input = std::span(connection.input)
-                             .subspan(connection.input_start + bytes, connection.buffered - bytes);
-      std::size_t length;
-      try {
-        length = optiq::frame_length(input);
-      } catch (const std::invalid_argument &) {
-        length = optiq::header_size;
-        connection.malformed_input = true;
-      }
+    const auto first = c.submitted + c.staged_frames + 1;
+    while (frames < budget && c.buffered - c.staged_bytes >= optiq::header_size) {
+      const auto input = std::span(c.input).subspan(c.input_start + c.staged_bytes, c.buffered - c.staged_bytes);
+      const auto length = next_length(input, c.malformed_input);
       if (length > input.size())
         break;
-      bytes += length;
+      c.staged_bytes += length;
       ++frames;
-      if (connection.malformed_input)
+      if (c.malformed_input)
         break;
     }
     if (!frames)
       return 0;
-
-    const auto outstanding = connection.submitted - slot.consumed.load(std::memory_order_acquire);
+    const auto outstanding = c.submitted + c.staged_frames - slot.consumed.load(std::memory_order_acquire);
     const auto available = transport_.config.limits.inbound_slots - outstanding;
     if (frames > available)
       throw std::runtime_error("capacity exceeded stage=ingress slot=" + std::to_string(index) +
-                               " required=" + std::to_string(frames) +
-                               " available=" + std::to_string(available));
-
-    // Simplx appends allocations by byte count. Round the wire payload up
-    // so the following Event wrapper starts on an eight-byte boundary.
-    Event::Pipe pipe(*this, transport_.gateway_id);
-    auto *payload = pipe.allocate<std::byte>((bytes + 7) & ~std::size_t{7});
-    std::memcpy(payload, connection.input.data() + connection.input_start, bytes);
-    if (logon)
-      slot.allow_intake.store(false, std::memory_order_release);
+                               " required=" + std::to_string(frames) + " available=" + std::to_string(available));
+    c.staged_frames += frames;
     if (diag_.enabled() && !logon)
       diag_.record("input_batch", with_session(slot.session.load(std::memory_order_relaxed))
-                       .set("first_frame", connection.submitted + 1).set("count", frames));
-    connection.submitted += frames;
-    pipe.push<InputEvent>(index, std::span<const std::byte>(payload, bytes), connection.submitted);
-    connection.buffered -= bytes;
-    connection.input_start = connection.buffered ? connection.input_start + bytes : 0;
+                       .set("first_frame", first).set("count", frames));
     return frames;
+  }
+
+  /// Frame and lifecycle ordering on the single gateway pipe.
+  struct Priority {
+    ingress::Arrival arrival;
+    bool is_close; ///< Local lifecycle markers follow frames at the same observed boundary.
+    auto operator<=>(const Priority &) const = default;
+  };
+
+  /// Read the frame length from observed bytes if TCP has yet to be serviced.
+  /// A header alone cannot hold up a completed request on another connection.
+  std::optional<Priority> head(std::size_t index) {
+    auto &c = connections_[index];
+    if (!c.staged_frames && c.closing)
+      return Priority{*c.close_boundary, true};
+    if ((!c.fd || c.malformed_input) && !c.staged_frames)
+      return {};
+    if (!c.staged_frames && (!transport_.slots[index].allow_intake.load(std::memory_order_acquire) ||
+                             transport_.slots[index].close_requested.load(std::memory_order_acquire)))
+      return {};
+    const auto *stream = ingress_.claim(c.peer);
+    if (!stream)
+      return {};
+    bool malformed = false;
+    std::array<std::byte, optiq::header_size> observed_header;
+    auto bytes = std::span<const std::byte>(c.input).subspan(c.input_start, c.buffered);
+    if (bytes.size() < observed_header.size()) {
+      if (!stream->peek_prefix(observed_header))
+        return {};
+      bytes = observed_header;
+    }
+    const auto end = c.dispatched_bytes + next_length(bytes, malformed);
+    const auto stamp = stream->completion(end);
+    return stamp ? std::optional(Priority{*stamp, false}) : std::nullopt;
+  }
+
+  /// Flush the selected stream through its last staged frame ahead of every
+  /// competitor. Equal packet keys within this stream retain byte order.
+  std::size_t release(std::size_t index, ingress::Arrival first_arrival,
+                      std::optional<Priority> competitor, std::size_t budget) {
+    auto &c = connections_[index];
+    auto &slot = transport_.slots[index];
+    auto &stream = *ingress_.find(c.peer);
+    const auto input = std::span(c.input).subspan(c.input_start, c.staged_bytes);
+    std::size_t bytes = 0, frames = 0;
+    while (frames < std::min(c.staged_frames, budget)) {
+      bool malformed = false;
+      const auto length = next_length(input.subspan(bytes), malformed);
+      const auto stamp = stream.completion(c.dispatched_bytes + bytes + length);
+      if (!stamp || (frames && competitor && Priority{*stamp, false} >= *competitor))
+        break;
+      bytes += length;
+      ++frames;
+    }
+    const auto session = slot.session.load(std::memory_order_acquire);
+    stream.verify_and_retire(input.first(bytes));
+    Event::Pipe pipe(*this, transport_.gateway_id);
+    // Simplx appends byte allocations. Pad this payload so the following
+    // InputEvent wrapper starts on its natural alignment.
+    constexpr std::size_t alignment = alignof(InputEvent);
+    const auto padded = (bytes + alignment - 1) & ~(alignment - 1);
+    auto *payload = pipe.allocate<std::byte>(padded);
+    std::memcpy(payload, input.data(), bytes);
+    if (session == SIZE_MAX)
+      slot.allow_intake.store(false, std::memory_order_release);
+    c.submitted += frames;
+    pipe.push<InputEvent>(index, std::span<const std::byte>(payload, bytes), c.submitted);
+    if (diag_.enabled() && session != SIZE_MAX)
+      diag_.record("ingress_release", with_session(session).set("first_frame", c.submitted - frames + 1)
+                       .set("count", frames).set("rx_ns", first_arrival.nanoseconds)
+                       .set("rx_packet", first_arrival.packet));
+    c.dispatched_bytes += bytes;
+    c.staged_frames -= frames;
+    c.staged_bytes -= bytes;
+    c.buffered -= bytes;
+    c.input_start = c.buffered ? c.input_start + bytes : 0;
+    c.released_this_turn += frames;
+    return frames;
+  }
+
+  /// An earlier packet can belong to a socket serviced on a later turn.
+  /// Hold the later frame until its predecessor has been framed, without
+  /// waiting on a socket in the matcher or using a timer to guess readiness.
+  void sequence(bool capture_drained, std::size_t budget, Clock::time_point now) {
+    if (std::ranges::none_of(connections_, [](const auto &c) { return c.staged_frames || c.closing; })) {
+      awaiting_tcp_.reset();
+      return;
+    }
+    const auto &limits = transport_.config.limits;
+    const auto per_connection = std::min(limits.receive_frames_per_connection_turn,
+                                         limits.decode_frames_per_connection_turn);
+    for (auto &c : connections_) {
+      c.released_this_turn = 0;
+      if (c.closing && !c.close_boundary)
+        c.close_boundary = ingress_.latest();
+      if (c.staged_frames && capture_drained) {
+        const auto *flow = ingress_.find(c.peer);
+        if (!flow || !flow->completion(c.dispatched_bytes + c.staged_bytes))
+          throw std::runtime_error("TCP delivered order bytes without ingress provenance");
+      }
+    }
+    for (;;) {
+      std::optional<Priority> first, second;
+      std::size_t winner{};
+      for (std::size_t i = 0; i < connections_.size(); ++i) {
+        const auto key = head(i);
+        if (!key)
+          continue;
+        if (!first || *key < *first) {
+          second = first;
+          first = key;
+          winner = i;
+        } else if (!second || *key < *second) {
+          second = key;
+        }
+      }
+      if (!first)
+        break;
+      auto &c = connections_[winner];
+      if (!first->is_close && !c.staged_frames) {
+        if (awaiting_tcp_ != first->arrival) {
+          awaiting_tcp_ = first->arrival;
+          awaiting_since_ = now;
+        } else if (now - awaiting_since_ >= ingress_delivery_timeout) {
+          throw std::runtime_error("earlier ingress frame unavailable from TCP before sequencing deadline");
+        }
+        break;
+      }
+      awaiting_tcp_.reset();
+      if (first->is_close) {
+        Event::Pipe(*this, transport_.gateway_id).push<InputEvent>(winner, std::span<const std::byte>{}, c.submitted);
+        ingress_.forget(c.peer);
+        c.closing = false;
+      } else if (budget && c.released_this_turn < per_connection) {
+        budget -= release(winner, first->arrival, second, std::min(budget, per_connection - c.released_this_turn));
+      } else {
+        break; // Leave the next frame at the head when its service budget is exhausted.
+      }
+    }
   }
 
   /// @brief Use buffered bytes first, then try a single nonblocking read.
@@ -196,7 +351,7 @@ class TcpWorker : public Actor, public Actor::Callback {
     if (logon)
       budget = 1;
     if (connection.buffered >= optiq::header_size) {
-      if (const auto frames = dispatch_buffered(index, budget, logon))
+      if (const auto frames = stage_buffered(index, budget, logon))
         return frames;
     }
     const bool expired = logon && nanoseconds(now.time_since_epoch()) - slot.opened_ns > nanoseconds(5s);
@@ -212,6 +367,8 @@ class TcpWorker : public Actor, public Actor::Callback {
       connection.input_start = 0;
       end = connection.buffered;
     }
+    if (end == connection.input.size())
+      return 0; // The capture frontier or a dispatch budget still owns this prefix.
     const auto size = ::recv(connection.fd.get(), connection.input.data() + end,
                              connection.input.size() - end, 0);
     if (size <= 0) {
@@ -220,7 +377,7 @@ class TcpWorker : public Actor, public Actor::Callback {
       return 0;
     }
     connection.buffered += static_cast<std::size_t>(size);
-    const auto frames = dispatch_buffered(index, budget, logon);
+    const auto frames = stage_buffered(index, budget, logon);
     record_partial_input(slot, connection);
     return frames;
   }
@@ -231,10 +388,11 @@ class TcpWorker : public Actor, public Actor::Callback {
   void write_failed(std::size_t index) {
     const auto &connection = connections_[index];
     const auto &slot = transport_.slots[index];
+    const bool logon = slot.session.load(std::memory_order_acquire) == SIZE_MAX;
     if (connection.buffered >= optiq::header_size && !connection.malformed_input &&
         slot.allow_intake.load(std::memory_order_acquire) &&
         !slot.close_requested.load(std::memory_order_acquire))
-      dispatch_buffered(index, SIZE_MAX, false);
+      stage_buffered(index, logon ? 1 : SIZE_MAX, logon);
     close(index);
   }
 
@@ -297,12 +455,13 @@ class TcpWorker : public Actor, public Actor::Callback {
   }
 
   /// @brief Select one bounded, rotating input turn on the single socket
-  /// owner. The order of pushes to the gateway is the cross-session tie-break.
+  /// owner. Socket rotation controls service opportunities. Packet observations control dispatch.
   /// Output service continues even after the input budget has been used.
   void poll_connections(Clock::time_point now) {
     readiness_.clear();
     readiness_slots_.clear();
     readiness_.push_back({listener_.get(), POLLIN, 0});
+    readiness_.push_back({ingress_.fd(), POLLIN, 0});
     for (std::size_t index = 0; index < connections_.size(); ++index) {
       auto &slot = transport_.slots[index];
       auto &connection = connections_[index];
@@ -326,8 +485,11 @@ class TcpWorker : public Actor, public Actor::Callback {
       return;
     }
 
+    if (readiness_[1].revents & (POLLERR | POLLHUP | POLLNVAL))
+      throw std::runtime_error("order ingress observer unavailable");
     const auto &limits = transport_.config.limits;
-    auto remaining = std::min(limits.decode_frames_per_turn, limits.commands_per_turn);
+    const auto turn_budget = std::min(limits.decode_frames_per_turn, limits.commands_per_turn);
+    auto remaining = turn_budget;
     const auto size = readiness_slots_.size();
     const auto start = first_input_ < size ? first_input_ : 0;
     first_input_ = start + 1;
@@ -336,7 +498,7 @@ class TcpWorker : public Actor, public Actor::Callback {
       const auto index = readiness_slots_[entry];
       auto &connection = connections_[index];
       auto &slot = transport_.slots[index];
-      const auto events = readiness_[entry + 1].revents;
+      const auto events = readiness_[entry + 2].revents;
       const bool intake = slot.allow_intake.load(std::memory_order_acquire);
       // A FIN can follow valid pipelined bytes while ReplayComplete is
       // still in flight. Drain those bytes once eligible, then sequence EOF.
@@ -361,6 +523,12 @@ class TcpWorker : public Actor, public Actor::Callback {
         }
       }
     }
+    // Drain after the TCP reads. At EAGAIN the tap must account for every
+    // byte just staged, since packet sockets see ingress before TCP delivery.
+    const bool observe = probe_again_ || (readiness_[1].revents & POLLIN) || remaining < turn_budget;
+    const bool drained = observe && ingress_.receive();
+    probe_again_ = observe && !drained;
+    sequence(drained, turn_budget, now);
     if (readiness_.front().revents & POLLIN)
       accept_connection(now);
   }
@@ -369,8 +537,13 @@ public:
   /// @brief Binds the order listener and preallocates connection and poll state.
   explicit TcpWorker(const Init &init)
       : transport_(init.transport), diag_(init.diagnostics), fail_(init.fail),
-        listener_(app_io::listener(init.options.bind_address, init.options.port, transport_.port)),
+        listener_(app_io::listener(init.options.bind_address, init.options.port, transport_.port, false)),
+        ingress_(listener_.get(), init.options.ingress_interface, init.options.bind_address, transport_.port,
+                 transport_.slots.size() + app_io::listen_backlog, transport_.config.limits.ingress_packet_slots,
+                 transport_.config.limits.ingress_window_bytes),
         connections_(transport_.slots.size()) {
+    if (::listen(listener_.get(), app_io::listen_backlog) < 0)
+      app_io::socket_error("listen on timestamped order ingress");
     transport_.tcp_id = getActorId();
     registerEventHandler<ReplyEvent>(*this);
     registerEventHandler<SessionEvent>(*this);
@@ -378,7 +551,7 @@ public:
     registerUndeliveredEventHandler<InputEvent>(*this);
     for (auto &connection : connections_)
       connection.output.resize(transport_.config.limits.reply_slots);
-    readiness_.reserve(connections_.size() + 1);
+    readiness_.reserve(connections_.size() + 2);
     readiness_slots_.reserve(connections_.size());
     registerCallback(*this);
   }

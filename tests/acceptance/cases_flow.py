@@ -159,6 +159,43 @@ def frame_completion_priority(exchange):
     _equal(winners, ["B"], "fill winner (B completed first at ingress, A serviced first)")
 
 
+## @brief A partial SBE request on an unread socket cannot reserve a place in the sequence.
+def incomplete_input(exchange):
+    market = exchange.subscribe()
+    a = exchange.connect(access=1)
+    b = exchange.connect(access=2)
+    frame = a.encode_new_order(101, 1, wire.BUY, 100, 1)
+    # The fixture peeks the specified bytes. Here we deliberately supply only
+    # the prefix. B must receive its Ack while A is still unread and incomplete.
+    with hold_complete_frame(exchange.pid, a, frame[:-1]):
+        first = _add(b, 102, wire.BUY, 100, 1)["order_id"]
+        _equal(_changes(market.consume(1)), [("add", first)], "B while A remains incomplete")
+        a.send(frame[-1:])
+    second = _ack(a, 101)["order_id"]
+    _equal(_changes(market.consume(1)), [("add", second)], "A after receiving its final byte")
+
+
+## @brief Split one socket-service batch around a frame completed on a competing stream.
+def interleaved_input_batch(exchange):
+    market = exchange.subscribe()
+    a = exchange.connect(access=1)
+    b = exchange.connect(access=2)
+    first = a.encode_new_order(101, 1, wire.BUY, 100, 1)
+    last = a.encode_new_order(103, 1, wire.BUY, 100, 1)
+    # Hold A's first frame below readiness. B is serviced while A remains held.
+    # A's second send crosses the low-water mark and TCP supplies both in one read.
+    with hold_complete_frame(exchange.pid, a, first):
+        b.new_order(102, 1, wire.BUY, 100, 1)
+        exchange.wait_for("input_batch", first_frame=2, count=1, **_scope(2))
+        a.send(last)
+        exchange.wait_for("input_batch", first_frame=2, count=2, **_scope(1))
+    order_ids = [_ack(a, 101)["order_id"], _ack(b, 102)["order_id"], _ack(a, 103)["order_id"]]
+    _equal(_changes(market.consume(3)), [("add", order) for order in order_ids],
+           "market order for A1, B, A2")
+    commands = [_sequenced(exchange, 1, 101), _sequenced(exchange, 2, 102), _sequenced(exchange, 1, 103)]
+    _equal(commands, sorted(commands), "per-frame rank inside a coalesced TCP read")
+
+
 ## @brief Verify that an older crossing completes before the next session is sequenced.
 def publication_order(exchange):
     """The first buyer gets the only fill and publishes the remainder first."""
@@ -590,6 +627,8 @@ def ordinary_reply_gap(exchange):
 
 CASES = {
     "frame_completion_priority": (frame_completion_priority, {}),
+    "incomplete_input": (incomplete_input, {}),
+    "interleaved_input_batch": (interleaved_input_batch, {}),
     "publication_order": (publication_order, {}),
     "publication_failure": (publication_failure, {}),
     "disconnect_failure": (disconnect_failure, {}),

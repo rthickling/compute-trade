@@ -25,7 +25,7 @@ cmake --build --preset acceptance --parallel
 ctest --preset acceptance
 cd tests
 python3 -m acceptance.runner --list
-python3 -m acceptance.runner --exchange ../build/acceptance/bin/ct_exchange \
+python3 with_loopback.py python3 -m acceptance.runner --exchange ../build/acceptance/bin/ct_exchange \
     --case flow.publication_order
 ```
 
@@ -46,11 +46,18 @@ side of its TCP connection before A sends that final byte. A temporary
 reports A's input batch. The [case](cases_flow.py) then releases B, verifies
 service order, and checks the matcher outcome against the private Fill.
 
-The rule requires B to win. The current socket-poll sequencer gives the fill
-to A, so this is a failing acceptance test. Loopback establishes relative
-completion order without measuring NIC time. The fixture uses Linux procfs
-and the libc `pidfd_getfd` wrapper, with permission to duplicate a socket
-from its own child process.
+B receives the only private Fill. The loopback run uses Linux software RX
+timestamps. In acceptance diagnostics, `input_batch` reports which socket
+was serviced, and `ingress_release` records the first frame's `rx_ns` and
+`rx_packet` in each ordered handoff. The fixture requires Linux procfs and
+permission for libc `pidfd_getfd` to duplicate a socket from its child process.
+
+The companion `flow.interleaved_input_batch` case verifies that A1 and A2
+from one TCP read are dispatched on either side of B when their completion
+order is A1, B, A2. The [stream unit test](../ingress_order_test.cpp)
+exercises ties, gap filling, sequence wrap, conflicting bytes and capacity
+limits with deterministic packet histories.
+[Exchange priority rule](../../docs/architecture.md#order-entry-ingress)
 
 ## Coverage
 

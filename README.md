@@ -32,7 +32,10 @@ prefers distinct physical cores and can fall back to logical CPUs. The
 tests launch ordinary pinned workers and ephemeral loopback sockets. The
 `acceptance` preset adds live Optiq scenarios. Use the
 [acceptance guide](tests/acceptance/README.md) to select individual cases
-and validate run evidence.
+and validate run evidence. For live tests, CTest uses a private loopback
+namespace if the caller lacks packet-socket permission. This requires
+`unshare`, `ip`, and enabled unprivileged user namespaces, or a test
+environment with `CAP_NET_RAW`.
 
 ASan and UBSan use the same Simplx revision. The focused `simplx_alignment`
 test exercises startup, handler registration and actual Simplx Event delivery.
@@ -63,6 +66,11 @@ describes the editable scenarios, GDB attachment, and injection command.
 ## Run
 
 Start the exchange from the repository root and pass its configuration file.
+Order entry needs packet-socket access for [frame-completion priority](docs/architecture.md#order-entry-ingress).
+For a local demo without host capabilities, start a shell with
+`unshare --user --map-root-user --net sh -c 'ip link set lo up && exec bash'`.
+Run the exchange, subscriber and injector inside that same namespace
+(for example, as background and foreground jobs in that shell).
 See the [configuration reference](docs/architecture.md#configured-limits)
 for instruments, sessions and capacity overrides.
 

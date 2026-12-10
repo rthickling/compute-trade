@@ -47,7 +47,7 @@ redzone-exchange matcher="" publisher="" blue="" config="config/local.json" mode
     echo "layout matcher=$matcher_cpu publisher=$publisher_cpu blue=$blue_cpu" >&2
     echo "worker placement: $workers" >&2
     exec sudo systemd-run --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
-        -p LimitRTPRIO=10 --working-directory="$PWD" \
+        -p AmbientCapabilities=CAP_NET_RAW -p LimitRTPRIO=10 --working-directory="$PWD" \
         "$PWD/build/{{ mode }}/bin/ct_exchange" --config "$PWD/{{ config }}" \
         --bind 127.0.0.1 --port "{{ port }}" --market-port "{{ market_port }}" \
         --core "$matcher_cpu" --publisher-core "$publisher_cpu" \
@@ -163,5 +163,5 @@ test-isolation mode="debug":
     set -euo pipefail
     just build "{{ mode }}"
     exec sudo systemd-run --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
-        -p LimitRTPRIO=10 -p TimeoutStopSec=5s --working-directory="$PWD" \
+        -p PrivateNetwork=yes -p AmbientCapabilities=CAP_NET_RAW -p LimitRTPRIO=10 -p TimeoutStopSec=5s --working-directory="$PWD" \
         python3 tests/isolation_test.py "$PWD/build/{{ mode }}/bin/ct_exchange"

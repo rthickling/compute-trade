@@ -15,6 +15,7 @@ struct AppOptions {
   std::string config; ///< Path to the required exchange JSON configuration.
   std::string control_path; ///< Optional acceptance-only Unix socket path.
   std::string bind_address{"127.0.0.1"}; ///< Numeric IPv4 address shared by both listeners.
+  std::string ingress_interface{"lo"}; ///< Single RX queue. Loopback uses software timestamps.
   std::uint16_t port{9000}; ///< Order-entry port. Zero requests an ephemeral port.
   std::uint16_t market_port{9001}; ///< Market data port. Zero requests an ephemeral port.
   int core{-1}; ///< Matcher CPU. A negative value requests automatic placement.

@@ -122,7 +122,11 @@ for the kernel controls.
 
 ## Launch and record
 
-Prefer the just recipes above. The equivalent manual launch is:
+The loopback recipes use software RX timestamps. The transient exchange
+service grants packet-socket access to the exchange process. Physical NIC
+qualification uses the [order-entry ingress settings](architecture.md#order-entry-ingress).
+
+The equivalent manual launch follows.
 
 ```sh
 eval "$(python3 tools/redzone_layout.py --export)"
@@ -130,7 +134,7 @@ workers="$PWD/build/redzone/workers.json"
 mkdir -p build/redzone
 rm -f "$workers"
 sudo systemd-run --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
-  -p LimitRTPRIO=10 --working-directory="$PWD" \
+  -p AmbientCapabilities=CAP_NET_RAW -p LimitRTPRIO=10 --working-directory="$PWD" \
   "$PWD/build/release/bin/ct_exchange" --config "$PWD/config/local.json" \
     --bind 127.0.0.1 --port 9000 --market-port 9001 \
     --core "$matcher_cpu" --publisher-core "$publisher_cpu" \

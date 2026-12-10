@@ -259,6 +259,14 @@ def case_ingress_capacity(exchange):
     exchange.expect_failure("capacity exceeded stage=ingress", "required=2 available=1")
 
 
+## @brief A legal logon fits the observation window, but the first order exceeds it.
+def case_ingress_byte_window(exchange):
+    exchange.subscribe()
+    client = exchange.connect()
+    client.new_order(114, 1, wire.SELL, 100, 1)
+    exchange.expect_failure("capacity exceeded stage=ingress_byte_window", "last_committed=0")
+
+
 ## @brief Cross page and chunk boundaries with an exact-fit self-match.
 # A single slot of replay history is overwritten at each Fill. Every prior
 # reply must survive in its own Event bytes with the correct sequence.
@@ -738,6 +746,7 @@ CASES = {
     "sigterm_after_partial_writes_complete": (case_sigterm_after_partial_writes_complete, {}),
     "reply_capacity_halts": (case_reply_capacity_halts, {"reply_slots_per_session": 1}),
     "sweep_reply_capacity": (case_sweep_reply_capacity, {"reply_slots_per_session": 1}),
+    "ingress_byte_window": (case_ingress_byte_window, {"ingress_window_bytes": 64}),
     "ingress_capacity": (case_ingress_capacity, {"inbound_slots_per_connection": 1}),
     "discard_staged_events": (case_discard_staged_events, {}),
     "undelivered_market_event_halts": (case_undelivered_market_event_halts, {}),

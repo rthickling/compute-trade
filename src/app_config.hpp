@@ -42,6 +42,8 @@ struct Limits {
   std::size_t notice_handoff{4};
   std::size_t notice_batch{32};
   std::size_t publication{1024};
+  std::size_t ingress_window_bytes{256 * 1024}; ///< Verified TCP sequence space retained per active flow.
+  std::size_t ingress_packet_slots{4096}; ///< Per-flow unretired packet marks and disjoint byte ranges.
   std::size_t inbound_slots{64}; ///< Maximum outstanding frames per connection, including in-flight Events.
   std::size_t receive_frames_per_connection_turn{4}; ///< BlueZone frame handoff budget.
   std::size_t decode_frames_per_connection_turn{4}; ///< Per-connection input selection budget.
@@ -136,6 +138,8 @@ inline Config load_config(const std::string &path) {
         {"notice_handoff_slots", &l.notice_handoff, 32},
         {"notice_batch_size", &l.notice_batch, 128},
         {"publication_capacity", &l.publication, 16384},
+        {"ingress_window_bytes", &l.ingress_window_bytes, 16 * 1024 * 1024},
+        {"ingress_packet_slots", &l.ingress_packet_slots, 65536},
         {"inbound_slots_per_connection", &l.inbound_slots, 512},
         {"receive_frames_per_connection_turn", &l.receive_frames_per_connection_turn, 512},
         {"decode_frames_per_connection_turn", &l.decode_frames_per_connection_turn, 512},

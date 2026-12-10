@@ -78,12 +78,11 @@ The [redesign decisions](https://docs.google.com/document/d/16YkcHgexLb4-eBLsT93
 describe the trade-offs. The current TCP implementation has one ingress actor,
 one writer for all configured books and a separate market encoder.
 
-1. BlueZone polls sockets in rotating order and sends complete frames in
-   `InputEvent` batches. Within a connection TCP byte order wins. Across
-   connections the order of pushes from this one actor wins, including
-   closes. This is software arbitration. It makes no claim about arrival
-   order at the NIC. A socket index stays unavailable until a return
-   `Retired` Event follows all private output for the old connection.
+1. BlueZone frames TCP input and places eligible requests in frame-completion
+   order on one Simplx pipe. A batch contains consecutive frames from one
+   connection and ends before an earlier-ranked frame from another connection.
+   A socket slot becomes reusable when a return `Retired` Event follows all its
+   private output. See [order-entry ingress](#order-entry-ingress).
 2. The gateway decodes one frame, checks its session and assigns a
    global command number to each order request or disconnect. It prepares
    the full change and counts every private reply by destination, including
@@ -199,6 +198,54 @@ recovery. An exchange restart starts new session state and private history.
 See the [injector's recovery client](../src/injector.cpp) and
 [independent test codec](../tests/acceptance/extensions.py).
 
+## Order-entry ingress
+
+**Priority rule.** For an eligible order-entry session, the priority of a
+complete SBE request is the RX timestamp of the packet that first makes every
+TCP byte through the end of that frame contiguous at the named exchange ingress.
+Equal timestamps use packet order on that interface's single receive queue.
+Frames completed by the same packet on one stream use TCP byte order.
+For example, if A sends all but its last byte, B completes an order, and A then
+finishes, B has priority. A packet that fills a TCP gap can complete several
+frames at once. Logon and replay retain their existing eligibility gate.
+Requests held during recovery can compete once intake reopens. A local close
+is a lifecycle event sequenced behind its staged frames and the observed
+ingress boundary when BlueZone handles it.
+
+**Implementation.** The BlueZone transport installs a filtered Linux packet
+socket before opening the order listener. It records TCP byte ranges from SYN,
+checks retransmitted overlaps, and retains the packet rank of each advance of
+the contiguous prefix. This lets it see a competing complete frame even while
+that session is below its socket-readiness threshold. The rotating TCP service
+loop frames the bytes Linux actually delivers. Before dispatch BlueZone checks
+them against the observed bytes and releases only the next eligible prefix.
+The gateway receives ordinary `InputEvent` batches and remains the sole
+book writer. The packet timestamp serves arbitration. The existing SBE
+`BookInTime` field still uses the gateway clock sample.
+[Packet observation](../src/ingress_order.cpp) · [Dispatch](../src/order_transport.cpp)
+
+**Physical ingress.** Select a dedicated local IPv4 address with `--bind` and
+its NIC with `--ingress-interface`. The exchange needs `CAP_NET_RAW` in the
+listener's network namespace. Configure one active RX queue, disable receive
+packet steering and aggregation (GRO, hardware GRO and LRO), and enable hardware
+RX timestamping for all packets. Startup checks these settings. Keep the path
+and settings fixed while trading. Run member traffic directly to that address
+using ordinary in-band TCP and an MTU that avoids IP fragmentation. A physical
+NIC must supply a raw hardware timestamp for every sequenced packet. Missing
+or regressing timestamps, capture drops, conflicting bytes, or exhausted
+observation capacity halt the exchange. If a ranked frame holds up other work
+and TCP service cannot supply it for 30 seconds, the exchange also halts.
+This deadline never allows a later order to overtake it.
+Qualify queue order, driver timestamp
+behaviour, capture headroom and latency on the intended NIC under load.
+[Linux timestamping](https://docs.kernel.org/networking/timestamping.html)
+
+**Local testing.** The default `lo` interface supplies kernel software RX
+timestamps to the same sequencer. The two [ingress history limits](#configured-limits)
+bound BlueZone memory independently of the gateway's in-flight frame credits.
+The acceptance fixture checks socket service order separately from the
+private execution report. [Frame-completion test](../tests/acceptance/README.md#frame-completion-priority)
+
 ## Configured limits
 
 Start from the [sample exchange configuration](../config/local.json). It
@@ -226,7 +273,9 @@ the hard maximum accepted for each override.
 | `notice_handoff_slots` | 4 | In-flight notice batches |
 | `notice_batch_size` | 32 | Maximum records per notice batch |
 | `publication_capacity` | 1024 | Market updates from admission to complete TCP send |
-| `inbound_slots_per_connection` | 64 | Frames dispatched to the gateway and still unconsumed |
+| `ingress_window_bytes` | 262144 | Maximum per-flow distance from dispatched bytes to the furthest observed byte, including TCP gaps |
+| `ingress_packet_slots` | 4096 | Maximum combined outstanding completion marks and disjoint out-of-order ranges per flow |
+| `inbound_slots_per_connection` | 64 | Complete frames staged or dispatched and still unconsumed |
 | `receive_frames_per_connection_turn` | 4 | Frames BlueZone can hand off per connection per turn |
 | `decode_frames_per_connection_turn` | 4 | Additional per-connection cap on frames selected by BlueZone |
 | `decode_frames_per_turn` | 32 | Aggregate BlueZone dispatch cap per turn |
@@ -239,8 +288,8 @@ allow several dispatches in flight without pausing intake. Tune it against
 measured bursts. Each BlueZone poll uses the smaller receive/decode limit
 per connection and the smaller decode/command limit overall. Every selected
 frame counts, even a session message. A close travels as a separate Event.
-On a failed private write BlueZone first dispatches the eligible complete
-frames remaining in its receive buffer, even beyond the normal turn budget.
+On a failed private write BlueZone stages eligible complete frames in its
+receive buffer and dispatches them in rank order before the close.
 Simplx can deliver multiple batches in one matcher iteration, so these
 settings do not cap work per receiving iteration.
 

@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -58,12 +59,16 @@ inline bool retryable() { return errno == EAGAIN || errno == EWOULDBLOCK || errn
   throw std::system_error(errno, std::generic_category(), operation);
 }
 
+/// TCP accept backlog. The order-entry observer also budgets for these pending peers.
+inline constexpr int listen_backlog = 32;
+
 /// @brief Opens a reusable, nonblocking IPv4 TCP listener.
 /// @param ip Numeric IPv4 bind address.
 /// @param requested_port Requested port, or zero for automatic assignment.
 /// @param[out] port Actual port chosen by the kernel.
+/// @param listen_now Delay listen() if packet observation must be installed before the first SYN.
 inline Socket listener(const std::string &ip, std::uint16_t requested_port,
-                       std::uint16_t &port) {
+                       std::uint16_t &port, bool listen_now = true) {
   Socket fd(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
   if (!fd)
     socket_error("socket");
@@ -77,7 +82,7 @@ inline Socket listener(const std::string &ip, std::uint16_t requested_port,
     throw std::invalid_argument("bind address must be IPv4");
   if (::bind(fd.get(), reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0)
     socket_error("bind");
-  if (::listen(fd.get(), 32) != 0)
+  if (listen_now && ::listen(fd.get(), listen_backlog) != 0)
     socket_error("listen");
   socklen_t length = sizeof(address);
   if (::getsockname(fd.get(), reinterpret_cast<sockaddr *>(&address), &length) != 0)
@@ -88,8 +93,10 @@ inline Socket listener(const std::string &ip, std::uint16_t requested_port,
 
 /// @brief Accepts one nonblocking connection and enables TCP_NODELAY for TCP peers.
 /// @return An empty owner for retryable accept failures or aborted peer handshakes.
-inline Socket accept(Socket &listener, bool tcp = true) {
-  Socket fd(::accept4(listener.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
+inline Socket accept(Socket &listener, bool tcp = true, sockaddr_in *peer = nullptr) {
+  socklen_t length = sizeof(sockaddr_in);
+  Socket fd(::accept4(listener.get(), reinterpret_cast<sockaddr *>(peer), peer ? &length : nullptr,
+                      SOCK_NONBLOCK | SOCK_CLOEXEC));
   if (!fd && !retryable() && errno != ECONNABORTED)
     socket_error("accept");
   const int one = 1;
