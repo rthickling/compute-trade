@@ -163,10 +163,10 @@ struct Workers::Impl {
     std::atomic<bool> notice_copy{true};
     std::atomic<std::size_t> market_frame_prefix{SIZE_MAX}; ///< Only consulted with acceptance controls.
     std::size_t partial_market_bytes_at_stop{}; ///< Written once by the market socket owner at teardown.
-    alignas(64) std::atomic<std::uint64_t> market_read{}; ///< Slots retired by BlueZone after complete sends.
-    alignas(64) std::uint64_t market_published{}; ///< Solely matcher-owned, includes Events in flight.
-    alignas(64) std::atomic<std::uint64_t> completed{};
-    alignas(64) std::atomic<std::uint64_t> sampled_completed{};
+    alignas(cache_line_bytes) std::atomic<std::uint64_t> market_read{}; ///< Slots retired by BlueZone after complete sends.
+    alignas(cache_line_bytes) std::uint64_t market_published{}; ///< Solely matcher-owned, includes Events in flight.
+    alignas(cache_line_bytes) std::atomic<std::uint64_t> completed{};
+    alignas(cache_line_bytes) std::atomic<std::uint64_t> sampled_completed{};
     std::atomic<std::uint64_t> copied_notices{};
     std::atomic<std::uint64_t> publisher_callbacks{};
 };

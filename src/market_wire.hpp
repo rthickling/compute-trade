@@ -37,7 +37,7 @@ inline const auto subscribe = frame<0>(1);
 inline const auto ready = frame<8>(2);
 
 /// @brief Cache-line-aligned storage for the 64-byte encoded Update frame.
-struct alignas(64) UpdateFrame {
+struct alignas(cache_line_bytes) UpdateFrame {
     std::array<std::byte, 64> bytes;
 };
 

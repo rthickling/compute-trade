@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "compute_trade/types.hpp"
+
 #include <simplx.h>
 
 #include <array>
@@ -40,7 +42,7 @@ struct NoticeRecord {
   std::uint32_t instrument;
   std::uint32_t access;
   std::uint16_t partition;
-  std::array<char, 8> firm;
+  optiq::Firm firm;
   std::uint64_t book_in_time{};
 };
 

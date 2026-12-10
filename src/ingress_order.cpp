@@ -25,6 +25,12 @@ constexpr unsigned min_ip_header = 20, min_tcp_header = 20, word_bytes = 4;
 constexpr unsigned ip_total_length = 2, ip_fragment = 6, ip_protocol = 9;
 constexpr unsigned ip_source = 12, ip_destination = 16;
 constexpr unsigned tcp_destination = 2, tcp_sequence = 4, tcp_offset = 12, tcp_flags = 13;
+constexpr unsigned ipv4_version = 4;
+constexpr unsigned nibble_bits = 4, low_nibble_mask = 0x0f; ///< IPv4 IHL and TCP data offset use four bits.
+constexpr unsigned valid_checksum = 0xffff; ///< Folded one's-complement sum including the checksum field.
+constexpr unsigned pseudo_header_address_bytes = 2 * sizeof(in_addr); ///< Source and destination IPv4 addresses.
+// SCM_TIMESTAMPING carries software, legacy transformed and raw hardware timestamps, in that order.
+constexpr unsigned software_stamp_index = 0, hardware_stamp_index = 2, timestamp_count = 3;
 constexpr unsigned fragment_or_offset = 0x3fff;
 constexpr unsigned syn_flag = 0x02, rst_flag = 0x04, ack_flag = 0x10, urgent_flag = 0x20;
 constexpr unsigned max_ipv4_size = 65535;
@@ -293,17 +299,17 @@ PacketObserver::PacketObserver(int listener, const std::string &interface, const
 /// Parse header lengths before reading TCP fields, verify checksums and take
 /// the timestamp from the configured clock domain for this single packet.
 void PacketObserver::observe(std::span<const unsigned char> data, msghdr &metadata) {
-  if (data.size() < min_ip_header || (data[0] >> 4) != 4)
+  if (data.size() < min_ip_header || (data[0] >> nibble_bits) != ipv4_version)
     return;
-  const unsigned ip = word_bytes * (data[0] & 15), total = be16(data.data() + ip_total_length);
-  if (ip < min_ip_header || total > data.size() || total < ip || checksum(data.data(), ip) != 0xffff)
+  const unsigned ip = word_bytes * (data[0] & low_nibble_mask), total = be16(data.data() + ip_total_length);
+  if (ip < min_ip_header || total > data.size() || total < ip || checksum(data.data(), ip) != valid_checksum)
     return;
   if (be16(data.data() + ip_fragment) & fragment_or_offset)
     throw std::runtime_error("fragmented IPv4 packet on dedicated order ingress");
   if (total < ip + min_tcp_header)
     return;
   const auto *tcp = data.data() + ip;
-  const unsigned header = word_bytes * (tcp[tcp_offset] >> 4);
+  const unsigned header = word_bytes * (tcp[tcp_offset] >> nibble_bits);
   if (header < min_tcp_header || ip + header > total)
     return;
   const unsigned bytes = total - ip - header;
@@ -317,14 +323,14 @@ void PacketObserver::observe(std::span<const unsigned char> data, msghdr &metada
   unsigned status{};
   for (auto *c = CMSG_FIRSTHDR(&metadata); c; c = CMSG_NXTHDR(&metadata, c)) {
     if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SO_TIMESTAMPING &&
-        c->cmsg_len >= CMSG_LEN(3 * sizeof(timespec)))
-      std::memcpy(&ts, CMSG_DATA(c) + (software_ ? 0 : 2 * sizeof(timespec)), sizeof(ts));
+        c->cmsg_len >= CMSG_LEN(timestamp_count * sizeof(timespec)))
+      std::memcpy(&ts, CMSG_DATA(c) + (software_ ? software_stamp_index : hardware_stamp_index) * sizeof(timespec), sizeof(ts));
     if (c->cmsg_level == SOL_PACKET && c->cmsg_type == PACKET_AUXDATA &&
         c->cmsg_len >= CMSG_LEN(sizeof(tpacket_auxdata)))
       std::memcpy(&status, CMSG_DATA(c), sizeof(status));
   }
   if (!(status & TP_STATUS_CSUM_VALID) && !(software_ && (status & TP_STATUS_CSUMNOTREADY)) &&
-      checksum(tcp, total - ip, checksum(data.data() + ip_source, 8) + IPPROTO_TCP + total - ip) != 0xffff)
+      checksum(tcp, total - ip, checksum(data.data() + ip_source, pseudo_header_address_bytes) + IPPROTO_TCP + total - ip) != valid_checksum)
     return;
   const auto ns = static_cast<std::uint64_t>(ts.tv_sec) * ns_per_second + ts.tv_nsec;
   if (!ns || ns < latest_.nanoseconds)
@@ -364,7 +370,7 @@ bool PacketObserver::receive() {
   std::array<unsigned char, max_ipv4_size> data;
   bool drained = false;
   for (unsigned i = 0; i < packets_per_turn; ++i) {
-    alignas(cmsghdr) char ancillary[CMSG_SPACE(sizeof(timespec) * 3) + CMSG_SPACE(sizeof(tpacket_auxdata))]{};
+    alignas(cmsghdr) char ancillary[CMSG_SPACE(sizeof(timespec) * timestamp_count) + CMSG_SPACE(sizeof(tpacket_auxdata))]{};
     iovec io{data.data(), data.size()};
     msghdr msg{};
     msg.msg_iov = &io;

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "compute_trade/optiq_offsets.hpp"
 #include "compute_trade/types.hpp"
 
 #include <algorithm>
@@ -49,12 +50,31 @@ constexpr std::uint64_t null_order_id =
 /// @brief Reserved all-ones value outside the usable replay sequence range.
 constexpr std::uint32_t null_sequence =
     std::numeric_limits<std::uint32_t>::max();
-constexpr std::uint8_t limit_order = 2;
+/// Highest assignable application sequence. The next value can bound replay and all ones denotes null.
+constexpr std::uint32_t max_application_sequence = null_sequence - 2;
+/// Wire values for the continuous, lit, day-order subset accepted by the gateway.
+constexpr std::uint8_t continuous_trading = 1, lit_order = 1, day_order = 0;
+/// An empty instruction bitmap allows ordinary lit execution.
+constexpr std::uint8_t no_execution_instructions = 0;
+/// Ack Type codes used for entry and amendment respectively.
+constexpr std::uint8_t new_order_ack = 0, replace_ack = 1;
+/// Independent Ack Qualifiers bits in the v354 field bitmap.
+constexpr std::uint8_t ack_with_client_id = 1u << 2;
+constexpr std::uint8_t ack_reports_entry_execution = 1u << 6;
+constexpr std::uint8_t ack_executed_on_entry = 1u << 7;
+/// LogonReject codes emitted for an unknown access or an unsuccessful session attachment.
+constexpr std::uint8_t unknown_access_reject = 1, session_attach_reject = 2;
+/// Logon Queueing Indicator requesting that throttled messages be queued.
+constexpr std::uint8_t queue_on_throttle = 1;
+/// Kill reasons for explicit cancellation and disconnect cleanup.
 constexpr std::uint16_t client_cancel = 1;
 constexpr std::uint16_t disconnect_cancel = 11;
 
-/// @brief Fixed-width ASCII firm identifier with zero padding on the wire.
-using Firm = std::array<char, 8>;
+/// Exchange-local Reject Error Code values from the [TCP contract](../../docs/architecture.md#tcp-contract).
+namespace reject_code {
+constexpr std::uint16_t invalid_request = 1, unauthorised_firm = 2, unknown_instrument = 3,
+                        inaccessible_order = 4, invalid_amendment = 5, capacity = 6, invalid_sequence = 7;
+} // namespace reject_code
 
 /// @brief Validates and pads a one- to eight-byte configured firm name.
 /// @param text Name containing non-NUL ASCII bytes.
@@ -90,16 +110,16 @@ struct Message {
   std::uint64_t time{}; ///< First private timestamp, Trade Time on a Fill.
   std::uint64_t book_in_time{null_order_id}; ///< Sampled UTC epoch nanoseconds where available.
   std::uint8_t order_type{limit_order};
-  std::uint8_t time_in_force{};
+  std::uint8_t time_in_force{day_order};
   std::uint8_t execution_instruction{};
   std::uint8_t ack_type{};
   std::uint8_t ack_qualifiers{};
-  std::uint8_t logon_reject_code{1};
-  std::uint8_t emm{1}; ///< Exchange market mechanism. The gateway accepts continuous trading (1).
+  std::uint8_t logon_reject_code{unknown_access_reject};
+  std::uint8_t emm{continuous_trading}; ///< Exchange market mechanism.
   std::uint8_t dark_execution_instruction{};
-  std::uint8_t order_category{1};
+  std::uint8_t order_category{lit_order};
   std::uint8_t trade_qualifier{};
-  std::uint8_t queueing_indicator{1};
+  std::uint8_t queueing_indicator{queue_on_throttle};
   std::uint16_t kill_reason{};
   std::uint16_t error_code{};
   std::uint16_t rejected_message_id{std::numeric_limits<std::uint16_t>::max()};
@@ -167,15 +187,26 @@ inline Firm load_firm(std::span<const std::byte> bytes) {
   return firm;
 }
 
+/// Values emitted by the demo for mandatory order-entry and execution fields.
+constexpr std::int32_t execution_short_code = 1;
+constexpr std::uint8_t dealing_on_own_account = 1, house_account = 2;
+constexpr std::uint8_t continuous_phase = 1, conventional_trade = 1;
+
+/// Version and schema IDs for the exchange codecs.
+constexpr std::uint16_t oeg_version = 354;
+constexpr std::uint16_t replay_schema = 1, replay_version = 1;
+/// Each repeating group starts with a one-byte block length followed by a one-byte count.
+constexpr std::size_t group_header_size = 2, group_count_offset = 1;
+
 /// @brief Fixed-block size and ordered repeating-group block widths for one template.
 struct Layout {
   std::uint16_t size; ///< SBE fixed block length, excluding envelope and repeating groups.
   std::span<const std::uint8_t> groups{}; ///< Block width expected in each two-byte group header.
   std::uint16_t schema{};
-  std::uint16_t version{354};
+  std::uint16_t version{oeg_version};
 
   /// @return Inclusive wire length when all optional groups are empty.
-  constexpr std::size_t encoded_size() const { return header_size + size + 2 * groups.size(); }
+  constexpr std::size_t encoded_size() const { return header_size + size + group_header_size * groups.size(); }
 };
 
 /// @name Repeating-group widths in v354 wire order
@@ -218,57 +249,57 @@ constexpr Layout layout(Template type) {
     return {17};
   case Template::Confirm:
   case Template::ReplayComplete:
-    return {4, {}, 1, 1};
+    return {4, {}, replay_schema, replay_version};
   case Template::ReplayGap:
-    return {8, {}, 1, 1};
+    return {8, {}, replay_schema, replay_version};
   }
   throw std::invalid_argument("unsupported OEG template ID");
 }
 
 /// @brief Encodes the sequence, firm and first timestamp in common private bodies.
 inline void private_common(std::span<std::byte> body, const Message &message) {
-  store(body, 0, message.sequence);
-  store_firm(body.subspan(4), message.firm);
-  store(body, 12, message.time);
+  store(body, offset::common::sequence, message.sequence);
+  store_firm(body.subspan(offset::common::firm), message.firm);
+  store(body, offset::common::time, message.time);
 }
 
 /// @brief Writes the Ack, Kill or Reject common fields and marks unmeasured timings null.
 inline void private_reply(std::span<std::byte> body, const Message &message) {
   private_common(body, message);
-  store(body, 20, null_order_id);
-  store(body, 28, null_order_id);
-  store(body, 36, message.book_in_time);
-  store(body, 44, null_order_id);
-  store(body, 52, null_order_id);
-  store(body, 60, null_order_id);
-  store(body, 68, message.client_order_id);
+  store(body, offset::private_reply::gateway_in_from_member, null_order_id);
+  store(body, offset::private_reply::gateway_out_to_matcher, null_order_id);
+  store(body, offset::private_reply::book_in_time, message.book_in_time);
+  store(body, offset::private_reply::book_out_time, null_order_id);
+  store(body, offset::private_reply::gateway_in_from_matcher, null_order_id);
+  store(body, offset::private_reply::gateway_out_to_member, null_order_id);
+  store(body, offset::private_reply::client_order_id, message.client_order_id);
 }
 
 /// @brief Reads the prefix shared by application requests and private replies.
 inline void read_private_common(Message &message,
                                 std::span<const std::byte> body) {
-  message.sequence = load<std::uint32_t>(body, 0);
-  message.firm = load_firm(body.subspan(4));
-  message.time = load<std::uint64_t>(body, 12);
+  message.sequence = load<std::uint32_t>(body, offset::common::sequence);
+  message.firm = load_firm(body.subspan(offset::common::firm));
+  message.time = load<std::uint64_t>(body, offset::common::time);
 }
 
 /// @brief Writes the instrument, market model, side and order type at a template-specific offset.
-inline void request_instrument(std::span<std::byte> body, std::size_t offset,
+inline void request_instrument(std::span<std::byte> body, std::size_t base,
                                const Message &message) {
-  store(body, offset, message.instrument);
-  store(body, offset + 4, message.emm);
-  store(body, offset + 5, static_cast<std::uint8_t>(message.side));
-  store(body, offset + 6, message.order_type);
+  store(body, base, message.instrument);
+  store(body, base + offset::instrument::emm, message.emm);
+  store(body, base + offset::instrument::side, static_cast<std::uint8_t>(message.side));
+  store(body, base + offset::instrument::order_type, message.order_type);
 }
 
 /// @brief Reads the request instrument fields from the specified block offset.
 inline void read_request_instrument(Message &message,
                                     std::span<const std::byte> body,
-                                    std::size_t offset) {
-  message.instrument = load<std::uint32_t>(body, offset);
-  message.emm = load<std::uint8_t>(body, offset + 4);
-  message.side = static_cast<Side>(load<std::uint8_t>(body, offset + 5));
-  message.order_type = load<std::uint8_t>(body, offset + 6);
+                                    std::size_t base) {
+  message.instrument = load<std::uint32_t>(body, base);
+  message.emm = load<std::uint8_t>(body, base + offset::instrument::emm);
+  message.side = static_cast<Side>(load<std::uint8_t>(body, base + offset::instrument::side));
+  message.order_type = load<std::uint8_t>(body, base + offset::instrument::order_type);
 }
 
 } // namespace detail
@@ -287,7 +318,7 @@ inline std::size_t frame_length(std::span<const std::byte> bytes) {
   if (bytes.size() < header_size) {
     throw std::invalid_argument("incomplete OEG header");
   }
-  const auto length = detail::load<std::uint16_t>(bytes, 0);
+  const auto length = detail::load<std::uint16_t>(bytes, offset::envelope::length);
   if (length < header_size || length > max_frame_size) {
     throw std::invalid_argument("invalid OEG frame length");
   }
@@ -303,141 +334,141 @@ inline void encode_into(const Message &message, Frame &frame) {
   const auto description = layout(message.type);
   frame.size = description.encoded_size();
   const auto bytes = std::span(frame.bytes).first(frame.size);
-  store(bytes, 0, static_cast<std::uint16_t>(frame.size));
-  store(bytes, 2, description.size);
-  store(bytes, 4, static_cast<std::uint16_t>(message.type));
-  store(bytes, 6, description.schema);
-  store(bytes, 8, description.version);
+  store(bytes, offset::envelope::length, static_cast<std::uint16_t>(frame.size));
+  store(bytes, offset::envelope::block_length, description.size);
+  store(bytes, offset::envelope::template_id, static_cast<std::uint16_t>(message.type));
+  store(bytes, offset::envelope::schema_id, description.schema);
+  store(bytes, offset::envelope::version, description.version);
   auto body = bytes.subspan(header_size, description.size);
   auto group_offset = header_size + description.size;
   for (const auto group : description.groups) {
     store<std::uint16_t>(bytes, group_offset, group); // Block length and zero count.
-    group_offset += 2;
+    group_offset += group_header_size;
   }
 
   switch (message.type) {
   case Template::NewOrder:
     private_common(body, message);
-    store(body, 20, message.client_order_id);
-    request_instrument(body, 28, message);
-    store(body, 35, message.time_in_force);
-    store(body, 36, message.price);
-    store(body, 44, message.quantity);
-    store(body, 52, std::int32_t{1});
-    store(body, 56, std::uint8_t{1});
-    store(body, 57, std::uint8_t{2});
-    store(body, 58, null_byte);
-    store(body, 59, message.execution_instruction);
-    store(body, 60, message.dark_execution_instruction);
-    store(body, 61, std::uint8_t{0});
-    store(body, 62, null_short);
-    store(body, 64, null_short);
-    store(body, 66, null_client_order_id);
+    store(body, offset::entry::client_order_id, message.client_order_id);
+    request_instrument(body, offset::entry::instrument, message);
+    store(body, offset::entry::time_in_force, message.time_in_force);
+    store(body, offset::entry::price, message.price);
+    store(body, offset::entry::quantity, message.quantity);
+    store(body, offset::entry::execution_short_code, execution_short_code);
+    store(body, offset::entry::trading_capacity, dealing_on_own_account);
+    store(body, offset::entry::account_type, house_account);
+    store(body, offset::entry::liquidity_provider_role, null_byte);
+    store(body, offset::entry::execution_instruction, message.execution_instruction);
+    store(body, offset::entry::dark_execution_instruction, message.dark_execution_instruction);
+    store(body, offset::entry::mifid_indicators, std::uint8_t{0});
+    store(body, offset::entry::self_trade_prevention_id, null_short);
+    store(body, offset::entry::non_executing_client_id, null_short);
+    store(body, offset::entry::ioi_id, null_client_order_id);
     break;
   case Template::CancelRequest:
   case Template::CancelReplace:
     private_common(body, message);
-    store(body, 20, std::int32_t{1});
-    store(body, 24, null_int);
-    store(body, 28, message.client_order_id);
-    store(body, 36, message.order_id);
-    store(body, 44, message.original_client_order_id);
+    store(body, offset::amend::execution_short_code, execution_short_code);
+    store(body, offset::amend::client_short_code, null_int);
+    store(body, offset::amend::client_order_id, message.client_order_id);
+    store(body, offset::amend::order_id, message.order_id);
+    store(body, offset::amend::original_client_order_id, message.original_client_order_id);
     if (message.type == Template::CancelRequest) {
-      request_instrument(body, 52, message);
-      store(body, 59, message.order_category);
+      request_instrument(body, offset::cancel::instrument, message);
+      store(body, offset::cancel::order_category, message.order_category);
     } else {
-      store(body, 52, message.price);
-      store(body, 60, message.quantity);
-      request_instrument(body, 68, message);
-      store(body, 75, message.time_in_force);
-      store(body, 76, null_byte);
-      store(body, 77, null_byte);
-      store(body, 78, message.execution_instruction);
-      store(body, 79, message.dark_execution_instruction);
-      store(body, 80, std::uint8_t{0});
-      store(body, 81, null_short);
+      store(body, offset::replace::price, message.price);
+      store(body, offset::replace::quantity, message.quantity);
+      request_instrument(body, offset::replace::instrument, message);
+      store(body, offset::replace::time_in_force, message.time_in_force);
+      store(body, offset::replace::account_type, null_byte);
+      store(body, offset::replace::liquidity_provider_role, null_byte);
+      store(body, offset::replace::execution_instruction, message.execution_instruction);
+      store(body, offset::replace::dark_execution_instruction, message.dark_execution_instruction);
+      store(body, offset::replace::mifid_indicators, std::uint8_t{0});
+      store(body, offset::replace::self_trade_prevention_id, null_short);
     }
     break;
   case Template::Ack:
     private_reply(body, message);
-    store(body, 76, message.original_client_order_id);
-    store(body, 84, message.instrument);
-    store(body, 88, message.emm);
-    store(body, 89, static_cast<std::uint8_t>(message.side));
-    store(body, 90, message.ack_type);
-    store(body, 91, std::uint8_t{1});
-    store(body, 92, message.order_id);
-    store(body, 100, message.priority);
-    store(body, 108, message.price);
-    store(body, 116, message.quantity);
-    store(body, 124, message.ack_qualifiers);
-    store(body, 125, null_client_order_id);
+    store(body, offset::ack::original_client_order_id, message.original_client_order_id);
+    store(body, offset::ack::instrument, message.instrument);
+    store(body, offset::ack::emm, message.emm);
+    store(body, offset::ack::side, static_cast<std::uint8_t>(message.side));
+    store(body, offset::ack::ack_type, message.ack_type);
+    store(body, offset::ack::phase, continuous_phase);
+    store(body, offset::ack::order_id, message.order_id);
+    store(body, offset::ack::priority, message.priority);
+    store(body, offset::ack::price, message.price);
+    store(body, offset::ack::quantity, message.quantity);
+    store(body, offset::ack::qualifiers, message.ack_qualifiers);
+    store(body, offset::ack::tolerable_price, null_client_order_id);
     break;
   case Template::Fill:
     private_common(body, message);
-    store(body, 20, null_order_id);
-    store(body, 28, null_order_id);
-    store(body, 36, null_order_id);
-    store(body, 44, null_client_order_id);
-    store(body, 52, message.instrument);
-    store(body, 56, message.emm);
-    store(body, 57, static_cast<std::uint8_t>(message.side));
-    store(body, 58, std::uint8_t{1});
-    store(body, 59, message.trade_qualifier);
-    store(body, 60, message.order_id);
-    store(body, 68, message.price);
-    store(body, 76, message.quantity);
-    store(body, 84, message.leaves);
-    store(body, 92, message.execution_id);
-    store(body, 96, std::uint8_t{1});
-    store(body, 97, null_sequence);
-    store(body, 101, null_byte);
-    store(body, 102, std::uint64_t{0});
-    store(body, 110, std::uint64_t{0});
+    store(body, offset::fill::book_out_time, null_order_id);
+    store(body, offset::fill::gateway_in_from_matcher, null_order_id);
+    store(body, offset::fill::gateway_out_to_member, null_order_id);
+    store(body, offset::fill::client_order_id, null_client_order_id);
+    store(body, offset::fill::instrument, message.instrument);
+    store(body, offset::fill::emm, message.emm);
+    store(body, offset::fill::side, static_cast<std::uint8_t>(message.side));
+    store(body, offset::fill::trade_type, conventional_trade);
+    store(body, offset::fill::trade_qualifier, message.trade_qualifier);
+    store(body, offset::fill::order_id, message.order_id);
+    store(body, offset::fill::execution_price, message.price);
+    store(body, offset::fill::execution_quantity, message.quantity);
+    store(body, offset::fill::leaves, message.leaves);
+    store(body, offset::fill::execution_id, message.execution_id);
+    store(body, offset::fill::execution_phase, continuous_phase);
+    store(body, offset::fill::lis_transaction_id, null_sequence);
+    store(body, offset::fill::escb_membership, null_byte);
+    store(body, offset::fill::trade_unique_id, std::uint64_t{0});
+    store(body, offset::fill::trade_unique_id + sizeof(std::uint64_t), std::uint64_t{0});
     break;
   case Template::Kill:
     private_reply(body, message);
-    store(body, 76, message.original_client_order_id);
-    store(body, 84, message.order_id);
-    store(body, 92, message.instrument);
-    store(body, 96, message.emm);
-    store(body, 97, message.kill_reason);
-    store(body, 99, message.ack_qualifiers);
+    store(body, offset::kill::original_client_order_id, message.original_client_order_id);
+    store(body, offset::kill::order_id, message.order_id);
+    store(body, offset::kill::instrument, message.instrument);
+    store(body, offset::kill::emm, message.emm);
+    store(body, offset::kill::reason, message.kill_reason);
+    store(body, offset::kill::qualifiers, message.ack_qualifiers);
     break;
   case Template::Reject:
     private_reply(body, message);
-    store(body, 76, message.order_id);
-    store(body, 84, message.instrument);
-    store(body, 88, message.emm);
-    store(body, 89, null_byte);
-    store(body, 90, message.error_code);
-    store(body, 92, message.rejected_message_id);
-    store(body, 94, message.ack_qualifiers);
+    store(body, offset::reject::order_id, message.order_id);
+    store(body, offset::reject::instrument, message.instrument);
+    store(body, offset::reject::emm, message.emm);
+    store(body, offset::reject::deprecated_rejected_message, null_byte);
+    store(body, offset::reject::error_code, message.error_code);
+    store(body, offset::reject::rejected_message_id, message.rejected_message_id);
+    store(body, offset::reject::qualifiers, message.ack_qualifiers);
     break;
   case Template::Logon:
-    store(body, 0, message.logical_access_id);
-    store(body, 4, message.partition_id);
-    store(body, 6, message.last_sequence);
-    store(body, 10, std::uint64_t{0});
-    store(body, 18, message.queueing_indicator);
+    store(body, offset::logon::access, message.logical_access_id);
+    store(body, offset::logon::partition, message.partition_id);
+    store(body, offset::logon::last_sequence, message.last_sequence);
+    store(body, offset::logon::software_provider, std::uint64_t{0});
+    store(body, offset::logon::queueing_indicator, message.queueing_indicator);
     break;
   case Template::LogonAck:
     store_firm(body, exchange_id);
-    store(body, 8, message.sequence);
+    store(body, offset::logon_ack::sequence, message.sequence);
     break;
   case Template::LogonReject:
     store_firm(body, exchange_id);
-    store(body, 8, message.logon_reject_code);
-    store(body, 9, message.sequence);
-    store(body, 13, message.last_sequence);
+    store(body, offset::logon_reject::reason, message.logon_reject_code);
+    store(body, offset::logon_reject::sequence, message.sequence);
+    store(body, offset::logon_reject::last_sequence, message.last_sequence);
     break;
   case Template::Confirm:
   case Template::ReplayComplete:
     store(body, 0, message.sequence);
     break;
   case Template::ReplayGap:
-    store(body, 0, message.first_sequence);
-    store(body, 4, message.last_sequence);
+    store(body, offset::replay_gap::first_sequence, message.first_sequence);
+    store(body, offset::replay_gap::last_sequence, message.last_sequence);
     break;
   }
 }
@@ -457,24 +488,24 @@ inline Frame encode(const Message &message) {
 inline Message decode(std::span<const std::byte> bytes) {
   using namespace detail;
   const auto length = frame_length(bytes);
-  const auto type = static_cast<Template>(load<std::uint16_t>(bytes, 4));
+  const auto type = static_cast<Template>(load<std::uint16_t>(bytes, offset::envelope::template_id));
   const auto description = layout(type);
   if (length != bytes.size() || length < header_size + description.size ||
-      load<std::uint16_t>(bytes, 2) != description.size ||
-      load<std::uint16_t>(bytes, 6) != description.schema ||
-      load<std::uint16_t>(bytes, 8) != description.version) {
+      load<std::uint16_t>(bytes, offset::envelope::block_length) != description.size ||
+      load<std::uint16_t>(bytes, offset::envelope::schema_id) != description.schema ||
+      load<std::uint16_t>(bytes, offset::envelope::version) != description.version) {
     throw std::invalid_argument("unexpected OEG block, schema or version");
   }
   const auto body = bytes.subspan(header_size, description.size);
   Message message{.type = type};
   auto position = header_size + description.size;
   for (const auto width : description.groups) {
-    if (position + 2 > bytes.size() ||
+    if (position + group_header_size > bytes.size() ||
         load<std::uint8_t>(bytes, position) != width) {
       throw std::invalid_argument("invalid OEG group dimensions");
     }
-    const auto count = load<std::uint8_t>(bytes, position + 1);
-    position += 2 + static_cast<std::size_t>(width) * count;
+    const auto count = load<std::uint8_t>(bytes, position + group_count_offset);
+    position += group_header_size + static_cast<std::size_t>(width) * count;
     if ((width == 0 && count != 0) || position > bytes.size()) {
       throw std::invalid_argument("invalid OEG group count");
     }
@@ -487,95 +518,95 @@ inline Message decode(std::span<const std::byte> bytes) {
   switch (type) {
   case Template::NewOrder:
     read_private_common(message, body);
-    message.client_order_id = load<std::int64_t>(body, 20);
-    read_request_instrument(message, body, 28);
-    message.time_in_force = load<std::uint8_t>(body, 35);
-    message.price = load<std::int64_t>(body, 36);
-    message.quantity = load<std::uint64_t>(body, 44);
-    message.execution_instruction = load<std::uint8_t>(body, 59);
-    message.dark_execution_instruction = load<std::uint8_t>(body, 60);
+    message.client_order_id = load<std::int64_t>(body, offset::entry::client_order_id);
+    read_request_instrument(message, body, offset::entry::instrument);
+    message.time_in_force = load<std::uint8_t>(body, offset::entry::time_in_force);
+    message.price = load<std::int64_t>(body, offset::entry::price);
+    message.quantity = load<std::uint64_t>(body, offset::entry::quantity);
+    message.execution_instruction = load<std::uint8_t>(body, offset::entry::execution_instruction);
+    message.dark_execution_instruction = load<std::uint8_t>(body, offset::entry::dark_execution_instruction);
     break;
   case Template::CancelRequest:
   case Template::CancelReplace:
     read_private_common(message, body);
-    message.client_order_id = load<std::int64_t>(body, 28);
-    message.order_id = load<std::uint64_t>(body, 36);
-    message.original_client_order_id = load<std::int64_t>(body, 44);
+    message.client_order_id = load<std::int64_t>(body, offset::amend::client_order_id);
+    message.order_id = load<std::uint64_t>(body, offset::amend::order_id);
+    message.original_client_order_id = load<std::int64_t>(body, offset::amend::original_client_order_id);
     if (type == Template::CancelRequest) {
-      read_request_instrument(message, body, 52);
-      message.order_category = load<std::uint8_t>(body, 59);
+      read_request_instrument(message, body, offset::cancel::instrument);
+      message.order_category = load<std::uint8_t>(body, offset::cancel::order_category);
     } else {
-      message.price = load<std::int64_t>(body, 52);
-      message.quantity = load<std::uint64_t>(body, 60);
-      read_request_instrument(message, body, 68);
-      message.time_in_force = load<std::uint8_t>(body, 75);
-      message.execution_instruction = load<std::uint8_t>(body, 78);
-      message.dark_execution_instruction = load<std::uint8_t>(body, 79);
+      message.price = load<std::int64_t>(body, offset::replace::price);
+      message.quantity = load<std::uint64_t>(body, offset::replace::quantity);
+      read_request_instrument(message, body, offset::replace::instrument);
+      message.time_in_force = load<std::uint8_t>(body, offset::replace::time_in_force);
+      message.execution_instruction = load<std::uint8_t>(body, offset::replace::execution_instruction);
+      message.dark_execution_instruction = load<std::uint8_t>(body, offset::replace::dark_execution_instruction);
     }
     break;
   case Template::Ack:
     read_private_common(message, body);
-    message.book_in_time = load<std::uint64_t>(body, 36);
-    message.client_order_id = load<std::int64_t>(body, 68);
-    message.original_client_order_id = load<std::int64_t>(body, 76);
-    message.instrument = load<std::uint32_t>(body, 84);
-    message.emm = load<std::uint8_t>(body, 88);
-    message.side = static_cast<Side>(load<std::uint8_t>(body, 89));
-    message.ack_type = load<std::uint8_t>(body, 90);
-    message.order_id = load<std::uint64_t>(body, 92);
-    message.priority = load<std::uint64_t>(body, 100);
-    message.price = load<std::int64_t>(body, 108);
-    message.quantity = load<std::uint64_t>(body, 116);
-    message.ack_qualifiers = load<std::uint8_t>(body, 124);
+    message.book_in_time = load<std::uint64_t>(body, offset::private_reply::book_in_time);
+    message.client_order_id = load<std::int64_t>(body, offset::private_reply::client_order_id);
+    message.original_client_order_id = load<std::int64_t>(body, offset::ack::original_client_order_id);
+    message.instrument = load<std::uint32_t>(body, offset::ack::instrument);
+    message.emm = load<std::uint8_t>(body, offset::ack::emm);
+    message.side = static_cast<Side>(load<std::uint8_t>(body, offset::ack::side));
+    message.ack_type = load<std::uint8_t>(body, offset::ack::ack_type);
+    message.order_id = load<std::uint64_t>(body, offset::ack::order_id);
+    message.priority = load<std::uint64_t>(body, offset::ack::priority);
+    message.price = load<std::int64_t>(body, offset::ack::price);
+    message.quantity = load<std::uint64_t>(body, offset::ack::quantity);
+    message.ack_qualifiers = load<std::uint8_t>(body, offset::ack::qualifiers);
     break;
   case Template::Fill:
     read_private_common(message, body);
-    message.client_order_id = load<std::int64_t>(body, 44);
-    message.instrument = load<std::uint32_t>(body, 52);
-    message.emm = load<std::uint8_t>(body, 56);
-    message.side = static_cast<Side>(load<std::uint8_t>(body, 57));
-    message.trade_qualifier = load<std::uint8_t>(body, 59);
-    message.order_id = load<std::uint64_t>(body, 60);
-    message.price = load<std::int64_t>(body, 68);
-    message.quantity = load<std::uint64_t>(body, 76);
-    message.leaves = load<std::uint64_t>(body, 84);
-    message.execution_id = load<std::uint32_t>(body, 92);
+    message.client_order_id = load<std::int64_t>(body, offset::fill::client_order_id);
+    message.instrument = load<std::uint32_t>(body, offset::fill::instrument);
+    message.emm = load<std::uint8_t>(body, offset::fill::emm);
+    message.side = static_cast<Side>(load<std::uint8_t>(body, offset::fill::side));
+    message.trade_qualifier = load<std::uint8_t>(body, offset::fill::trade_qualifier);
+    message.order_id = load<std::uint64_t>(body, offset::fill::order_id);
+    message.price = load<std::int64_t>(body, offset::fill::execution_price);
+    message.quantity = load<std::uint64_t>(body, offset::fill::execution_quantity);
+    message.leaves = load<std::uint64_t>(body, offset::fill::leaves);
+    message.execution_id = load<std::uint32_t>(body, offset::fill::execution_id);
     break;
   case Template::Kill:
     read_private_common(message, body);
-    message.book_in_time = load<std::uint64_t>(body, 36);
-    message.client_order_id = load<std::int64_t>(body, 68);
-    message.original_client_order_id = load<std::int64_t>(body, 76);
-    message.order_id = load<std::uint64_t>(body, 84);
-    message.instrument = load<std::uint32_t>(body, 92);
-    message.emm = load<std::uint8_t>(body, 96);
-    message.kill_reason = load<std::uint16_t>(body, 97);
-    message.ack_qualifiers = load<std::uint8_t>(body, 99);
+    message.book_in_time = load<std::uint64_t>(body, offset::private_reply::book_in_time);
+    message.client_order_id = load<std::int64_t>(body, offset::private_reply::client_order_id);
+    message.original_client_order_id = load<std::int64_t>(body, offset::kill::original_client_order_id);
+    message.order_id = load<std::uint64_t>(body, offset::kill::order_id);
+    message.instrument = load<std::uint32_t>(body, offset::kill::instrument);
+    message.emm = load<std::uint8_t>(body, offset::kill::emm);
+    message.kill_reason = load<std::uint16_t>(body, offset::kill::reason);
+    message.ack_qualifiers = load<std::uint8_t>(body, offset::kill::qualifiers);
     break;
   case Template::Reject:
     read_private_common(message, body);
-    message.book_in_time = load<std::uint64_t>(body, 36);
-    message.client_order_id = load<std::int64_t>(body, 68);
-    message.order_id = load<std::uint64_t>(body, 76);
-    message.instrument = load<std::uint32_t>(body, 84);
-    message.emm = load<std::uint8_t>(body, 88);
-    message.error_code = load<std::uint16_t>(body, 90);
-    message.rejected_message_id = load<std::uint16_t>(body, 92);
-    message.ack_qualifiers = load<std::uint8_t>(body, 94);
+    message.book_in_time = load<std::uint64_t>(body, offset::private_reply::book_in_time);
+    message.client_order_id = load<std::int64_t>(body, offset::private_reply::client_order_id);
+    message.order_id = load<std::uint64_t>(body, offset::reject::order_id);
+    message.instrument = load<std::uint32_t>(body, offset::reject::instrument);
+    message.emm = load<std::uint8_t>(body, offset::reject::emm);
+    message.error_code = load<std::uint16_t>(body, offset::reject::error_code);
+    message.rejected_message_id = load<std::uint16_t>(body, offset::reject::rejected_message_id);
+    message.ack_qualifiers = load<std::uint8_t>(body, offset::reject::qualifiers);
     break;
   case Template::Logon:
-    message.logical_access_id = load<std::uint32_t>(body, 0);
-    message.partition_id = load<std::uint16_t>(body, 4);
-    message.last_sequence = load<std::uint32_t>(body, 6);
-    message.queueing_indicator = load<std::uint8_t>(body, 18);
+    message.logical_access_id = load<std::uint32_t>(body, offset::logon::access);
+    message.partition_id = load<std::uint16_t>(body, offset::logon::partition);
+    message.last_sequence = load<std::uint32_t>(body, offset::logon::last_sequence);
+    message.queueing_indicator = load<std::uint8_t>(body, offset::logon::queueing_indicator);
     break;
   case Template::LogonAck:
-    message.sequence = load<std::uint32_t>(body, 8);
+    message.sequence = load<std::uint32_t>(body, offset::logon_ack::sequence);
     break;
   case Template::LogonReject:
-    message.logon_reject_code = load<std::uint8_t>(body, 8);
-    message.sequence = load<std::uint32_t>(body, 9);
-    message.last_sequence = load<std::uint32_t>(body, 13);
+    message.logon_reject_code = load<std::uint8_t>(body, offset::logon_reject::reason);
+    message.sequence = load<std::uint32_t>(body, offset::logon_reject::sequence);
+    message.last_sequence = load<std::uint32_t>(body, offset::logon_reject::last_sequence);
     break;
   case Template::Confirm:
   case Template::ReplayComplete:
@@ -585,8 +616,8 @@ inline Message decode(std::span<const std::byte> bytes) {
     }
     break;
   case Template::ReplayGap:
-    message.first_sequence = load<std::uint32_t>(body, 0);
-    message.last_sequence = load<std::uint32_t>(body, 4);
+    message.first_sequence = load<std::uint32_t>(body, offset::replay_gap::first_sequence);
+    message.last_sequence = load<std::uint32_t>(body, offset::replay_gap::last_sequence);
     if (message.first_sequence == 0 ||
         message.first_sequence > message.last_sequence ||
         message.last_sequence == null_sequence) {

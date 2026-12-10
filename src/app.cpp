@@ -107,7 +107,7 @@ public:
 /// Ordinary replies and disconnect notices share the private sequence space.
 struct Session {
   SessionKey key;
-  std::vector<std::array<char, 8>> firms;
+  std::vector<optiq::Firm> firms;
   Ring<Reply> replay; ///< Recent encoded ordinary replies ordered by private sequence.
   std::size_t active{no_connection}; ///< Attached order-transport slot, if any.
   std::size_t first_notice{no_notice}; ///< Head of this session's retained notice chain.
@@ -223,7 +223,7 @@ struct AppState {
   std::array<char, 512> error{};
   // Only the matcher accesses these while running. After engine shutdown
   // the supervisor can also report them for failures on either other core.
-  alignas(64) std::uint64_t last_committed{};
+  alignas(cache_line_bytes) std::uint64_t last_committed{};
   std::uint64_t last_published{};
 
   /// @brief Allocates transport state and selects whether the diagnostic log is enabled.
@@ -456,17 +456,17 @@ class Gateway : public Actor, public Actor::Callback {
     auto &identity = sessions_[index];
     if (identity.active != no_connection) {
       const auto now = state_->transport.monotonic_ns.load(std::memory_order_acquire);
-      if (std::chrono::nanoseconds(now - connection.transport.opened_ns) > 5s) {
+      if (std::chrono::nanoseconds(now - connection.transport.opened_ns) > order_transport::logon_timeout) {
         connection.requested.reset();
-        defer_session_reply(connection, Message{.type = Template::LogonReject, .logon_reject_code = 2},
-                            0, true);
+        defer_session_reply(connection,
+                            Message{.type = Template::LogonReject, .logon_reject_code = optiq::session_attach_reject}, 0, true);
       }
       return;
     }
     if (connection.replay_cursor > identity.outbound) {
       connection.requested.reset();
-      defer_session_reply(connection, Message{.type = Template::LogonReject, .logon_reject_code = 2},
-                          0, true);
+      defer_session_reply(connection,
+                          Message{.type = Template::LogonReject, .logon_reject_code = optiq::session_attach_reject}, 0, true);
       return;
     }
 
@@ -499,7 +499,7 @@ class Gateway : public Actor, public Actor::Callback {
     result.firm = notice.firm;
     result.order_id = notice.order_id;
     result.instrument = notice.instrument;
-    result.kill_reason = 11;
+    result.kill_reason = optiq::disconnect_cancel;
     result.time = optiq::null_order_id;
     result.book_in_time = notice.book_in_time;
     return result;
@@ -571,8 +571,8 @@ class Gateway : public Actor, public Actor::Callback {
   void logon(Connection &connection, const Message &request) {
     auto index = session_indices_.find({request.logical_access_id, request.partition_id});
     if (index == session_indices_.end()) {
-      defer_session_reply(connection, Message{.type = Template::LogonReject, .logon_reject_code = 1},
-                          0, true);
+      defer_session_reply(connection,
+                          Message{.type = Template::LogonReject, .logon_reject_code = optiq::unknown_access_reject}, 0, true);
       return;
     }
     connection.requested = index->second;
@@ -609,7 +609,7 @@ class Gateway : public Actor, public Actor::Callback {
         message.type != Template::CancelReplace)
       return false;
     const bool bad_sequence = message.sequence != identity.received + 1 ||
-                              message.sequence >= UINT32_MAX - 1;
+                              message.sequence > optiq::max_application_sequence;
     if (!bad_sequence)
       identity.received = message.sequence;
     execute(Command{.request = message, .session = index, .book_in_time = book_in_time,
@@ -659,7 +659,7 @@ class Gateway : public Actor, public Actor::Callback {
 
   /// @brief Assigns the next private sequence while preserving reserved terminal values.
   std::uint32_t private_sequence(Session &identity) {
-    if (identity.outbound >= UINT32_MAX - 2)
+    if (identity.outbound >= optiq::max_application_sequence)
       throw std::overflow_error("private application sequence exhausted");
     return ++identity.outbound;
   }
@@ -712,11 +712,12 @@ class Gateway : public Actor, public Actor::Callback {
     response.order_id = result.order_id;
     if (request.type == Template::CancelRequest) {
       response.type = Template::Kill;
-      response.kill_reason = 1;
+      response.kill_reason = optiq::client_cancel;
     } else {
       response.type = Template::Ack;
-      response.ack_type = request.type == Template::NewOrder ? 0 : 1;
-      response.ack_qualifiers = static_cast<std::uint8_t>(0x44 | (traded ? 0x80 : 0));
+      response.ack_type = request.type == Template::NewOrder ? optiq::new_order_ack : optiq::replace_ack;
+      response.ack_qualifiers = optiq::ack_with_client_id | optiq::ack_reports_entry_execution |
+                                (traded ? optiq::ack_executed_on_entry : 0);
       response.price = result.price;
       response.quantity = request.quantity;
       response.priority = result.priority;
@@ -727,18 +728,18 @@ class Gateway : public Actor, public Actor::Callback {
   /// @brief Maps internal rejection reasons to the public exchange error codes.
   static std::uint16_t error_code(std::string_view reason) {
     if (reason == "unauthorised_firm")
-      return 2;
+      return optiq::reject_code::unauthorised_firm;
     if (reason == "unknown_instrument")
-      return 3;
+      return optiq::reject_code::unknown_instrument;
     if (reason == "unknown_order" || reason == "wrong_owner")
-      return 4;
+      return optiq::reject_code::inaccessible_order;
     if (reason == "invalid_amendment" || reason == "incompatible_order")
-      return 5;
+      return optiq::reject_code::invalid_amendment;
     if (reason.ends_with("_capacity"))
-      return 6;
+      return optiq::reject_code::capacity;
     if (reason == "invalid_client_sequence")
-      return 7;
-    return 1;
+      return optiq::reject_code::invalid_sequence;
+    return optiq::reject_code::invalid_request;
   }
 
   /// @brief Routes a per-party Fill using the shared execution ID and sampled trade time.
@@ -842,11 +843,11 @@ class Gateway : public Actor, public Actor::Callback {
     if (std::ranges::find(sessions_[command.session].firms, request.firm) ==
         sessions_[command.session].firms.end())
       return "unauthorised_firm";
-    if (request.client_order_id == optiq::null_client_order_id || request.emm != 1 ||
-        request.has_optional_groups || request.execution_instruction != 0 ||
-        request.dark_execution_instruction != 0 || request.time_in_force != 0 ||
-        request.order_category != 1 ||
-        (request.type == Template::NewOrder && request.order_type != 2))
+    if (request.client_order_id == optiq::null_client_order_id || request.emm != optiq::continuous_trading ||
+        request.has_optional_groups || request.execution_instruction != optiq::no_execution_instructions ||
+        request.dark_execution_instruction != optiq::no_execution_instructions ||
+        request.time_in_force != optiq::day_order || request.order_category != optiq::lit_order ||
+        (request.type == Template::NewOrder && request.order_type != optiq::limit_order))
       return "unsupported_order";
     return {};
   }
@@ -907,11 +908,11 @@ class Gateway : public Actor, public Actor::Callback {
       // an Event row, because send_private() writes history even for a disconnected session.
       if (sessions_[i].active != no_connection)
         private_count += demand;
-      if (demand > UINT32_MAX - 2 - sessions_[i].outbound)
+      if (demand > optiq::max_application_sequence - sessions_[i].outbound)
         throw std::overflow_error("private application sequence exhausted before applying command");
     }
     if (rejection.empty() && command.disconnect &&
-        plan_.changes.size() > UINT32_MAX - 2 - sessions_[command.session].outbound) {
+        plan_.changes.size() > optiq::max_application_sequence - sessions_[command.session].outbound) {
       throw std::overflow_error("disconnect notice sequence exhausted before removing orders");
     }
     if (rejection.empty() && plan_.fills.size() >= UINT32_MAX - next_execution_id_) {

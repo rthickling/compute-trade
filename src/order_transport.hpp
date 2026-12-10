@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -30,6 +31,9 @@ class Diagnostics;
 
 namespace order_transport {
 
+/// Deadline from TCP accept for initial logon and for attachment to an occupied session.
+inline constexpr auto logon_timeout = std::chrono::seconds{5};
+
 /// @brief One private frame retained by replay history or the TCP sender.
 struct Reply {
   optiq::Frame frame{};
@@ -46,8 +50,8 @@ struct Slot {
   std::atomic<std::size_t> session{SIZE_MAX};
   std::atomic<bool> allow_intake{true}; ///< Closed between Logon and ReplayComplete.
   std::uint64_t opened_ns{};
-  alignas(64) std::atomic<std::uint64_t> consumed{}; ///< Complete inbound frames processed.
-  alignas(64) std::atomic<std::uint64_t> written{}; ///< Private frames fully sent by TCP.
+  alignas(cache_line_bytes) std::atomic<std::uint64_t> consumed{}; ///< Complete inbound frames processed.
+  alignas(cache_line_bytes) std::atomic<std::uint64_t> written{}; ///< Private frames fully sent by TCP.
 };
 
 /// @brief Consecutive complete frames from one connection in TCP byte order.

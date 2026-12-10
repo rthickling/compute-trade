@@ -45,13 +45,13 @@ struct MatchLimits {
 struct MatchCommand {
   MatchKind kind{};
   std::size_t session{}; ///< Requesting session, or the entry session to remove on Disconnect.
-  std::array<char, 8> firm{};
+  optiq::Firm firm{};
   std::uint32_t instrument{};
   Side side{};
   std::int64_t price{}; ///< Positive integer price ticks for an entry or amendment.
   std::uint64_t quantity{}; ///< Total requested units for New or Replace.
   std::uint64_t order_id{}; ///< Target exchange ID for Cancel or Replace.
-  std::uint8_t order_type = 2;
+  std::uint8_t order_type = optiq::limit_order;
 };
 
 /// @brief A live limit order. The entry session stays fixed even when another authorized session amends it.
@@ -63,7 +63,7 @@ struct BookOrder {
   std::int64_t price{};
   std::uint64_t remaining{}; ///< Whole units still available for execution.
   std::uint64_t executed{}; ///< Cumulative executions under this order ID.
-  std::array<char, 8> firm{};
+  optiq::Firm firm{};
   std::size_t session{};
 };
 
@@ -73,7 +73,7 @@ struct ChangedOrder {
   std::uint64_t priority{};
   std::int64_t price{};
   std::uint64_t remaining{};
-  std::array<char, 8> firm{};
+  optiq::Firm firm{};
   std::size_t session{};
   std::uint32_t instrument{};
   Side side{};
@@ -89,7 +89,7 @@ struct BookChange {
 struct MatchFillParty {
   std::uint64_t order_id{};
   std::uint64_t remaining{};
-  std::array<char, 8> firm{};
+  optiq::Firm firm{};
   std::size_t session{};
 };
 
@@ -281,7 +281,7 @@ public:
     if (original.firm != request.firm)
       return reject(plan, "wrong_owner");
     if (original.instrument != request.instrument ||
-        original.side != request.side || request.order_type != 2)
+        original.side != request.side || request.order_type != optiq::limit_order)
       return reject(plan, "incompatible_order");
 
     if (request.kind == MatchKind::Cancel) {
@@ -390,7 +390,7 @@ private:
   /// @details The resting-capacity checks account for maker orders and levels that
   /// this same sweep would remove.
   void prepare_new(const MatchCommand &request, MatchPlan &plan) const {
-    if (request.order_type != 2 || request.price <= 0 ||
+    if (request.order_type != optiq::limit_order || request.price <= 0 ||
         request.quantity == 0 || request.quantity == null_order_id)
       return reject(plan, "invalid_order");
     if (next_id_ == null_order_id || next_priority_ == null_order_id)

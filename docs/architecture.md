@@ -31,7 +31,8 @@ original live order intact. Side and order type are fixed.
 
 The supported Optiq envelope contains an inclusive frame length followed by
 the fixed block length, template ID, schema ID and version. Each is a
-little-endian 16-bit value. The Optiq subset uses schema 0 and version 354.
+little-endian 16-bit value. Encoding and decoding share the
+[field offsets](../include/compute_trade/optiq_offsets.hpp). The Optiq subset uses schema 0 and version 354.
 BlueZone assembles fragmented frames and delimits coalesced frames.
 A frame with invalid length, layout, or a template unexpected in the
 connection's current state closes that connection. Supported layouts include

@@ -30,6 +30,11 @@ using tredzone::Actor;
 // A missing TCP delivery can invalidate packet provenance. This deadline
 // halts a stalled sequencer and never grants a later order priority.
 constexpr auto ingress_delivery_timeout = 30s;
+constexpr auto private_write_timeout = 30s; ///< Maximum time without TCP progress on a private reply.
+constexpr std::size_t receive_buffer_bytes = 4096; ///< Per-connection storage for partial and coalesced frames.
+// poll() watches the listener and packet observer before the accepted sockets.
+constexpr std::size_t observer_poll_index = 1;
+constexpr std::size_t first_connection_poll_index = observer_poll_index + 1;
 constexpr short peer_terminal_events = POLLRDHUP | POLLHUP | POLLERR;
 
 /// @brief Converts a clock duration to the application's unsigned nanosecond representation.
@@ -41,7 +46,7 @@ std::uint64_t nanoseconds(auto since_epoch) {
 /// @brief BlueZone-owned socket and partial input/output state for a reusable slot.
 struct TcpConnection {
   Socket fd;
-  std::array<std::byte, 4096> input{};
+  std::array<std::byte, receive_buffer_bytes> input{};
   std::size_t input_start{}; ///< Offset of the next unconsumed byte in input.
   std::size_t buffered{}; ///< Unconsumed bytes, including any fragment of the next frame.
   ingress::Peer peer{};
@@ -357,7 +362,7 @@ class TcpWorker : public Actor, public Actor::Callback {
       if (const auto frames = stage_buffered(index, budget, logon))
         return frames;
     }
-    const bool expired = logon && nanoseconds(now.time_since_epoch()) - slot.opened_ns > nanoseconds(5s);
+    const bool expired = logon && nanoseconds(now.time_since_epoch()) - slot.opened_ns > nanoseconds(logon_timeout);
     if (!readable) {
       if (expired)
         close(index);
@@ -426,14 +431,14 @@ class TcpWorker : public Actor, public Actor::Callback {
       return false;
     }
     if (!writable) {
-      if (now - connection.pending_since > 30s)
+      if (now - connection.pending_since > private_write_timeout)
         write_failed(index);
       return false;
     }
 
     const auto sent = ::send(connection.fd.get(), frame.data(), limit, MSG_NOSIGNAL);
     if (sent <= 0) {
-      if (sent == 0 || !app_io::retryable() || now - connection.pending_since > 30s)
+      if (sent == 0 || !app_io::retryable() || now - connection.pending_since > private_write_timeout)
         write_failed(index);
       return false;
     }
@@ -488,7 +493,7 @@ class TcpWorker : public Actor, public Actor::Callback {
       return;
     }
 
-    if (readiness_[1].revents & (POLLERR | POLLHUP | POLLNVAL))
+    if (readiness_[observer_poll_index].revents & (POLLERR | POLLHUP | POLLNVAL))
       throw std::runtime_error("order ingress observer unavailable");
     const auto &limits = transport_.config.limits;
     const auto turn_budget = std::min(limits.decode_frames_per_turn, limits.commands_per_turn);
@@ -501,7 +506,7 @@ class TcpWorker : public Actor, public Actor::Callback {
       const auto index = readiness_slots_[entry];
       auto &connection = connections_[index];
       auto &slot = transport_.slots[index];
-      const auto events = readiness_[entry + 2].revents;
+      const auto events = readiness_[entry + first_connection_poll_index].revents;
       const bool intake = slot.allow_intake.load(std::memory_order_acquire);
       // A FIN can follow valid pipelined bytes while ReplayComplete is
       // still in flight. Drain those bytes once eligible, then sequence EOF.
@@ -528,7 +533,7 @@ class TcpWorker : public Actor, public Actor::Callback {
     }
     // Drain after the TCP reads. At EAGAIN the tap must account for every
     // byte just staged, since packet sockets see ingress before TCP delivery.
-    const bool observe = probe_again_ || (readiness_[1].revents & POLLIN) || remaining < turn_budget;
+    const bool observe = probe_again_ || (readiness_[observer_poll_index].revents & POLLIN) || remaining < turn_budget;
     const bool drained = observe && ingress_.receive();
     probe_again_ = observe && !drained;
     sequence(drained, turn_budget, now);
@@ -554,7 +559,7 @@ public:
     registerUndeliveredEventHandler<InputEvent>(*this);
     for (auto &connection : connections_)
       connection.output.resize(transport_.config.limits.reply_slots);
-    readiness_.reserve(connections_.size() + 2);
+    readiness_.reserve(connections_.size() + first_connection_poll_index);
     readiness_slots_.reserve(connections_.size());
     registerCallback(*this);
   }
@@ -642,7 +647,10 @@ public:
 
 Transport::Transport(const Config &configuration)
     : config(configuration), send_gates(config.sessions.size()) {
-  const auto count = config.sessions.size() * 2 + 4;
+  // Allow overlapping connections during reconnects and additional sockets awaiting identification.
+  constexpr std::size_t slots_per_session = 2;
+  constexpr std::size_t extra_socket_slots = 4;
+  const auto count = config.sessions.size() * slots_per_session + extra_socket_slots;
   for (std::size_t index = 0; index < count; ++index)
     slots.emplace_back();
 }

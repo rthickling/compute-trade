@@ -29,7 +29,7 @@ struct SessionKey {
 /// @brief Identity and permitted executing firms.
 struct SessionRule {
   SessionKey key;
-  std::vector<std::array<char, 8>> firms;
+  std::vector<optiq::Firm> firms;
 };
 
 /// @brief Exchange-level capacities for matching, output and replay.
