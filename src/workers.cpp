@@ -4,6 +4,7 @@
 #include "compute_trade/workers.hpp"
 #include "compute_trade/matcher.hpp"
 #include "market_wire.hpp"
+#include "worker_events.hpp"
 
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
@@ -16,6 +17,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <format>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -77,34 +79,12 @@ MarketUpdate market_update(const BookChange &change) {
             order.price, action == MarketUpdate::Action::remove ? 0 : order.remaining, order.priority};
 }
 
-/// @brief One command's price-time ordered updates live on the same Simplx
-/// batch as this envelope. The publisher must consume them inside onEvent.
-struct MarketPayload {
-    std::uint64_t first;
-    std::uint64_t command_sequence;
-    std::span<const MarketUpdate> updates;
-    int sender_tid;
-    int sender_cpu;
-};
-
-struct MarketEvent : Actor::Event {
-    MarketPayload payload;
-    explicit MarketEvent(const MarketPayload &row) : payload(row) {}
-};
-
 /// @brief Release encoded TCP storage to the socket actor. The bytes remain
 /// valid across partial writes until BlueZone returns whole-frame credits.
 struct EncodedEvent : Actor::Event {
     std::uint64_t first;
     std::size_t count;
     EncodedEvent(std::uint64_t begin, std::size_t size) : first(begin), count(size) {}
-};
-
-/// @brief Identifies a notice lane offered to BlueZone for copying.
-struct NoticeEvent : Actor::Event {
-    std::size_t lane;
-    /// @brief Captures the reserved lane index.
-    explicit NoticeEvent(std::size_t index) noexcept : lane(index) {}
 };
 
 /// @brief Handoff ownership state. The matcher offers and reclaims, BlueZone marks copied.
@@ -196,7 +176,15 @@ public:
     explicit Publisher(Impl *state) : state_(*state) {
         state_.publisher_id = getActorId();
         registerEventHandler<MarketEvent>(*this);
+        registerUndeliveredEventHandler<EncodedEvent>(*this);
         registerCallback(*this);
+    }
+
+    /// @brief The staged frame range cannot reach TCP. Report its one-based feed position.
+    void onUndeliveredEvent(const EncodedEvent &event) {
+        throw std::runtime_error(std::format(
+            "undelivered critical Event type=EncodedEvent sender=publisher first_market_sequence={} count={}",
+            event.first + 1, event.count));
     }
 
     /// @brief Only placement needs a callback. All subsequent work is Event-driven.

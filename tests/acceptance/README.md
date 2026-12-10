@@ -85,6 +85,10 @@ real requests through the TCP gateway.
 - `gate` sets a named gate, with `value` and optional `logical_access_id`
   and `partition_id`. `publication_credits` limits available update slots.
   `fail_staging` injects a pre-commit failure after both output chains are ready.
+  `misroute_market_event=true` routes subsequent committed market batches to
+  the order TCP actor, which has no market handler. The
+  [undelivered Event case](cases_transport.py) checks the exchange exits on
+  the Simplx return and reports the [delivery watermarks](../../docs/architecture.md#sequencing-publication-and-memory).
   `private_send_bytes` gives the selected session a byte budget, preserving
   offsets and producing retryable backpressure after the budget is consumed.
   `private_send` and `notice_copy` pause their

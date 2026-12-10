@@ -256,6 +256,23 @@ def case_discard_staged_events(exchange):
             pass
 
 
+## @brief Commit an order whose market Event Simplx returns to the gateway.
+def case_undelivered_market_event_halts(exchange):
+    market = exchange.subscribe()
+    client = exchange.connect()
+    client.new_order(1, 1, wire.SELL, 100, 1)
+    acks(client, 1)
+    check_fields(market.read(), {"sequence": 1, "command_sequence": 1})
+
+    # The next publication has a live destination with no MarketEvent handler.
+    # The fixture waits for spontaneous exit and checks the single fatal line.
+    exchange.control("gate", name="misroute_market_event", value=True)
+    client.new_order(2, 1, wire.SELL, 101, 1)
+    exchange.expect_failure("undelivered critical Event type=MarketEvent sender=gateway_matcher",
+                            "command=2 first_market_sequence=2 count=1",
+                            "last_committed=2 last_published=2 market_sent=1")
+
+
 ## @brief A market send failure must distinguish a committed order from a delivered update.
 def case_market_lost_after_commit(exchange):
     market = exchange.subscribe()
@@ -674,6 +691,7 @@ CASES = {
     "sweep_reply_capacity": (case_sweep_reply_capacity, {"reply_slots_per_session": 1}),
     "ingress_capacity": (case_ingress_capacity, {"inbound_slots_per_connection": 1}),
     "discard_staged_events": (case_discard_staged_events, {}),
+    "undelivered_market_event_halts": (case_undelivered_market_event_halts, {}),
     "market_lost_after_commit": (case_market_lost_after_commit, {}),
     "chunked_sweep": (case_chunked_sweep, {
         "matching_max_fills": 128, "live_orders_per_session": 128,

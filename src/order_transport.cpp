@@ -14,6 +14,8 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <format>
+#include <stdexcept>
 #include <span>
 
 namespace compute_trade::order_transport {
@@ -373,11 +375,19 @@ public:
     registerEventHandler<ReplyEvent>(*this);
     registerEventHandler<SessionEvent>(*this);
     registerEventHandler<Retired>(*this);
+    registerUndeliveredEventHandler<InputEvent>(*this);
     for (auto &connection : connections_)
       connection.output.resize(transport_.config.limits.reply_slots);
     readiness_.reserve(connections_.size() + 1);
     readiness_slots_.reserve(connections_.size());
     registerCallback(*this);
+  }
+
+  /// @brief A lost batch or close marker breaks the socket's input sequence.
+  void onUndeliveredEvent(const InputEvent &event) {
+    throw std::runtime_error(std::format(
+        "undelivered critical Event type=InputEvent sender=order_transport slot={} through={} bytes={}",
+        event.slot, event.through, event.bytes.size()));
   }
 
   /// @brief Copy only the live prefix while the Event page is still valid.

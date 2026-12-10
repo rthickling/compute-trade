@@ -107,7 +107,8 @@ encoded reply (145 bytes) plus routing metadata. Receivers discard all
 references before their handlers return. Credits bound in-flight frames,
 including unsent bytes, but Simplx can still allocate additional Event pages.
 Flush makes work eligible for transfer at the batch boundary. It does not guarantee delivery in that turn.
-See the [Event definitions](../src/order_transport.hpp) and
+See the [order transport Events](../src/order_transport.hpp),
+[worker Events](../src/worker_events.hpp) and
 [acceptance controls](../tests/acceptance/README.md#test-controls).
 
 **Overload during qualification.** If a selected input batch, a private
@@ -116,8 +117,17 @@ diagnostic on standard error. A request that needs market output before
 the subscriber is ready also hits this condition. The failing command
 cannot mutate the book. A later failure in delivery cannot undo an
 execution. The diagnostic reports `last_committed` (command committed),
-`last_published` (command flushed to the publisher) and `market_sent`
+`last_published` (command flushed for publication) and `market_sent`
 (complete feed frames sent to TCP). These are different milestones.
+
+Each sending actor registers a Simplx undelivered handler for every critical
+Event it sends. A return identifies the Event and sender in the fatal diagnostic
+and halts the exchange. For a returned market batch the diagnostic also names
+its original command, first feed sequence and update count. Other commands can
+commit before the sender observes the return. The supervisor reports the final
+watermarks after the worker threads join. Successful delivery needs no extra
+acknowledgement or per-command delivery check.
+
 A private connection that stalls for 30 seconds closes and uses normal
 disconnect recovery. A market send that detects loss or stalls for 30
 seconds ends the run. An idle feed can detect loss on its next write.

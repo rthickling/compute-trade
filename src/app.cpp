@@ -8,6 +8,7 @@
 #include "backpressure.hpp"
 #include "diagnostics.hpp"
 #include "order_transport.hpp"
+#include "worker_events.hpp"
 
 #include <simplx.h>
 
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <future>
 #include <iostream>
@@ -278,6 +280,7 @@ struct GatewayInit {
 class Gateway : public Actor, public Actor::Callback {
   Limits limits_;
   std::shared_ptr<AppState> state_;
+  ActorId market_destination_; ///< Publisher installed earlier in the Simplx start sequence.
   std::vector<Session> sessions_;
   std::vector<Connection> connections_;
   std::vector<std::size_t> recovering_; ///< Only sockets awaiting attachment or replay.
@@ -907,7 +910,7 @@ class Gateway : public Actor, public Actor::Callback {
     // No other command can consume the checked credits until we return.
     // Batch allocation happens before commit, including every private Fill.
     PrivateOutput output(*this, state_->transport.tcp_id, private_count);
-    order_transport::StagedPipe market(*this, state_->workers->publisher_id());
+    order_transport::StagedPipe market(*this, market_destination_);
     if (rejection.empty()) {
       if (!plan_.changes.empty())
         state_->workers->stage_market(market, plan_.changes, command.sequence);
@@ -1018,6 +1021,10 @@ class Gateway : public Actor, public Actor::Callback {
     auto value = request.get("value");
     if (tag == "publication_credits") {
       publication_cap_ = value.is_null() ? std::nullopt : std::optional<std::size_t>(value.number());
+    } else if (tag == "misroute_market_event") {
+      // The TCP actor has no MarketEvent handler. Simplx returns the genuine
+      // committed batch to this gateway through its normal cross-core path.
+      market_destination_ = value.boolean() ? state_->transport.tcp_id : state_->workers->publisher_id();
     } else if (tag == "fail_staging") {
       fail_staging_ = value.boolean();
     } else if (tag == "notice_copy") {
@@ -1139,7 +1146,7 @@ class Gateway : public Actor, public Actor::Callback {
 public:
   /// @brief Initializes the actor's book, indexes, bounded buffers and callback.
   explicit Gateway(const GatewayInit &init)
-      : limits_(init.config.limits), state_(init.state),
+      : limits_(init.config.limits), state_(init.state), market_destination_(state_->workers->publisher_id()),
         control_(init.options.control_path),
         matcher_(init.config.instruments, init.config.sessions.size(), limits_.book,
                  Actor::Allocator<std::byte>(getAllocator())),
@@ -1165,7 +1172,45 @@ public:
     controls_.reserve(16);
     state_->transport.gateway_id = getActorId();
     registerEventHandler<order_transport::InputEvent>(*this);
+    registerUndeliveredEventHandler<order_transport::ReplyEvent>(*this);
+    registerUndeliveredEventHandler<order_transport::SessionEvent>(*this);
+    registerUndeliveredEventHandler<order_transport::Retired>(*this);
+    registerUndeliveredEventHandler<MarketEvent>(*this);
+    registerUndeliveredEventHandler<NoticeEvent>(*this);
     registerCallback(*this);
+  }
+
+  /// @brief Report the original command even if later commands committed before the return.
+  void onUndeliveredEvent(const MarketEvent &event) {
+    const auto &batch = event.payload;
+    throw std::runtime_error(std::format(
+        "undelivered critical Event type=MarketEvent sender=gateway_matcher command={} first_market_sequence={} count={}",
+        batch.command_sequence, batch.first + 1, batch.updates.size()));
+  }
+
+  /// @brief Private replies can span sessions. Only the envelope count is needed on return.
+  void onUndeliveredEvent(const order_transport::ReplyEvent &event) {
+    throw std::runtime_error(std::format(
+        "undelivered critical Event type=ReplyEvent sender=gateway_matcher count={}", event.records.size()));
+  }
+
+  /// @brief Identify the socket whose logon or recovery message could not reach transport.
+  void onUndeliveredEvent(const order_transport::SessionEvent &event) {
+    throw std::runtime_error(std::format(
+        "undelivered critical Event type=SessionEvent sender=gateway_matcher slot={} sequence={}",
+        event.slot, event.sequence));
+  }
+
+  /// @brief Losing the retirement marker prevents safe reuse of this socket slot.
+  void onUndeliveredEvent(const order_transport::Retired &event) {
+    throw std::runtime_error(std::format(
+        "undelivered critical Event type=Retired sender=gateway_matcher slot={}", event.slot));
+  }
+
+  /// @brief BlueZone could not take ownership of the offered disconnect notices.
+  void onUndeliveredEvent(const NoticeEvent &event) {
+    throw std::runtime_error(std::format(
+        "undelivered critical Event type=NoticeEvent sender=gateway_matcher lane={}", event.lane));
   }
 
   /// @brief A fatal exception must fence later Events even in this same batch.
@@ -1214,7 +1259,8 @@ class AppExceptionHandler final : public tredzone::AsyncExceptionHandler {
 public:
   /// @brief Retains the application state for the engine's lifetime.
   explicit AppExceptionHandler(AppState &state) : state_(state) {}
-  /// @brief Reports an event delivery or handler failure.
+  /// @brief Simplx forwards exceptions from both delivery and sender-side return handlers here.
+  /// The supervisor logs the first fatal diagnostic after the engine joins.
   void onEventException(Actor *, const std::type_info &, const char *, const Actor::Event &,
                         const char *reason) noexcept override {
     state_.fail(reason ? reason : "Simplx event exception");
@@ -1296,11 +1342,14 @@ int run_app(const AppOptions &options, const volatile std::sig_atomic_t &stoppin
   }).get();
   const auto until = Clock::now() + 3s;
   for (;;) {
-    if (state->failed.load())
+    if (state->failed.load()) {
+      // An Event can return before READY. Join before sampling matcher-owned watermarks.
+      engine.reset();
       throw std::runtime_error(std::string(state->error.data()) +
         " last_committed=" + std::to_string(state->last_committed) +
         " last_published=" + std::to_string(state->last_published) +
         " market_sent=" + std::to_string(state->workers->statistics().market_updates_sent));
+    }
     if (state->matcher_tid.load() > 0 && state->transport.tid.load() > 0 &&
         std::ranges::all_of(state->workers->placement(), [](const auto &w) { return w.thread_id > 0; }))
       break;
