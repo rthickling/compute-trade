@@ -1,0 +1,19 @@
+## @file
+# @brief Generate API documentation with Doxygen.
+# @see Doxyfile for INPUT paths and HTML output under build/doxygen.
+
+# Build HTML API docs into build/doxygen/html.
+doxygen:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v doxygen >/dev/null; then
+        echo "doxygen is not installed (e.g. sudo apt install doxygen)" >&2
+        exit 1
+    fi
+    mkdir -p build/doxygen
+    doxygen Doxyfile
+    echo "Wrote $PWD/build/doxygen/html/index.html"
+
+# Build the docs and open them in the default browser.
+doxygen-open: doxygen
+    xdg-open build/doxygen/html/index.html
