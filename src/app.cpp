@@ -107,7 +107,7 @@ public:
 /// Ordinary replies and disconnect notices share the private sequence space.
 struct Session {
   SessionKey key;
-  std::vector<optiq::Firm> firms;
+  std::vector<AuthorizedFirm> firms;
   Ring<Reply> replay; ///< Recent encoded ordinary replies ordered by private sequence.
   std::size_t active{no_connection}; ///< Attached order-transport slot, if any.
   std::size_t first_notice{no_notice}; ///< Head of this session's retained notice chain.
@@ -129,8 +129,8 @@ struct Connection {
   Slot &transport;
   const std::size_t index;
   std::uint64_t offered{}; ///< Includes Event data in transit and unsent TCP bytes.
-  std::optional<std::size_t> session; ///< Attached logical identity.
-  std::optional<std::size_t> requested; ///< Logon identity awaiting attachment.
+  std::optional<SessionIndex> session; ///< Attached logical identity.
+  std::optional<SessionIndex> requested; ///< Logon identity awaiting attachment.
   bool recovering{}; ///< Market-affecting requests wait while replay runs.
   bool replay_complete_queued{}; ///< Completion must drain before reopening intake.
   std::uint32_t replay_cursor{}; ///< Last sequence already accounted for or queued for this connection.
@@ -172,7 +172,7 @@ struct Sample {
 /// frame is decoded, including when a disconnect removes a whole session.
 struct Command {
   const Message &request;
-  std::size_t session{};
+  SessionIndex session{};
   std::uint64_t sequence{};
   std::uint64_t book_in_time{};
   Sample decode_started{};
@@ -300,10 +300,11 @@ class Gateway : public Actor, public Actor::Callback {
   Limits limits_;
   std::shared_ptr<AppState> state_;
   ActorId market_destination_; ///< Publisher installed earlier in the Simplx start sequence.
+  const std::vector<optiq::Firm> firm_names_; ///< Wire names in startup FirmID order.
   std::vector<Session> sessions_;
   std::vector<Connection> connections_;
   std::vector<std::size_t> recovering_; ///< Only sockets awaiting attachment or replay.
-  std::map<SessionKey, std::size_t> session_indices_;
+  std::map<SessionKey, SessionIndex> session_indices_;
   std::vector<Control> controls_;
 
   app_io::UnixListener control_;
@@ -747,7 +748,7 @@ class Gateway : public Actor, public Actor::Callback {
                  std::uint64_t trade_time) {
     Message response{};
     response.type = Template::Fill;
-    response.firm = party.firm;
+    response.firm = firm_names_[party.firm];
     response.order_id = party.order_id;
     response.instrument = fill.instrument;
     response.side = side;
@@ -767,7 +768,7 @@ class Gateway : public Actor, public Actor::Callback {
     auto &notice = notices_[slot];
     notice.owner = order.session;
     notice.record = {slot, private_sequence(identity), order.order_id, order.instrument,
-                     identity.key.access, identity.key.partition, order.firm, book_in_time};
+                     identity.key.access, identity.key.partition, firm_names_[order.firm], book_in_time};
     notice.next = no_notice;
     notice.state = NoticeSlot::State::ready;
     if (identity.last_notice == no_notice)
@@ -834,14 +835,16 @@ class Gateway : public Actor, public Actor::Callback {
   }
 
   /// @brief Checks sequence, firm authorization and the supported lit-limit request subset.
-  std::string_view validate_request(const Command &command) const {
+  /// @param[out] firm Receives the authorised firm ID for an ordinary request. Disconnect has no firm.
+  std::string_view validate_request(const Command &command, FirmID &firm) const {
     if (command.disconnect)
       return {};
     const auto &request = command.request;
     if (command.bad_sequence)
       return "invalid_client_sequence";
-    if (std::ranges::find(sessions_[command.session].firms, request.firm) ==
-        sessions_[command.session].firms.end())
+    const auto &allowed = sessions_[command.session].firms;
+    const auto found = std::ranges::find(allowed, request.firm, &AuthorizedFirm::name);
+    if (found == allowed.end())
       return "unauthorised_firm";
     if (request.client_order_id == optiq::null_client_order_id || request.emm != optiq::continuous_trading ||
         request.has_optional_groups || request.execution_instruction != optiq::no_execution_instructions ||
@@ -849,6 +852,7 @@ class Gateway : public Actor, public Actor::Callback {
         request.time_in_force != optiq::day_order || request.order_category != optiq::lit_order ||
         (request.type == Template::NewOrder && request.order_type != optiq::limit_order))
       return "unsupported_order";
+    firm = found->id;
     return {};
   }
 
@@ -857,7 +861,8 @@ class Gateway : public Actor, public Actor::Callback {
   /// Business rejections consume one reply and never change the book.
   void apply(const Command &command) {
     const auto &request = command.request;
-    auto rejection = validate_request(command);
+    FirmID firm{};
+    auto rejection = validate_request(command, firm);
     const bool diagnostic = state_->diag.enabled();
     std::chrono::nanoseconds matcher_time{};
     if (rejection.empty()) {
@@ -869,8 +874,10 @@ class Gateway : public Actor, public Actor::Callback {
       else if (request.type == Template::CancelReplace)
         kind = MatchKind::Replace;
       const auto start = diagnostic ? Clock::now() : Clock::time_point{};
-      matcher_.prepare({kind, command.session, request.firm, request.instrument, request.side,
-                        request.price, request.quantity, request.order_id, request.order_type}, plan_);
+      matcher_.prepare({.kind = kind, .session = command.session, .firm = firm,
+                        .instrument = request.instrument, .side = request.side,
+                        .order_type = request.order_type, .price = request.price,
+                        .quantity = request.quantity, .order_id = request.order_id}, plan_);
       if (diagnostic)
         matcher_time = Clock::now() - start;
       rejection = plan_.rejection;
@@ -1171,7 +1178,7 @@ public:
   /// @brief Initializes the actor's book, indexes, bounded buffers and callback.
   explicit Gateway(const GatewayInit &init)
       : limits_(init.config.limits), state_(init.state), market_destination_(state_->workers->publisher_id()),
-        control_(init.options.control_path),
+        firm_names_(init.config.firm_names), control_(init.options.control_path),
         matcher_(init.config.instruments, init.config.sessions.size(), limits_.book,
                  Actor::Allocator<std::byte>(getAllocator())),
         plan_(matcher_.make_plan()),
@@ -1180,7 +1187,7 @@ public:
     destinations_.reserve(init.config.sessions.size());
     sessions_.reserve(init.config.sessions.size());
     for (const auto &rule : init.config.sessions) {
-      session_indices_.emplace(rule.key, sessions_.size());
+      session_indices_.emplace(rule.key, static_cast<SessionIndex>(sessions_.size()));
       sessions_.emplace_back(rule, limits_.ordinary_replay);
     }
     connections_.reserve(state_->transport.slots.size());

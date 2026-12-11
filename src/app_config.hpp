@@ -15,6 +15,7 @@
 #include <fstream>
 #include <set>
 #include <tuple>
+#include <utility>
 
 namespace compute_trade {
 
@@ -26,10 +27,16 @@ struct SessionKey {
   auto operator<=>(const SessionKey &) const = default;
 };
 
+/// @brief One entry in a session's allowlist. Authorisation also yields the matcher ID.
+struct AuthorizedFirm {
+  optiq::Firm name;
+  FirmID id;
+};
+
 /// @brief Identity and permitted executing firms.
 struct SessionRule {
   SessionKey key;
-  std::vector<optiq::Firm> firms;
+  std::vector<AuthorizedFirm> firms;
 };
 
 /// @brief Exchange-level capacities for matching, output and replay.
@@ -57,8 +64,22 @@ struct Config {
   Limits limits;
   std::vector<std::uint32_t> instruments;
   std::vector<SessionRule> sessions;
+  std::vector<optiq::Firm> firm_names; ///< Indexed by FirmID when composing fills and disconnect notices.
   std::string backpressure_log; ///< Optional supervisor JSON Lines output path.
 };
+
+/// @brief Assigns IDs on first appearance in config, including firms shared between sessions.
+/// The table is complete before actors start and its indexes stay valid for the run.
+inline FirmID intern_firm(std::vector<optiq::Firm> &names, const optiq::Firm &name) {
+  const auto found = std::ranges::find(names, name);
+  if (found != names.end())
+    return static_cast<FirmID>(found - names.begin());
+  if (!std::in_range<FirmID>(names.size()))
+    throw std::invalid_argument("too many distinct executing firms");
+  const auto id = static_cast<FirmID>(names.size());
+  names.push_back(name);
+  return id;
+}
 
 /// @brief Reads a small configuration or kernel text file.
 /// @throws std::invalid_argument If the file is unreadable or larger than 64 KiB.
@@ -117,9 +138,9 @@ inline Config load_config(const std::string &path) {
       throw std::invalid_argument("configure between one and 16 firms per session");
     for (std::size_t slot = 0; slot < firms.size(); ++slot) {
       auto firm = optiq::firm_id(firms.at(slot).string());
-      if (std::ranges::find(rule.firms, firm) != rule.firms.end())
+      if (std::ranges::find(rule.firms, firm, &AuthorizedFirm::name) != rule.firms.end())
         throw std::invalid_argument("duplicate firm");
-      rule.firms.push_back(firm);
+      rule.firms.push_back({firm, intern_firm(result.firm_names, firm)});
     }
     result.sessions.push_back(std::move(rule));
   }

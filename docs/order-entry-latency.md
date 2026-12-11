@@ -21,8 +21,11 @@ The book is a map of price levels with a list of orders at each level. A sweep
 does one initial tree lookup, then walks crossing levels and their FIFOs.
 `commit()` looks up affected orders by ID again. A resting order's `priority`
 is the token for its FIFO position. Repricing or increasing leaves assigns a
-fresh token. `firm` is the eight-byte executing firm that owns the order.
-`session` is the original entry session, which receives fills and determines
+fresh token. At startup each distinct Optiq firm name gets one 16-bit `FirmID`
+shared across its authorised sessions. The gateway obtains this ID in the same
+lookup that checks the session's allowlist. Private fills and disconnect notices
+recover the eight wire bytes by indexing the startup firm table.
+`session` is the 8-bit index of the original entry session, which receives fills and determines
 which disconnect removes the order. An authorised session can amend another
 session's order for the same firm.
 [BookOrder and matcher](../include/compute_trade/matcher.hpp)
@@ -36,23 +39,28 @@ The [page probe](redzone.md#fresh-event-pages-during-a-stalled-notice-burst)
 measures fresh backing allocations during a burst.
 [Gateway setup](../src/app.cpp) · [Publication](../src/workers.cpp)
 
-`BookOrder` is 64 bytes, its list node is 80 bytes, and the Actor allocator
-rounds the node to a 128-byte slot. A fresh 4 KiB backing allocation can supply
-31 such slots. Consecutive same-price adds can get a regular stride. Cancels,
-interleaved prices, and repricing can break that correspondence with FIFO order.
-The backing allocation starts with an 8-byte allocator link and each list node
-starts with two 8-byte links. The order payload therefore starts 24 bytes into a
-cache line and spans two lines. Packing the 61 bytes of fields leaves the node
-at 80 bytes and in the same size class.
+On the GCC 16 x86-64 release build, `BookOrder` occupies 48 bytes. Its five
+64-bit fields occupy the first 40 bytes, followed by instrument, firm ID, side
+and session index. The libstdc++ list links add 16 bytes. Simplx allocates the
+resulting node from its 64-byte class, down from 128 bytes. A fresh 4 KiB page
+supplies 63 such slots. Simplx keeps its page link at the front and carves
+slots from the aligned end. The node starts at cache-line offset 0, its FIFO
+links occupy bytes 0–15, and the payload occupies bytes 16–63. The
+[actor allocation test](../tests/simplx_alignment_test.cpp) checks this placement
+using a real list on a Simplx actor.
+Cancels, interleaved prices and repricing can break FIFO locality even when
+new allocations have a regular stride.
+
+The same build measured `MatchCommand` at 40 bytes, `BookChange` at 48,
+`MatchFill` at 72 and `MatchPlan` at 152, excluding the plan vectors' buffers.
 
 A preallocated vector of `alignas(64)` slots could fit each order record on one
 cache line. A shared vector with a free-slot list and FIFO links stored as
 indices would let cancellations unlink an order without shifting records.
 Keep the exchange ID index and space for one staged insertion. The standard
-allocator can provide the required alignment at startup. The existing Actor
-allocator accepts a size and gives no 64-byte alignment guarantee for each
-slot. FIFO links still need to be read, and churn can scatter successive makers
-across the vector. Measure the whole sweep as well as the record density.
+allocator can provide the required alignment at startup. The Actor allocator aligns
+slots of 64 bytes and larger on this target. FIFO links still need to be read,
+and churn can scatter successive makers across the vector. Measure the whole sweep as well as the record density.
 
 ## Compile-time specialization
 
@@ -62,24 +70,19 @@ across the vector. Measure the whole sweep as well as the record density.
   as output data. Removing it alone leaves `BookOrder`, the list node, `PriceKey`, and
   `MatchFill` the same size. Specializing the whole sweep raised machine-code
   size in a probe from about 2.9 KB to 5.7 KB.
-- **Firm.** Keep ownership as runtime data because firms come from config and
-  share price FIFOs. Firm comparison compiles to one 64-bit comparison. A
-  16-bit firm ID resolved during authorisation can reduce the order and node
-  to 56 and 72 bytes, which still use the 128-byte allocation class. Adding an
-  8-bit session index allows 48-byte orders and 64-byte nodes under the
-  exchange's session bound. Private fills and disconnect notices would need a
-  lookup to recover the eight wire bytes.
+- **Firm.** Firms share price FIFOs. The compact runtime ID supports a single
+  ownership comparison when an authorised session amends or cancels an order.
 - **Kind.** `MatchKind` could select a narrow operation-specific helper after
-  runtime dispatch. Removing the tag reduces `MatchCommand` from 64 to 56
-  bytes and `MatchPlan` from 168 to 160 bytes. The gateway uses stack-local
+  runtime dispatch. In the earlier wire-name layout, removing the tag reduced
+  `MatchCommand` from 64 to 56 bytes and `MatchPlan` from 168 to 160 bytes. The gateway uses stack-local
   commands and reuses one plan, so neither saving shrinks resting orders.
   A probe specializing all four kinds across both `prepare`
   and `commit` grew emitted code from 15,241 to 20,073 bytes. Mixed traffic
   may bring more of that code into the instruction cache. Check cycles on a
   representative command mix to see whether fewer branches repay that cost.
 - **Change kind and order type.** A single sweep can emit several change kinds.
-  A one-byte runtime change tag placed in tail padding can reduce `BookChange`
-  from 64 to 56 bytes. The commit loop could exploit the prefix of complete
+  In the earlier layout, moving a one-byte change tag into padding reduced
+  `BookChange` from 64 to 56 bytes. The commit loop could exploit the prefix of complete
   maker removals followed by at most one partial maker and any incoming-order
   change. Preserve publication order and stage allocations before mutating
   makers. The resting book already holds only limit orders and has no

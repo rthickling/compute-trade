@@ -44,28 +44,31 @@ struct MatchLimits {
 /// @brief Normalized request for a configured session index. The gateway checks that the session may use the firm.
 struct MatchCommand {
   MatchKind kind{};
-  std::size_t session{}; ///< Requesting session, or the entry session to remove on Disconnect.
-  optiq::Firm firm{};
+  SessionIndex session{}; ///< Requesting session, or the entry session to remove on Disconnect.
+  FirmID firm{};
   std::uint32_t instrument{};
   Side side{};
+  std::uint8_t order_type = optiq::limit_order;
   std::int64_t price{}; ///< Positive integer price ticks for an entry or amendment.
   std::uint64_t quantity{}; ///< Total requested units for New or Replace.
   std::uint64_t order_id{}; ///< Target exchange ID for Cancel or Replace.
-  std::uint8_t order_type = optiq::limit_order;
 };
 
 /// @brief A live limit order. The entry session stays fixed even when another authorized session amends it.
 struct BookOrder {
   std::uint64_t order_id{};
   std::uint64_t priority{}; ///< Monotonic token for the current FIFO position.
-  std::uint32_t instrument{};
-  Side side{};
   std::int64_t price{};
   std::uint64_t remaining{}; ///< Whole units still available for execution.
   std::uint64_t executed{}; ///< Cumulative executions under this order ID.
-  optiq::Firm firm{};
-  std::size_t session{};
+  std::uint32_t instrument{};
+  FirmID firm{};
+  Side side{};
+  SessionIndex session{};
 };
+// The final eight bytes hold all four routing fields. This leaves room for
+// the two list links in one 64-byte Simplx slot on our x86-64 target.
+static_assert(sizeof(BookOrder) == 48);
 
 /// @brief Compact order fields shared by market publication and disconnect notice retention.
 struct ChangedOrder {
@@ -73,10 +76,10 @@ struct ChangedOrder {
   std::uint64_t priority{};
   std::int64_t price{};
   std::uint64_t remaining{};
-  optiq::Firm firm{};
-  std::size_t session{};
   std::uint32_t instrument{};
+  FirmID firm{};
   Side side{};
+  SessionIndex session{};
 };
 
 /// @brief One ordered side effect of a successful command. Remove carries zero remaining units.
@@ -89,8 +92,8 @@ struct BookChange {
 struct MatchFillParty {
   std::uint64_t order_id{};
   std::uint64_t remaining{};
-  optiq::Firm firm{};
-  std::size_t session{};
+  FirmID firm{};
+  SessionIndex session{};
 };
 
 /// @brief One maker/taker execution at the maker's price. Each side's leaves are captured at that fill.
@@ -218,13 +221,16 @@ public:
   Matcher(std::vector<std::uint32_t> instruments, std::size_t session_count,
           MatchLimits limits, const Allocator &allocator = {})
       : allocator_(allocator), instruments_(std::move(instruments)),
-        session_orders_(session_count), limits_(limits),
+        limits_(limits),
         levels_(PricePriority{}, LevelAllocator{allocator}),
         by_id_(0, std::hash<std::uint64_t>{}, std::equal_to<std::uint64_t>{},
                IndexAllocator{allocator}) {
+    if (session_count > std::size_t{std::numeric_limits<SessionIndex>::max()} + 1)
+      throw std::invalid_argument("session count exceeds the internal index range");
     if (limits.matching_max_fills == std::numeric_limits<std::size_t>::max() ||
         limits.live_orders_total == std::numeric_limits<std::size_t>::max())
       throw std::invalid_argument("matcher capacity is too large");
+    session_orders_.resize(session_count);
     std::sort(instruments_.begin(), instruments_.end());
     // A pending insertion can stage its node before releasing filled makers.
     by_id_.reserve(limits.live_orders_total + 1);
@@ -359,8 +365,8 @@ private:
   /// @brief Projects a book order into a change record with its post-change leaves.
   static ChangedOrder changed_order(const BookOrder &order,
                                     std::uint64_t remaining) noexcept {
-    return {order.order_id, order.priority, order.price, remaining, order.firm,
-            order.session, order.instrument, order.side};
+    return {order.order_id, order.priority, order.price, remaining, order.instrument,
+            order.firm, order.side, order.session};
   }
 
   /// @brief Records a rejection and discards tentative outputs and reservation deltas.
@@ -396,15 +402,10 @@ private:
     if (next_id_ == null_order_id || next_priority_ == null_order_id)
       return reject(plan, "identifier_capacity");
 
-    plan.result = {next_id_,
-                   next_priority_,
-                   request.instrument,
-                   request.side,
-                   request.price,
-                   request.quantity,
-                   0,
-                   request.firm,
-                   request.session};
+    plan.result = {.order_id = next_id_, .priority = next_priority_,
+                   .price = request.price, .remaining = request.quantity,
+                   .instrument = request.instrument, .firm = request.firm,
+                   .side = request.side, .session = request.session};
     const std::size_t vacated_prices = plan_sweep(plan);
     if (!plan.rejection.empty() || plan.result.remaining == 0)
       return;

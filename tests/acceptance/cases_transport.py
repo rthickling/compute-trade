@@ -157,7 +157,7 @@ def case_partial_ack_disconnect_replays_full_frame(exchange):
     exchange.subscribe()
     client = exchange.connect()
     exchange.control("gate", name="private_send_bytes", value=5, **SESSION)
-    client.new_order(108, 1, wire.SELL, 110, 1)
+    client.new_order(108, 1, wire.SELL, 110, 1, firm="FIRM2")
     ack = exchange.wait_for("private_reply_ready", client_order_id=108, **SESSION)
     exchange.wait_for("private_write_blocked", sequence=ack["sequence"], bytes_written=5,
                       **SESSION)
@@ -174,7 +174,9 @@ def case_partial_ack_disconnect_replays_full_frame(exchange):
         "client_order_id": 108, "order_id": ack["order_id"], "sequence": ack["sequence"],
     })
     assert notice.template_id == wire.KILL, notice
-    check_fields(notice.fields, {"order_id": ack["order_id"], "sequence": ack["sequence"] + 1})
+    check_fields(notice.fields, {
+        "order_id": ack["order_id"], "sequence": ack["sequence"] + 1, "firm_id": "FIRM2",
+    })
     assert returning.replay_complete.fields["sequence"] == notice.fields["sequence"]
     returning.new_order(109, 1, wire.SELL, 110, 1)
     assert acks(returning, 109).fields["sequence"] == notice.fields["sequence"] + 1
@@ -543,14 +545,14 @@ def case_private_fills_and_replay(exchange):
         (first, first_ack, 100, 0), (second, second_ack, 101, 1)
     ]:
         sold.append(session.expect(
-            wire.FILL, order_id=ack.fields["order_id"], side=wire.SELL,
+            wire.FILL, order_id=ack.fields["order_id"], side=wire.SELL, firm_id="FIRM1",
             execution_price=price, execution_quantity=2, leaves_quantity=leaves,
             sequence=ack.fields["sequence"] + 1, **common
         ))
     bought = []
     for index, (price, leaves) in enumerate([(100, 2), (101, 0)], start=1):
         bought.append(buyer.expect(
-            wire.FILL, order_id=buy_ack.fields["order_id"], side=wire.BUY,
+            wire.FILL, order_id=buy_ack.fields["order_id"], side=wire.BUY, firm_id="FIRM2",
             execution_price=price, execution_quantity=2, leaves_quantity=leaves,
             sequence=buy_ack.fields["sequence"] + index, **common
         ))

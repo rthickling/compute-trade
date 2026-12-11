@@ -28,6 +28,10 @@ namespace {
 using namespace compute_trade;
 using Clock = std::chrono::steady_clock;
 
+/// Separate internal owners for passive and aggressive benchmark orders.
+constexpr FirmID maker_firm = 0;
+constexpr FirmID taker_firm = 1;
+
 /// @brief Selects the timed operation described in the [benchmark guide](../docs/matcher-benchmark.md).
 enum class Mode { Match, Prepare, Recycle };
 
@@ -232,9 +236,12 @@ void measure_match(const Settings &settings, const Allocator &allocator,
                    Result &result) {
   const MatchLimits limits{settings.orders, settings.orders, 1,
                            settings.fills_per_sweep};
-  const MatchCommand take{MatchKind::New, 1, {'T'}, 1, Side::Buy, 100,
-                          settings.fills_per_sweep};
-  const MatchCommand restore{MatchKind::New, 0, {'M'}, 1, Side::Sell, 100, 1};
+  const MatchCommand take{.kind = MatchKind::New, .session = 1, .firm = taker_firm,
+      .instrument = 1, .side = Side::Buy,
+      .price = 100, .quantity = settings.fills_per_sweep};
+  const MatchCommand restore{.kind = MatchKind::New, .session = 0, .firm = maker_firm,
+      .instrument = 1, .side = Side::Sell,
+      .price = 100, .quantity = 1};
   const auto prefill = [&](auto &book, MatchPlan &plan) {
     for (unsigned i = 0; i < settings.orders; ++i)
       apply(book, restore, plan);
@@ -273,12 +280,14 @@ void measure_prepare(const Settings &settings, const Allocator &allocator,
   std::vector<MatchCommand> takes;
   takes.reserve(instruments.size());
   for (const auto instrument : instruments) {
-    const MatchCommand sell{MatchKind::New, 0, {'M'}, instrument, Side::Sell,
-                            100, 1};
+    const MatchCommand sell{.kind = MatchKind::New, .session = 0, .firm = maker_firm,
+        .instrument = instrument, .side = Side::Sell,
+        .price = 100, .quantity = 1};
     for (unsigned i = 0; i < settings.fills_per_sweep; ++i)
       apply(book, sell, plan);
-    takes.push_back({MatchKind::New, 1, {'T'}, instrument, Side::Buy, 100,
-                     settings.fills_per_sweep});
+    takes.push_back({.kind = MatchKind::New, .session = 1, .firm = taker_firm,
+        .instrument = instrument, .side = Side::Buy,
+        .price = 100, .quantity = settings.fills_per_sweep});
   }
 
   std::size_t next{};
@@ -319,7 +328,9 @@ void measure_recycle(const Settings &settings, const Allocator &allocator,
   std::uint64_t next_id{};
   const auto append = [&] {
     ++next_id;
-    orders.push_back({next_id, next_id, 1, Side::Sell, 100, 1, 0, {'M'}, 0});
+    orders.push_back({.order_id = next_id, .priority = next_id, .price = 100,
+                      .remaining = 1, .instrument = 1, .firm = maker_firm,
+                      .side = Side::Sell, .session = 0});
   };
   const auto reset = [&] {
     orders.clear();

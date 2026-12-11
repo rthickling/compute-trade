@@ -1,5 +1,7 @@
 /// @file
-/// @brief Unprivileged Simplx startup and Event delivery probe for sanitizer runs.
+/// @brief Unprivileged Simplx order-node alignment and Event delivery probe for sanitizer runs.
+
+#include "compute_trade/matcher.hpp"
 
 #include <simplx.h>
 
@@ -8,8 +10,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <limits>
+#include <list>
 #include <stdexcept>
 #include <thread>
 
@@ -66,6 +70,7 @@ class Sender : public Actor, public Actor::Callback {
 public:
   /// @brief Arms the one-shot send callback.
   explicit Sender(State *state) : state_(*state) {
+    verify_order_node_alignment();
     registerUndeliveredEventHandler<ProbeEvent>(*this);
     registerCallback(*this);
   }
@@ -86,6 +91,21 @@ public:
   }
 
 private:
+  /// Check live order payloads through the same allocator rebind as the matcher.
+  /// On the target ABI the two list links precede the payload in a 64-byte node.
+  void verify_order_node_alignment() {
+    using compute_trade::BookOrder;
+    using compute_trade::cache_line_bytes;
+    std::list<BookOrder, Allocator<BookOrder>> orders{Allocator<BookOrder>(getAllocator())};
+    constexpr auto payload_offset = cache_line_bytes - sizeof(BookOrder);
+    const auto nodes = static_cast<std::size_t>(::getpagesize()) / cache_line_bytes;
+    for (std::size_t i = 0; i < nodes; ++i) {
+      const auto &order = orders.emplace_back();
+      if (reinterpret_cast<std::uintptr_t>(&order) % cache_line_bytes != payload_offset)
+        throw std::runtime_error("BookOrder and its list links must share one cache line");
+    }
+  }
+
   State &state_;
 };
 

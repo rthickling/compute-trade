@@ -3,9 +3,9 @@
 
 #include "compute_trade/matcher.hpp"
 
-#include <array>
 #include <cstddef>
 #include <iostream>
+#include <list>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -14,8 +14,9 @@
 namespace {
 using namespace compute_trade;
 
-constexpr std::array<char, 8> firm{'F', '1'};
-constexpr std::array<char, 8> other_firm{'F', '2'};
+// Identical low bytes catch accidental truncation of a maker's 16-bit owner.
+constexpr FirmID firm = 1;
+constexpr FirmID other_firm = 257;
 
 /// @brief Fails the case with the original assertion line and expression.
 #define CHECK(condition)                                                        \
@@ -25,9 +26,11 @@ constexpr std::array<char, 8> other_firm{'F', '2'};
   } while (false)
 
 /// @brief Builds a standard limit-order command for the fixture.
-MatchCommand make_order(std::size_t session, Side side, std::int64_t price,
+MatchCommand make_order(SessionIndex session, Side side, std::int64_t price,
                         std::uint64_t quantity) {
-  return {MatchKind::New, session, firm, 1, side, price, quantity};
+  return {.kind = MatchKind::New, .session = session, .firm = firm,
+      .instrument = 1, .side = side,
+      .price = price, .quantity = quantity};
 }
 
 /// @brief Executes a command expected to succeed and returns its exchange ID.
@@ -100,8 +103,9 @@ void fills_keep_each_execution_quantity_and_party() {
   CHECK(resting.size() == 1 && resting[0].executed == 2 && resting[0].remaining == 2);
   CHECK(resting[0].priority == plan.changes[1].order.priority);
 
-  MatchCommand amend{MatchKind::Replace, 1, other_firm, 2, Side::Sell, 103, 2,
-                     second};
+  MatchCommand amend{.kind = MatchKind::Replace, .session = 1, .firm = other_firm,
+      .instrument = 2, .side = Side::Sell,
+      .price = 103, .quantity = 2, .order_id = second};
   book.prepare(amend, plan);
   CHECK(plan.rejection == "invalid_amendment");
   amend.quantity = 3;
@@ -142,8 +146,9 @@ void a_reprice_uses_the_origin_reservation() {
   Matcher book({1}, 2, {.active_prices = 1});
   auto plan = book.make_plan();
   const auto maker = execute(book, plan, make_order(0, Side::Sell, 100, 1));
-  MatchCommand amend{MatchKind::Replace, 1, other_firm, 1, Side::Sell, 101,
-                     1, maker};
+  MatchCommand amend{.kind = MatchKind::Replace, .session = 1, .firm = other_firm,
+      .instrument = 1, .side = Side::Sell,
+      .price = 101, .quantity = 1, .order_id = maker};
   book.prepare(amend, plan);
   CHECK(plan.rejection == "wrong_owner");
   CHECK(book.snapshot()[0].price == 100);
@@ -179,10 +184,14 @@ void disconnect_keeps_origin_id_order_after_fills_and_amendments() {
       execute(book, plan, make_order(1, Side::Sell, 104, 1));
 
   execute(book, plan,
-          {MatchKind::Cancel, 1, firm, 1, Side::Sell, 103, 0, cancelled});
+          {.kind = MatchKind::Cancel, .session = 1, .firm = firm,
+              .instrument = 1, .side = Side::Sell,
+              .price = 103, .quantity = 0, .order_id = cancelled});
   execute(book, plan, make_order(1, Side::Buy, 100, 1));
   CHECK(plan.fills.size() == 1 && plan.fills[0].maker.order_id == filled);
-  execute(book, plan, {MatchKind::Replace, 1, firm, 1, Side::Sell, 110, 1, first});
+  execute(book, plan, {.kind = MatchKind::Replace, .session = 1, .firm = firm,
+      .instrument = 1, .side = Side::Sell,
+      .price = 110, .quantity = 1, .order_id = first});
 
   const MatchCommand disconnect{.kind = MatchKind::Disconnect, .session = 0};
   for (int attempt = 0; attempt < 2; ++attempt) {
@@ -208,9 +217,10 @@ void disconnect_keeps_origin_id_order_after_fills_and_amendments() {
   CHECK(book.snapshot().size() == 2);
 }
 
-/// @brief Shared count of remaining successful allocation calls for a failure injection.
+/// @brief Observes node allocation sizes and optionally injects allocation failure.
 struct AllocationBudget {
   std::optional<std::size_t> remaining;
+  std::size_t last_request_bytes{};
 };
 
 /// @brief Rebindable allocator that can fail selected staged allocations.
@@ -235,6 +245,7 @@ template <class T> struct TestAllocator {
         throw std::bad_alloc();
       --*remaining;
     }
+    budget->last_request_bytes = count * sizeof(T);
     return std::allocator<T>{}.allocate(count);
   }
   /// @brief Frees storage using the standard allocator for this node type.
@@ -242,6 +253,16 @@ template <class T> struct TestAllocator {
     std::allocator<T>{}.deallocate(pointer, count);
   }
 };
+
+/// @brief Observe the STL's actual rebound allocation, including its FIFO links.
+/// A payload-only sizeof check cannot catch a change to the list node overhead.
+void resting_order_node_fits_one_simplx_slot() {
+  AllocationBudget observed;
+  std::list<BookOrder, TestAllocator<BookOrder>> orders{TestAllocator<BookOrder>{observed}};
+  orders.emplace_back();
+  CHECK(observed.last_request_bytes == cache_line_bytes);
+}
+
 
 
 /// @brief Checks that partial fills update the maker's executed and remaining units in place.
@@ -268,7 +289,9 @@ void partial_fill_changes_remaining_and_executed_only() {
   CHECK(filled.instrument == before.instrument && filled.side == before.side);
 
   // A smaller total quantity keeps the same priority and the executions already done.
-  MatchCommand reduce{MatchKind::Replace, 0, firm, 1, Side::Sell, 100, 5, id};
+  MatchCommand reduce{.kind = MatchKind::Replace, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell,
+      .price = 100, .quantity = 5, .order_id = id};
   CHECK(execute(book, plan, reduce) == id);
   const auto reduced = book.snapshot()[0];
   CHECK(reduced.remaining == 1 && reduced.executed == 4);
@@ -323,6 +346,7 @@ int main() {
     a_reprice_uses_the_origin_reservation();
     disconnect_keeps_origin_id_order_after_fills_and_amendments();
     partial_fill_changes_remaining_and_executed_only();
+    resting_order_node_fits_one_simplx_slot();
     failed_staging_leaves_makers_and_index_intact();
     return 0;
   } catch (const std::exception &error) {
