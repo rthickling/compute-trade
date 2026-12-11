@@ -250,35 +250,61 @@ constexpr std::uint8_t null_byte = std::numeric_limits<std::uint8_t>::max();
 constexpr std::uint16_t null_short = std::numeric_limits<std::uint16_t>::max();
 constexpr std::int32_t null_int = std::numeric_limits<std::int32_t>::min();
 
+/// Wire bytes in each template's fixed body, excluding the TCP length prefix,
+/// SBE header and all repeating groups. This is the SBE header's blockLength field.
+namespace block_length {
+/// @name Optiq OEG v354 templates
+/// @{
+inline constexpr std::uint16_t new_order = 74;
+inline constexpr std::uint16_t ack = 133;
+inline constexpr std::uint16_t fill = 118;
+inline constexpr std::uint16_t kill = 100;
+inline constexpr std::uint16_t cancel_replace = 83;
+inline constexpr std::uint16_t reject = 95;
+inline constexpr std::uint16_t cancel_request = 60;
+inline constexpr std::uint16_t logon = 19;
+inline constexpr std::uint16_t logon_ack = 12;
+inline constexpr std::uint16_t logon_reject = 17;
+/// @}
+
+/// @name Compute Trade replay extension
+/// @{
+inline constexpr std::uint16_t confirm = 4;         ///< Client's confirmed private sequence.
+inline constexpr std::uint16_t replay_complete = 4; ///< Private sequence through which replay is complete.
+inline constexpr std::uint16_t replay_gap = 8;      ///< First and last missing private sequences.
+/// @}
+} // namespace block_length
+
 /// @brief Selects the required layout, including the schema and version.
 /// @throws std::invalid_argument If the template is outside the implemented subset.
 constexpr Layout layout(Template type) {
   switch (type) {
   case Template::NewOrder:
-    return {74, new_order_groups};
+    return {block_length::new_order, new_order_groups};
   case Template::Ack:
-    return {133, ack_kill_groups};
+    return {block_length::ack, ack_kill_groups};
   case Template::Fill:
-    return {118, fill_groups};
+    return {block_length::fill, fill_groups};
   case Template::Kill:
-    return {100, ack_kill_groups};
+    return {block_length::kill, ack_kill_groups};
   case Template::CancelReplace:
-    return {83, replace_groups};
+    return {block_length::cancel_replace, replace_groups};
   case Template::Reject:
-    return {95, reject_groups};
+    return {block_length::reject, reject_groups};
   case Template::CancelRequest:
-    return {60, cancel_groups};
+    return {block_length::cancel_request, cancel_groups};
   case Template::Logon:
-    return {19};
+    return {block_length::logon};
   case Template::LogonAck:
-    return {12};
+    return {block_length::logon_ack};
   case Template::LogonReject:
-    return {17};
+    return {block_length::logon_reject};
   case Template::Confirm:
+    return {block_length::confirm, {}, replay_schema, replay_version};
   case Template::ReplayComplete:
-    return {4, {}, replay_schema, replay_version};
+    return {block_length::replay_complete, {}, replay_schema, replay_version};
   case Template::ReplayGap:
-    return {8, {}, replay_schema, replay_version};
+    return {block_length::replay_gap, {}, replay_schema, replay_version};
   }
   throw std::invalid_argument("unsupported OEG template ID");
 }
