@@ -209,14 +209,41 @@ struct Layout {
   constexpr std::size_t encoded_size() const { return header_size + size + group_header_size * groups.size(); }
 };
 
-/// @name Repeating-group widths in v354 wire order
+/// Bytes per entry from the v354 binary schema. Each group header carries this width
+/// even when its entry count is zero. OptionalFields and ClearingFields vary by template.
+namespace group_width {
+inline constexpr std::uint8_t free_text_section = 18;
+inline constexpr std::uint8_t mifid_shortcodes = 12;
+inline constexpr std::uint8_t new_order_optional_fields = 50;
+inline constexpr std::uint8_t new_order_clearing_fields = 35;
+inline constexpr std::uint8_t not_used_group_1 = 0;
+inline constexpr std::uint8_t not_used_group_2 = 0;
+inline constexpr std::uint8_t additional_infos = 16;
+inline constexpr std::uint8_t optional_ids = 4; ///< One uint32_t LP ID in the binary schema.
+inline constexpr std::uint8_t mifid_fields = 9;
+inline constexpr std::uint8_t optional_fields_fill = 32;
+inline constexpr std::uint8_t strategy_fields = 41;
+inline constexpr std::uint8_t optional_fields_derivatives = 17;
+inline constexpr std::uint8_t replace_optional_fields = 34;
+inline constexpr std::uint8_t replace_clearing_fields = 33;
+inline constexpr std::uint8_t collar_fields = 9;
+} // namespace group_width
+
+/// @name Repeating groups in v354 wire order
 /// @{
-inline constexpr std::uint8_t new_order_groups[]{18, 12, 50, 35, 0, 0, 16, 4};
-inline constexpr std::uint8_t ack_kill_groups[]{9};
-inline constexpr std::uint8_t fill_groups[]{32, 41, 9, 17};
-inline constexpr std::uint8_t replace_groups[]{18, 34, 33, 0, 0, 16};
-inline constexpr std::uint8_t reject_groups[]{9, 9};
-inline constexpr std::uint8_t cancel_groups[]{0, 0};
+inline constexpr std::uint8_t new_order_groups[]{
+    group_width::free_text_section, group_width::mifid_shortcodes, group_width::new_order_optional_fields,
+    group_width::new_order_clearing_fields, group_width::not_used_group_1, group_width::not_used_group_2,
+    group_width::additional_infos, group_width::optional_ids};
+inline constexpr std::uint8_t ack_kill_groups[]{group_width::mifid_fields};
+inline constexpr std::uint8_t fill_groups[]{
+    group_width::optional_fields_fill, group_width::strategy_fields, group_width::mifid_fields,
+    group_width::optional_fields_derivatives};
+inline constexpr std::uint8_t replace_groups[]{
+    group_width::free_text_section, group_width::replace_optional_fields, group_width::replace_clearing_fields,
+    group_width::not_used_group_1, group_width::not_used_group_2, group_width::additional_infos};
+inline constexpr std::uint8_t reject_groups[]{group_width::collar_fields, group_width::mifid_fields};
+inline constexpr std::uint8_t cancel_groups[]{group_width::not_used_group_1, group_width::not_used_group_2};
 /// @}
 inline constexpr Firm exchange_id{'C', 'T'};
 constexpr std::uint8_t null_byte = std::numeric_limits<std::uint8_t>::max();
