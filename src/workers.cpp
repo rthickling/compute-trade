@@ -71,9 +71,9 @@ MarketUpdate market_update(const BookChange &change) {
     const auto &order = change.order;
     MarketUpdate::Action action{};
     switch (change.kind) {
-    case ChangeKind::Add: action = MarketUpdate::Action::add; break;
-    case ChangeKind::Modify: action = MarketUpdate::Action::modify; break;
-    case ChangeKind::Remove: action = MarketUpdate::Action::remove; break;
+    case BookChangeKind::Add: action = MarketUpdate::Action::add; break;
+    case BookChangeKind::Modify: action = MarketUpdate::Action::modify; break;
+    case BookChangeKind::Remove: action = MarketUpdate::Action::remove; break;
     }
     return {action, order.instrument, order.order_id, static_cast<std::uint8_t>(order.side),
             order.price, action == MarketUpdate::Action::remove ? 0 : order.remaining, order.priority};

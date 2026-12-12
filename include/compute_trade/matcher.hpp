@@ -22,15 +22,15 @@
 
 namespace compute_trade {
 
-/// @brief Operations sequenced† and executed by the sole writer of a book†.
-enum class MatchKind {
+/// @brief Command sent to the matcher†. One command can produce zero or more book changes†.
+enum class CommandKind {
   New,       ///< Enter a limit order†.
   Cancel,    ///< Explicitly remove an existing order.
   Replace,   ///< Amend an order using a new total quantity.
   Disconnect ///< Remove every live order† from the entry session†.
 };
-/// @brief Actions applied by the matcher† and published to the Level 3† feed.
-enum class ChangeKind { Add, Modify, Remove };
+/// @brief Effect on one displayed order in the Level 3† feed. A fill† can cause Modify or Remove.
+enum class BookChangeKind { Add, Modify, Remove };
 
 /// @brief Logical bounds for the book† and a single sweep†. Exchange startup supplies its own defaults.
 struct MatchLimits {
@@ -42,7 +42,7 @@ struct MatchLimits {
 
 /// @brief Normalized† request for a configured session index†. The gateway† checks that the session† may use the firm†.
 struct MatchCommand {
-  MatchKind kind{};
+  CommandKind kind{};
   SessionIndex session{}; ///< Requesting session†, or the entry session† to remove on Disconnect.
   FirmID firm{};
   std::uint32_t instrument{};
@@ -83,7 +83,7 @@ struct ChangedOrder {
 
 /// @brief One ordered side effect of a successful command. Remove carries zero remaining units.
 struct BookChange {
-  ChangeKind kind{};
+  BookChangeKind kind{};
   ChangedOrder order;
 };
 
@@ -110,7 +110,7 @@ struct MatchFill {
 /// @details Reservation deltas let the gateway† admit the full command before commit.
 /// Visit counters include inspected liquidity† even when the plan† is rejected.
 struct MatchPlan {
-  MatchKind kind{};
+  CommandKind kind{};
   std::string_view rejection; ///< Stable rejection reason, empty on success.
   BookOrder result; ///< Incoming order's post-sweep† state, or original order on cancel.
   std::vector<BookChange> changes; ///< Mutations in market publication order.
@@ -266,7 +266,7 @@ public:
 
     if (request.session >= session_orders_.size())
       return reject(plan, "unknown_session");
-    if (request.kind == MatchKind::Disconnect)
+    if (request.kind == CommandKind::Disconnect)
       return prepare_disconnect(request.session, plan);
 
     if (!std::binary_search(instruments_.begin(), instruments_.end(),
@@ -275,7 +275,7 @@ public:
     if (request.side != Side::Buy && request.side != Side::Sell)
       return reject(plan, "incompatible_order");
 
-    if (request.kind == MatchKind::New)
+    if (request.kind == CommandKind::New)
       return prepare_new(request, plan);
 
     const auto target = by_id_.find(request.order_id);
@@ -289,7 +289,7 @@ public:
         original.side != request.side || request.order_type != optiq::limit_order)
       return reject(plan, "incompatible_order");
 
-    if (request.kind == MatchKind::Cancel) {
+    if (request.kind == CommandKind::Cancel) {
       plan.result = original;
       append_removal(plan, original);
       return;
@@ -305,8 +305,8 @@ public:
     if (!plan.rejection.empty())
       return;
 
-    const bool replacing = plan.kind == MatchKind::Replace;
-    if (plan.kind == MatchKind::New) {
+    const bool replacing = plan.kind == CommandKind::Replace;
+    if (plan.kind == CommandKind::New) {
       // Stage all potentially throwing allocations before adjusting makers†.
       if (plan.result.remaining != 0)
         insert_new(plan.result);
@@ -325,9 +325,9 @@ public:
     }
 
     for (const BookChange &change : plan.changes) {
-      if (change.kind == ChangeKind::Remove) {
+      if (change.kind == BookChangeKind::Remove) {
         remove_order(change.order.order_id);
-      } else if (change.kind == ChangeKind::Modify &&
+      } else if (change.kind == BookChangeKind::Modify &&
                  (!replacing ||
                   change.order.order_id != plan.result.order_id)) {
         // Apart from the incoming replace handled above, only a partial
@@ -380,7 +380,7 @@ private:
 
   /// @brief Records an order removal and credits its live reservation†.
   static void append_removal(MatchPlan &plan, const BookOrder &removed) {
-    plan.changes.push_back({ChangeKind::Remove, changed_order(removed, 0)});
+    plan.changes.push_back({BookChangeKind::Remove, changed_order(removed, 0)});
     ++plan.reservations_released;
   }
 
@@ -411,7 +411,7 @@ private:
 
     std::size_t session_live = session_orders_[request.session].count;
     for (const auto &change : plan.changes)
-      if (change.kind == ChangeKind::Remove &&
+      if (change.kind == BookChangeKind::Remove &&
           change.order.session == request.session)
         --session_live;
     if (session_live >= limits_.live_orders_per_session)
@@ -424,7 +424,7 @@ private:
 
     plan.needs_reservation = true;
     plan.changes.push_back(
-        {ChangeKind::Add, changed_order(plan.result, plan.result.remaining)});
+        {BookChangeKind::Add, changed_order(plan.result, plan.result.remaining)});
   }
 
   /// @brief Plans a replacement using total requested units minus earlier executions.
@@ -442,7 +442,7 @@ private:
     plan.result.remaining = request.quantity - original.executed;
     const bool repriced = request.price != original.price;
     if (!repriced && plan.result.remaining <= original.remaining) {
-      plan.changes.push_back({ChangeKind::Modify,
+      plan.changes.push_back({BookChangeKind::Modify,
                               changed_order(plan.result, plan.result.remaining)});
       return;
     }
@@ -466,7 +466,7 @@ private:
             !levels_.contains(key(plan.result)))
           return reject(plan, "active_price_capacity");
       }
-      plan.changes.push_back({ChangeKind::Modify,
+      plan.changes.push_back({BookChangeKind::Modify,
                               changed_order(plan.result, plan.result.remaining)});
     }
   }
@@ -521,7 +521,7 @@ private:
             ++vacated_prices;
         } else {
           plan.changes.push_back(
-              {ChangeKind::Modify, changed_order(maker, maker_remaining)});
+              {BookChangeKind::Modify, changed_order(maker, maker_remaining)});
         }
       }
     }

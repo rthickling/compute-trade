@@ -48,7 +48,7 @@ and price. One matcher holds the books for all configured instruments.
 
 ## Book change
 
-An addition, modification or removal of one displayed order. A command can produce several
+An addition, modification or removal of one displayed order (`BookChangeKind`). One matcher command (`CommandKind`) can produce zero or more
 changes, published in the order the matcher planned them.
 [`BookChange`](../include/compute_trade/matcher.hpp#L85) · [Sequencing and publication](../docs/architecture.md#sequencing-publication-and-memory)
 

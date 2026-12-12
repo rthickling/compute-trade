@@ -28,7 +28,7 @@ constexpr FirmID other_firm = 257;
 /// @brief Builds a standard limit-order† command for the fixture.
 MatchCommand make_order(SessionIndex session, Side side, std::int64_t price,
                         std::uint64_t quantity) {
-  return {.kind = MatchKind::New, .session = session, .firm = firm,
+  return {.kind = CommandKind::New, .session = session, .firm = firm,
       .instrument = 1, .side = side,
       .price = price, .quantity = quantity};
 }
@@ -95,15 +95,15 @@ void fills_keep_each_execution_quantity_and_party() {
   CHECK(late.taker.remaining == 0);
 
   CHECK(plan.changes.size() == 2);
-  CHECK(plan.changes[0].kind == ChangeKind::Remove);
+  CHECK(plan.changes[0].kind == BookChangeKind::Remove);
   CHECK(plan.changes[0].order.order_id == first && plan.changes[0].order.remaining == 0);
-  CHECK(plan.changes[1].kind == ChangeKind::Modify);
+  CHECK(plan.changes[1].kind == BookChangeKind::Modify);
   CHECK(plan.changes[1].order.order_id == second && plan.changes[1].order.remaining == 2);
   const auto resting = book.snapshot();
   CHECK(resting.size() == 1 && resting[0].executed == 2 && resting[0].remaining == 2);
   CHECK(resting[0].priority == plan.changes[1].order.priority);
 
-  MatchCommand amend{.kind = MatchKind::Replace, .session = 1, .firm = other_firm,
+  MatchCommand amend{.kind = CommandKind::Replace, .session = 1, .firm = other_firm,
       .instrument = 2, .side = Side::Sell,
       .price = 103, .quantity = 2, .order_id = second};
   book.prepare(amend, plan);
@@ -134,7 +134,7 @@ void a_cross_reuses_capacity_from_removed_makers() {
   CHECK(orders.size() == 1 && orders[0].remaining == 1);
   CHECK(orders[0].order_id != maker && orders[0].side == Side::Buy);
 
-  book.prepare({.kind = MatchKind::Disconnect, .session = 0}, plan);
+  book.prepare({.kind = CommandKind::Disconnect, .session = 0}, plan);
   CHECK(plan.changes.size() == 1);
   CHECK(plan.changes[0].order.order_id == orders[0].order_id);
   book.commit(plan);
@@ -146,7 +146,7 @@ void a_reprice_uses_the_origin_reservation() {
   Matcher book({1}, 2, {.active_prices = 1});
   auto plan = book.make_plan();
   const auto maker = execute(book, plan, make_order(0, Side::Sell, 100, 1));
-  MatchCommand amend{.kind = MatchKind::Replace, .session = 1, .firm = other_firm,
+  MatchCommand amend{.kind = CommandKind::Replace, .session = 1, .firm = other_firm,
       .instrument = 1, .side = Side::Sell,
       .price = 101, .quantity = 1, .order_id = maker};
   book.prepare(amend, plan);
@@ -160,7 +160,7 @@ void a_reprice_uses_the_origin_reservation() {
   CHECK(book.snapshot()[0].price == 101);
 
   MatchCommand disconnect;
-  disconnect.kind = MatchKind::Disconnect;
+  disconnect.kind = CommandKind::Disconnect;
   disconnect.session = 1;
   book.prepare(disconnect, plan);
   CHECK(plan.changes.empty());
@@ -184,16 +184,16 @@ void disconnect_keeps_origin_id_order_after_fills_and_amendments() {
       execute(book, plan, make_order(1, Side::Sell, 104, 1));
 
   execute(book, plan,
-          {.kind = MatchKind::Cancel, .session = 1, .firm = firm,
+          {.kind = CommandKind::Cancel, .session = 1, .firm = firm,
               .instrument = 1, .side = Side::Sell,
               .price = 103, .quantity = 0, .order_id = cancelled});
   execute(book, plan, make_order(1, Side::Buy, 100, 1));
   CHECK(plan.fills.size() == 1 && plan.fills[0].maker.order_id == filled);
-  execute(book, plan, {.kind = MatchKind::Replace, .session = 1, .firm = firm,
+  execute(book, plan, {.kind = CommandKind::Replace, .session = 1, .firm = firm,
       .instrument = 1, .side = Side::Sell,
       .price = 110, .quantity = 1, .order_id = first});
 
-  const MatchCommand disconnect{.kind = MatchKind::Disconnect, .session = 0};
+  const MatchCommand disconnect{.kind = CommandKind::Disconnect, .session = 0};
   for (int attempt = 0; attempt < 2; ++attempt) {
     book.prepare(disconnect, plan);
     CHECK(plan.changes.size() == 2 && plan.reservations_released == 2);
@@ -275,7 +275,7 @@ void partial_fill_changes_remaining_and_executed_only() {
 
   execute(book, plan, make_order(1, Side::Buy, 100, 4));
   CHECK(plan.changes.size() == 1);
-  CHECK(plan.changes[0].kind == ChangeKind::Modify);
+  CHECK(plan.changes[0].kind == BookChangeKind::Modify);
   const auto &change = plan.changes[0].order;
   CHECK(change.order_id == id && change.remaining == 6);
   CHECK(change.price == before.price && change.priority == before.priority);
@@ -289,7 +289,7 @@ void partial_fill_changes_remaining_and_executed_only() {
   CHECK(filled.instrument == before.instrument && filled.side == before.side);
 
   // A smaller total quantity keeps the same priority and the executions already done.
-  MatchCommand reduce{.kind = MatchKind::Replace, .session = 0, .firm = firm,
+  MatchCommand reduce{.kind = CommandKind::Replace, .session = 0, .firm = firm,
       .instrument = 1, .side = Side::Sell,
       .price = 100, .quantity = 5, .order_id = id};
   CHECK(execute(book, plan, reduce) == id);
@@ -326,9 +326,9 @@ void failed_staging_leaves_makers_and_index_intact() {
     const auto orders = book.snapshot();
     CHECK(orders.size() == 1 && orders[0].order_id == maker);
     CHECK(orders[0].remaining == 1 && orders[0].executed == 0);
-    book.prepare({.kind = MatchKind::Disconnect, .session = 1}, disconnect);
+    book.prepare({.kind = CommandKind::Disconnect, .session = 1}, disconnect);
     CHECK(disconnect.changes.empty());
-    book.prepare({.kind = MatchKind::Disconnect, .session = 0}, disconnect);
+    book.prepare({.kind = CommandKind::Disconnect, .session = 0}, disconnect);
     CHECK(disconnect.changes.size() == 1);
     CHECK(disconnect.changes[0].order.order_id == maker);
   }

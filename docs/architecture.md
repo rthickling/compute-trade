@@ -149,6 +149,12 @@ the first affected socket slot. The check covers frames for which the local
 kernel accepted a prefix. Once it accepts the final byte, the frame is complete
 for this check.
 
+The [matcher](../include/compute_trade/matcher.hpp) records one command (`CommandKind`)
+in each `MatchPlan`. Each entry in `changes` describes the effect on one displayed
+order (`BookChangeKind`). For example, a new buy for 70 units against two sells of 50
+units each at the same price removes the first sell and reduces the second to 30.
+The buyer receives two fills. The buy never rests, so it generates no Add.
+
 The market client sends Subscribe (template 1) and waits for Ready (2) at
 sequence zero. BookUpdate (3) uses a 64-byte frame, including the same
 two-byte TCP length and eight-byte SBE header as order entry. Its sequence

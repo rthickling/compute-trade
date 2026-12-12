@@ -72,7 +72,7 @@ and churn can scatter successive [makers] across the vector. Measure the whole s
   size in a probe from about 2.9 KB to 5.7 KB.
 - **Firm.** Firms share price FIFOs. The compact runtime ID supports a single
   ownership comparison when an authorised session amends or cancels an order.
-- **Kind.** `MatchKind` could select a narrow operation-specific helper after
+- **Kind.** `CommandKind` could select a narrow operation-specific helper after
   runtime dispatch. In the earlier wire-name layout, removing the tag reduced
   `MatchCommand` from 64 to 56 bytes and `MatchPlan` from 168 to 160 bytes. The gateway uses stack-local
   commands and reuses one plan, so neither saving shrinks resting orders.
@@ -96,7 +96,7 @@ queues with one and 16 fills. Check the ordered fills and final book before
 comparing client p50 and p99 send-to-[ack] and send-to-last-fill latency.
 
 For `Side`, add sweeps spanning several prices and exercise both sides. For
-`MatchKind`, time a representative mix of New, Cancel, and Replace separately
+`CommandKind`, time a representative mix of New, Cancel, and Replace separately
 by operation. The current scenario times [taker] New orders and keeps churn
 outside the timed interval. For attribution, measure preparation and commit
 separately and collect scoped branch and instruction-cache counters where

@@ -866,13 +866,13 @@ class Gateway : public Actor, public Actor::Callback {
     const bool diagnostic = state_->diag.enabled();
     std::chrono::nanoseconds matcher_time{};
     if (rejection.empty()) {
-      MatchKind kind = MatchKind::New;
+      CommandKind kind = CommandKind::New;
       if (command.disconnect)
-        kind = MatchKind::Disconnect;
+        kind = CommandKind::Disconnect;
       else if (request.type == Template::CancelRequest)
-        kind = MatchKind::Cancel;
+        kind = CommandKind::Cancel;
       else if (request.type == Template::CancelReplace)
-        kind = MatchKind::Replace;
+        kind = CommandKind::Replace;
       const auto start = diagnostic ? Clock::now() : Clock::time_point{};
       matcher_.prepare({.kind = kind, .session = command.session, .firm = firm,
                         .instrument = request.instrument, .side = request.side,

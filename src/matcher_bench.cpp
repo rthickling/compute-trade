@@ -236,10 +236,10 @@ void measure_match(const Settings &settings, const Allocator &allocator,
                    Result &result) {
   const MatchLimits limits{settings.orders, settings.orders, 1,
                            settings.fills_per_sweep};
-  const MatchCommand take{.kind = MatchKind::New, .session = 1, .firm = taker_firm,
+  const MatchCommand take{.kind = CommandKind::New, .session = 1, .firm = taker_firm,
       .instrument = 1, .side = Side::Buy,
       .price = 100, .quantity = settings.fills_per_sweep};
-  const MatchCommand restore{.kind = MatchKind::New, .session = 0, .firm = maker_firm,
+  const MatchCommand restore{.kind = CommandKind::New, .session = 0, .firm = maker_firm,
       .instrument = 1, .side = Side::Sell,
       .price = 100, .quantity = 1};
   const auto prefill = [&](auto &book, MatchPlan &plan) {
@@ -280,12 +280,12 @@ void measure_prepare(const Settings &settings, const Allocator &allocator,
   std::vector<MatchCommand> takes;
   takes.reserve(instruments.size());
   for (const auto instrument : instruments) {
-    const MatchCommand sell{.kind = MatchKind::New, .session = 0, .firm = maker_firm,
+    const MatchCommand sell{.kind = CommandKind::New, .session = 0, .firm = maker_firm,
         .instrument = instrument, .side = Side::Sell,
         .price = 100, .quantity = 1};
     for (unsigned i = 0; i < settings.fills_per_sweep; ++i)
       apply(book, sell, plan);
-    takes.push_back({.kind = MatchKind::New, .session = 1, .firm = taker_firm,
+    takes.push_back({.kind = CommandKind::New, .session = 1, .firm = taker_firm,
         .instrument = instrument, .side = Side::Buy,
         .price = 100, .quantity = settings.fills_per_sweep});
   }
