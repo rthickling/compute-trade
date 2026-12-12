@@ -121,8 +121,9 @@ struct MatchPlan {
 /// @brief Single-owner price-time† order book† with separate preparation and commit.
 /// @tparam Allocator Allocator rebound for the arena†, level rings† and the id table.
 /// @details The caller sequences† and authorizes requests, reserves external output capacity,
-/// then commits the plan† while it still describes the same book† state. Each instrument†
-/// has a buy ring† and a sell ring†, best price† first. Each price owns a contiguous run of
+/// then commits the plan† while it still describes the same book† state. The
+/// instrument† directory has at most 32 entries, each an id with a buy ring† and a
+/// sell ring†, best price† first. Each price owns a contiguous run of
 /// arena† slot indices. Cancel and replace probe the id table. Disconnect walks a session
 /// index chain in order-id order. A command rewrites at most 16 dead indices
 /// when those indices outnumber the live orders on a level.
@@ -140,7 +141,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
       std::numeric_limits<std::uint32_t>::max();
 
   /// @brief Resting order† fields stored in the pre-sized arena†.
-  /// @details Price†, side and instrument† live on the level that owns the slot.
+  /// @details Price† and side live on the level. The instrument† id lives on the directory entry.
   struct OrderSlot {
     std::uint64_t order_id{};
     std::uint64_t priority{};
@@ -184,12 +185,13 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
     explicit SideRing(const Rebind<std::uint32_t> &allocator) : index(allocator) {}
   };
 
-  /// @brief The two side rings† of one configured instrument†.
+  /// @brief One configured instrument† and its two side rings†.
   struct InstrumentBook {
+    std::uint32_t instrument{};
     SideRing buy;
     SideRing sell;
-    explicit InstrumentBook(const Rebind<std::uint32_t> &allocator)
-        : buy(allocator), sell(allocator) {}
+    InstrumentBook(std::uint32_t id, const Rebind<std::uint32_t> &allocator)
+        : instrument(id), buy(allocator), sell(allocator) {}
     SideRing &ring(Side side) noexcept { return side == Side::Buy ? buy : sell; }
     const SideRing &ring(Side side) const noexcept { return side == Side::Buy ? buy : sell; }
   };
@@ -207,22 +209,30 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   using FreeAllocator = Rebind<std::uint32_t>;
   using IdAllocator = Rebind<IdEntry>;
   using LevelAllocator = Rebind<Level>;
+  using BookAllocator = Rebind<InstrumentBook>;
 
 public:
-  /// @brief Initializes empty rings† for the allowed instruments† and session† count.
-  /// @param instruments Instrument† IDs accepted for order entry†.
+  /// @brief Largest instrument† directory a command binary-searches.
+  static constexpr std::size_t max_instruments = 32;
+
+  /// @brief Initializes one directory entry and two empty rings† per instrument†.
+  /// @param instruments Instrument† IDs accepted for order entry†, from one to 32.
   /// @param session_count Number of session indexes† available to commands.
   /// @param limits Capacity checks used during plan† preparation.
   /// @param allocator Allocator for the arena†, rings† and id table.
   Matcher(std::vector<std::uint32_t> instruments, std::size_t session_count,
           MatchLimits limits, const Allocator &allocator = {})
-      : allocator_(allocator), instruments_(std::move(instruments)),
-        limits_(limits), orders_(SlotAllocator{allocator}),
+      : allocator_(allocator), limits_(limits), orders_(SlotAllocator{allocator}),
         free_next_(FreeAllocator{allocator}), slot_at_(FreeAllocator{allocator}),
         session_prev_(FreeAllocator{allocator}), session_next_(FreeAllocator{allocator}),
         session_level_(FreeAllocator{allocator}), fifo_(FreeAllocator{allocator}),
         fifo_scratch_(FreeAllocator{allocator}), ids_(IdAllocator{allocator}),
-        level_pool_(LevelAllocator{allocator}) {
+        level_pool_(LevelAllocator{allocator}), books_(BookAllocator{allocator}) {
+    if (instruments.empty() || instruments.size() > max_instruments)
+      throw std::invalid_argument("configure between one and 32 instruments");
+    std::sort(instruments.begin(), instruments.end());
+    if (std::adjacent_find(instruments.begin(), instruments.end()) != instruments.end())
+      throw std::invalid_argument("duplicate instrument");
     if (session_count > std::size_t{std::numeric_limits<SessionIndex>::max()} + 1)
       throw std::invalid_argument("session count exceeds the internal index range");
     if (limits.matching_max_fills == std::numeric_limits<std::size_t>::max() ||
@@ -235,7 +245,6 @@ public:
       session.head = no_slot;
       session.tail = no_slot;
     }
-    std::sort(instruments_.begin(), instruments_.end());
     const auto slot_count = static_cast<std::uint32_t>(limits.live_orders_total + 1);
     ring_cap_ = static_cast<std::uint32_t>(limits.active_prices + 1);
     orders_.resize(slot_count);
@@ -262,11 +271,11 @@ public:
     level_pool_.back().next_free = no_slot;
     level_free_ = 0;
     const FreeAllocator indices{allocator};
-    for (std::size_t i = 0; i < instruments_.size(); ++i) {
-      InstrumentBook book{indices};
-      book.buy.index.assign(ring_cap_, no_slot);
-      book.sell.index.assign(ring_cap_, no_slot);
-      books_.push_back(std::move(book));
+    books_.reserve(instruments.size());
+    for (const auto id : instruments) {
+      books_.emplace_back(id, indices);
+      books_.back().buy.index.assign(ring_cap_, no_slot);
+      books_.back().sell.index.assign(ring_cap_, no_slot);
     }
   }
 
@@ -300,14 +309,14 @@ public:
     if (request.kind == CommandKind::Disconnect)
       return prepare_disconnect(request.session, plan);
 
-    if (!std::binary_search(instruments_.begin(), instruments_.end(),
-                            request.instrument))
+    const auto which = find_instrument(request.instrument);
+    if (which == books_.size())
       return reject(plan, "unknown_instrument");
     if (request.side != Side::Buy && request.side != Side::Sell)
       return reject(plan, "incompatible_order");
 
     if (request.kind == CommandKind::New)
-      return prepare_new(request, plan);
+      return prepare_new(request, which, plan);
 
     const auto located = find_id(request.order_id);
     if (located == ids_.size())
@@ -326,7 +335,7 @@ public:
       append_removal(plan, original);
       return;
     }
-    prepare_replace(request, level, plan);
+    prepare_replace(request, which, level, plan);
   }
 
   /// @brief Applies a prepared plan†. A rejected plan† has no effect.
@@ -421,16 +430,19 @@ private:
             .price = price_level.price,
             .remaining = stored.remaining,
             .executed = stored.executed,
-            .instrument = instruments_[price_level.instrument_index],
+            .instrument = books_[price_level.instrument_index].instrument,
             .firm = stored.firm,
             .side = price_level.side,
             .session = stored.session};
   }
 
-  [[nodiscard]] std::uint32_t instrument_index(std::uint32_t instrument) const {
-    const auto found = std::lower_bound(instruments_.begin(), instruments_.end(), instrument);
-    assert(found != instruments_.end() && *found == instrument);
-    return static_cast<std::uint32_t>(found - instruments_.begin());
+  [[nodiscard]] std::uint32_t find_instrument(std::uint32_t instrument) const {
+    const auto found = std::lower_bound(
+        books_.begin(), books_.end(), instrument,
+        [](const InstrumentBook &book, std::uint32_t id) { return book.instrument < id; });
+    if (found == books_.end() || found->instrument != instrument)
+      return static_cast<std::uint32_t>(books_.size());
+    return static_cast<std::uint32_t>(found - books_.begin());
   }
 
   [[nodiscard]] std::uint32_t ring_at(const SideRing &ring, std::uint32_t logical) const {
@@ -455,9 +467,8 @@ private:
     return ring.count;
   }
 
-  [[nodiscard]] bool has_price(std::uint32_t instrument, Side side,
-                              std::int64_t price) const {
-    const auto &ring = books_[instrument_index(instrument)].ring(side);
+  [[nodiscard]] bool has_price(std::uint32_t which, Side side, std::int64_t price) const {
+    const auto &ring = books_[which].ring(side);
     return find_level(ring, price) < ring.count;
   }
 
@@ -491,7 +502,8 @@ private:
       append_removal(plan, book_order(slot, session_level_[slot]));
   }
 
-  void prepare_new(const MatchCommand &request, MatchPlan &plan) const {
+  void prepare_new(const MatchCommand &request, std::uint32_t which,
+                   MatchPlan &plan) const {
     if (request.order_type != optiq::limit_order || request.price <= 0 ||
         request.quantity == 0 || request.quantity == null_order_id)
       return reject(plan, "invalid_order");
@@ -500,9 +512,9 @@ private:
 
     plan.result = {.order_id = next_id_, .priority = next_priority_,
                    .price = request.price, .remaining = request.quantity,
-                   .instrument = request.instrument, .firm = request.firm,
+                   .instrument = books_[which].instrument, .firm = request.firm,
                    .side = request.side, .session = request.session};
-    const std::size_t vacated_prices = plan_sweep(plan);
+    const std::size_t vacated_prices = plan_sweep(plan, which);
     if (!plan.rejection.empty() || plan.result.remaining == 0)
       return;
 
@@ -516,7 +528,7 @@ private:
     if (live_slots_ - plan.reservations_released >= limits_.live_orders_total)
       return reject(plan, "live_order_capacity");
     if (live_levels_ - vacated_prices >= limits_.active_prices &&
-        !has_price(plan.result.instrument, plan.result.side, plan.result.price))
+        !has_price(which, plan.result.side, plan.result.price))
       return reject(plan, "active_price_capacity");
 
     plan.needs_reservation = true;
@@ -524,8 +536,8 @@ private:
         {BookChangeKind::Add, changed_order(plan.result, plan.result.remaining)});
   }
 
-  void prepare_replace(const MatchCommand &request, std::uint32_t level,
-                       MatchPlan &plan) const {
+  void prepare_replace(const MatchCommand &request, std::uint32_t which,
+                       std::uint32_t level, MatchPlan &plan) const {
     const BookOrder original = book_order(ids_[find_id(request.order_id)].slot, level);
     if (request.price <= 0 || request.quantity <= original.executed ||
         request.quantity == null_order_id)
@@ -544,7 +556,7 @@ private:
     if (next_priority_ == null_order_id)
       return reject(plan, "identifier_capacity");
     plan.result.priority = next_priority_;
-    std::size_t vacated_prices = plan_sweep(plan);
+    std::size_t vacated_prices = plan_sweep(plan, which);
     if (!plan.rejection.empty())
       return;
 
@@ -555,7 +567,7 @@ private:
         if (level_pool_[level].live == 1)
           ++vacated_prices;
         if (live_levels_ - vacated_prices >= limits_.active_prices &&
-            !has_price(plan.result.instrument, plan.result.side, plan.result.price))
+            !has_price(which, plan.result.side, plan.result.price))
           return reject(plan, "active_price_capacity");
       }
       plan.changes.push_back({BookChangeKind::Modify,
@@ -563,11 +575,10 @@ private:
     }
   }
 
-  std::size_t plan_sweep(MatchPlan &plan) const {
+  std::size_t plan_sweep(MatchPlan &plan, std::uint32_t which) const {
     BookOrder &incoming = plan.result;
     const auto opposite = incoming.side == Side::Buy ? Side::Sell : Side::Buy;
-    const SideRing &ring =
-        books_[instrument_index(incoming.instrument)].ring(opposite);
+    const SideRing &ring = books_[which].ring(opposite);
     const bool buying = incoming.side == Side::Buy;
     std::size_t vacated_prices = 0;
     for (std::uint32_t logical = 0; logical < ring.count && incoming.remaining != 0;
@@ -634,12 +645,14 @@ private:
   /// @brief Links a reserved slot into its price, the id table and the session chain.
   /// @details On failure the slot stays reserved for the caller to recycle.
   void link_reserved(std::uint32_t slot, const BookOrder &order) {
-    const auto created = !has_price(order.instrument, order.side, order.price);
+    const auto which = find_instrument(order.instrument);
+    assert(which < books_.size());
+    const auto created = !has_price(which, order.side, order.price);
     std::uint32_t level = no_slot;
     bool in_table = false;
     bool in_fifo = false;
     try {
-      level = ensure_level(order.instrument, order.side, order.price);
+      level = ensure_level(which, order.side, order.price);
       insert_id(order.order_id, slot, level);
       ++live_slots_;
       in_table = true;
@@ -690,11 +703,12 @@ private:
   }
 
   void move_to_tail(std::uint32_t slot, std::uint32_t old, const BookOrder &replacement) {
+    const auto which = level_pool_[old].instrument_index;
+    assert(books_[which].instrument == replacement.instrument);
     unlink_fifo(old, slot);
     if (level_pool_[old].live == 0)
       drop_level(old);
-    const auto level =
-        ensure_level(replacement.instrument, replacement.side, replacement.price);
+    const auto level = ensure_level(which, replacement.side, replacement.price);
     append_fifo(level, slot);
     session_level_[slot] = level;
     write_slot(slot, replacement);
@@ -722,8 +736,7 @@ private:
     stored.executed = order.executed;
   }
 
-  std::uint32_t ensure_level(std::uint32_t instrument, Side side, std::int64_t price) {
-    const auto which = instrument_index(instrument);
+  std::uint32_t ensure_level(std::uint32_t which, Side side, std::int64_t price) {
     SideRing &ring = books_[which].ring(side);
     const auto existing = find_level(ring, price);
     if (existing < ring.count)
@@ -1154,7 +1167,6 @@ private:
   }
 
   Allocator allocator_;
-  std::vector<std::uint32_t> instruments_;
   std::vector<SessionOrders> session_orders_;
   MatchLimits limits_;
   std::vector<OrderSlot, SlotAllocator> orders_;
@@ -1174,7 +1186,7 @@ private:
   std::uint32_t level_free_{no_slot};
   std::size_t live_levels_{};
   std::uint32_t ring_cap_{1};
-  std::vector<InstrumentBook> books_;
+  std::vector<InstrumentBook, BookAllocator> books_;
   std::uint64_t next_id_{1};
   std::uint64_t next_priority_{1};
 };

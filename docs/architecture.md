@@ -20,7 +20,9 @@ links occupies 64 bytes. The node requires only 8-byte alignment. Whether it
 fits within one cache line depends on the address returned by the allocator.
 Check actual node addresses when benchmarking the book.
 
-Each instrument has a buy [ring] and a sell [ring]. The best price is the head
+The matcher keeps one directory entry for each configured instrument, at most
+32, sorted by id. Each entry holds that id, a buy [ring], and a sell [ring].
+A command finds its entry with one binary search. The best price is the head
 of the ring. A new best price is inserted there. A price between two others
 shifts level headers only. Each price owns a contiguous run of arena slot
 indices in FIFO order, so the sweep reads that run from the head. Cancel and

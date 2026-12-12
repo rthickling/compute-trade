@@ -114,7 +114,8 @@ inline Config load_config(const std::string &path) {
     result.backpressure_log = root.get("backpressure_log").string();
   auto instruments = root.get("instruments");
   auto sessions = root.get("sessions");
-  if (instruments.size() == 0 || instruments.size() > 32 ||
+  static_assert(Matcher<>::max_instruments == 32);
+  if (instruments.size() == 0 || instruments.size() > Matcher<>::max_instruments ||
       sessions.size() == 0 || sessions.size() > 32)
     throw std::invalid_argument("configure between one and 32 instruments and sessions");
   for (std::size_t index = 0; index < instruments.size(); ++index) {

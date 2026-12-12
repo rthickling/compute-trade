@@ -159,6 +159,11 @@ Settings arguments(int argc, char **argv) {
   if (settings.mode == Mode::Prepare &&
       settings.orders % settings.fills_per_sweep != 0)
     throw std::invalid_argument("prepare mode needs a whole number of FIFO groups");
+  if (settings.mode == Mode::Prepare &&
+      settings.orders / settings.fills_per_sweep > Matcher<>::max_instruments)
+    throw std::invalid_argument("prepare mode supports at most " +
+                                std::to_string(Matcher<>::max_instruments) +
+                                " instruments");
 
   const auto total =
       std::uint64_t{settings.samples} * settings.sweeps_per_sample *

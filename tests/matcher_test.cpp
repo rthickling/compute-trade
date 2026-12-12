@@ -4,6 +4,7 @@
 #include "compute_trade/matcher.hpp"
 
 #include <cstddef>
+#include <vector>
 #include <cstdint>
 #include <iostream>
 #include <list>
@@ -453,6 +454,79 @@ void bounded_compact_preserves_fifo_across_middle_cancels() {
   }
   CHECK(expect == 20);
 }
+
+/// @brief Directory order, shared price capacity, and rejection of a bad instrument list.
+void instrument_directory_separates_books_and_rejects_bad_lists() {
+  auto rejected = [](auto &&make) {
+    try {
+      make();
+    } catch (const std::invalid_argument &) {
+      return true;
+    }
+    return false;
+  };
+  CHECK(rejected([] { Matcher book({}, 1, {}); }));
+  CHECK(rejected([] { Matcher book({1, 1}, 1, {}); }));
+  std::vector<std::uint32_t> too_many(Matcher<>::max_instruments + 1);
+  for (std::uint32_t id = 0; id < too_many.size(); ++id)
+    too_many[id] = id + 1;
+  CHECK(rejected([&] { Matcher book(too_many, 1, {}); }));
+
+  Matcher capped({7, 2}, 1, {.active_prices = 1});
+  auto plan = capped.make_plan();
+  auto first = make_order(0, Side::Buy, 10, 1);
+  first.instrument = 2;
+  const auto only = execute(capped, plan, first);
+  auto other = make_order(0, Side::Sell, 11, 1);
+  other.instrument = 7;
+  capped.prepare(other, plan);
+  CHECK(plan.rejection == "active_price_capacity");
+  CHECK(capped.snapshot().size() == 1 && capped.snapshot()[0].order_id == only);
+
+  Matcher book({7, 2}, 1, {});
+  plan = book.make_plan();
+  auto bid2 = make_order(0, Side::Buy, 9, 1);
+  bid2.instrument = 2;
+  auto ask2 = make_order(0, Side::Sell, 11, 1);
+  ask2.instrument = 2;
+  auto bid7 = make_order(0, Side::Buy, 15, 1);
+  bid7.instrument = 7;
+  auto ask7 = make_order(0, Side::Sell, 20, 1);
+  ask7.instrument = 7;
+  const auto id_bid2 = execute(book, plan, bid2);
+  const auto id_ask2 = execute(book, plan, ask2);
+  const auto id_bid7 = execute(book, plan, bid7);
+  const auto id_ask7 = execute(book, plan, ask7);
+  const auto ordered = book.snapshot();
+  CHECK(ordered.size() == 4);
+  CHECK(ordered[0].order_id == id_bid2 && ordered[0].instrument == 2);
+  CHECK(ordered[1].order_id == id_ask2 && ordered[1].instrument == 2);
+  CHECK(ordered[2].order_id == id_bid7 && ordered[2].instrument == 7);
+  CHECK(ordered[3].order_id == id_ask7 && ordered[3].instrument == 7);
+
+  auto foreign = make_order(0, Side::Buy, 20, 1);
+  foreign.instrument = 4;
+  book.prepare(foreign, plan);
+  CHECK(plan.rejection == "unknown_instrument");
+
+  auto cross = make_order(0, Side::Buy, 20, 1);
+  cross.instrument = 2;
+  const auto taker = execute(book, plan, cross);
+  CHECK(plan.fills.size() == 1 && plan.fills[0].instrument == 2);
+  CHECK(plan.fills[0].maker.order_id == id_ask2);
+  CHECK(taker != id_ask7);
+  const auto left = book.snapshot();
+  CHECK(left.size() == 3);
+  CHECK(left[0].order_id == id_bid2 && left[1].order_id == id_bid7);
+  CHECK(left[2].order_id == id_ask7);
+
+  MatchCommand amend{.kind = CommandKind::Replace, .session = 0, .firm = firm,
+      .instrument = 7, .side = Side::Buy, .price = 9, .quantity = 1,
+      .order_id = id_bid2};
+  book.prepare(amend, plan);
+  CHECK(plan.rejection == "incompatible_order");
+  CHECK(book.snapshot()[0].order_id == id_bid2 && book.snapshot()[0].price == 9);
+}
 } // namespace
 
 /// @brief Executes the matcher† unit cases with failures reported to CTest.
@@ -469,6 +543,7 @@ int main() {
     crossing_rest_commits_without_allocation();
     side_ring_keeps_price_time_order();
     bounded_compact_preserves_fifo_across_middle_cancels();
+    instrument_directory_separates_books_and_rejects_bad_lists();
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "matcher_test: " << error.what() << '\n';
