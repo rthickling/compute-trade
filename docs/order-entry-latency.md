@@ -49,7 +49,7 @@ links occupy bytes 0–15, and the payload occupies bytes 16–63. The
 [actor allocation test](../tests/simplx_alignment_test.cpp) checks this placement
 using a real list on a Simplx actor.
 Cancels, interleaved prices and repricing can break FIFO locality even when
-new allocations have a regular stride. The arena mirror is updated on commit
+new allocations have a regular stride. The [arena] mirror is updated on commit
 and is not read by the sweep, so these list walks are unchanged.
 
 The same build measured `MatchCommand` at 40 bytes, `BookChange` at 48,
@@ -107,6 +107,7 @@ An instrumented build can record [backpressure] [observations] for peak outstand
 and market updates during RedZone runs. See the [telemetry setup](redzone.md#backpressure-observations).
 For timing runs, see the [benchmark guide](matcher-benchmark.md) and the RedZone [CPU placement] [instructions](redzone.md#launch-and-record).
 
+[arena]: glossary.md#arena
 [Order entry]: glossary.md#order-entry
 [RedZone]: glossary.md#redzone
 [BlueZone]: glossary.md#bluezone

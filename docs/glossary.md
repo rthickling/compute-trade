@@ -15,6 +15,15 @@ A [Simplx](#simplx) object that owns state and handles messages on its assigned 
 the [gateway](#gateway) handles incoming orders on the [matcher](#matcher) CPU.
 [`tredzone::Actor`](https://github.com/rthickling/simplx/blob/a4030196bb010c0e69797c2ad45d6bd3d44d8dde/include/trz/engine/actor.h#L91) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
 
+## Arena
+
+The matcher's pre-sized array of resting-order slots. It holds `live_orders_total + 1`
+slots, allocated when the matcher starts. Each slot stores the [exchange order ID](#exchange-order-id),
+[priority](#price-time-priority), remaining and executed quantity, [firm](#firm), and entry [session](#session).
+The extra slot is for an order that rests in the same commit that removes other orders.
+The [sweep](#sweep) still walks the price lists; commit copies each live order into its slot.
+[`OrderSlot`](../include/compute_trade/matcher.hpp#L220) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+
 ## Ask
 
 An order to sell, or its quoted price. The best ask is the lowest price at which a seller

@@ -125,7 +125,7 @@ struct MatchPlan {
 /// @tparam Allocator Allocator rebound for price levels†, order nodes and the live ID index.
 /// @details The caller sequences† and authorizes requests, reserves external output capacity,
 /// then commits the plan† while it still describes the same book† state. Commit keeps a
-/// pre-sized slot array and an open-addressed id table aligned with the live orders†.
+/// pre-sized arena† and an open-addressed id table aligned with the live orders†.
 /// Price-time† lookup and the sweep† still walk the ordered lists. The
 /// [exchange architecture](../../docs/architecture.md) describes the gateway† contract.
 /// @see [Order-entry† latency notes](../../docs/order-entry-latency.md) for layout and specialization findings.
@@ -215,7 +215,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   static constexpr std::uint32_t no_slot =
       std::numeric_limits<std::uint32_t>::max();
 
-  /// @brief Resting order† fields stored in the pre-sized arena.
+  /// @brief Resting order† fields stored in the pre-sized arena†.
   /// @details Price†, side and instrument† stay on the list node. The sweep† does not read this slot.
   struct OrderSlot {
     std::uint64_t order_id{};
@@ -230,7 +230,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   /// @brief Open-addressed id-table entry. Zero is empty and the all-ones id is a deleted tombstone.
   struct IdEntry {
     std::uint64_t order_id{};
-    std::uint32_t slot{no_slot}; ///< Index into the order arena.
+    std::uint32_t slot{no_slot}; ///< Index into the arena†.
     std::uint32_t level{no_slot}; ///< Reserved for the level directory. Unused while lists own price† identity.
   };
   static_assert(sizeof(IdEntry) == 16);

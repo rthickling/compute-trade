@@ -20,7 +20,7 @@ links occupies 64 bytes. The node requires only 8-byte alignment. Whether it
 fits within one cache line depends on the address returned by the allocator.
 Check actual node addresses when benchmarking the book.
 
-Commit also mirrors each resting order into a pre-sized arena of
+Commit also mirrors each resting order into a pre-sized [arena] of
 `live_orders_total + 1` slots and an open-addressed table from exchange Order ID
 to a slot. A removed id leaves a tombstone so a later probe can continue. The
 table is rebuilt when live entries and tombstones would fill more than half of
@@ -349,6 +349,7 @@ output shortage halts the run. See the
 [optional occupancy log](redzone.md#backpressure-observations) and
 [paced workload guide](workloads.md) for sizing evidence.
 
+[arena]: glossary.md#arena
 [gateway]: glossary.md#gateway
 [matcher]: glossary.md#matcher
 [actors]: glossary.md#actor
