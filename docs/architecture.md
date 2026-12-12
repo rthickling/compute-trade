@@ -4,6 +4,15 @@ The [README](../README.md) covers startup and the sample client. Source comments
 [app.cpp](../src/app.cpp), the [matcher] in [matcher.hpp](../include/compute_trade/matcher.hpp),
 the [order transport](../src/order_transport.cpp) and the worker [actors] in [workers.cpp](../src/workers.cpp).
 
+## Startup settings
+
+[main()](../src/main.cpp) fills [AppOptions](../include/compute_trade/app.hpp) from
+command-line arguments, keeping the member defaults for omitted options. It passes
+the settings by const reference to [run_app()](../src/app.cpp). The `config` member
+holds the path supplied with `--config`. At startup, [load_config()](../src/app_config.hpp)
+reads the exchange settings and limits from that file, while `choose_cores()` resolves
+the requested CPU assignments. A CPU value of `-1` requests automatic selection.
+
 ## [Order entry] and ownership
 
 An [Optiq] [session] is identified by the [Logical Access ID] and [OE Partition ID]

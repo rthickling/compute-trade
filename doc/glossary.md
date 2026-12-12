@@ -329,6 +329,14 @@ explicit cancel releases it. A disconnect uses it to retain the cancellation for
 client.
 [`MatchPlan::needs_reservation`](../include/compute_trade/matcher.hpp#L118) · [Disconnect and replay](../docs/architecture.md#disconnect-and-replay)
 
+## Acceptance control
+
+A local Unix domain socket that lets tests inspect the exchange and force conditions
+such as [backpressure](#backpressure) while orders still arrive over TCP. The test driver
+supplies the socket path with `--acceptance-control`. Leaving the path empty disables
+the interface. RedZone runs reject a non-empty path.
+[Control protocol](../tests/acceptance/README.md#test-controls) · [Test driver](../tests/acceptance/driver.py)
+
 ## Observation
 
 A measurement or diagnostic record of what the running exchange actually did. The startup

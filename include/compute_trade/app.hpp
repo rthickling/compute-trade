@@ -9,11 +9,11 @@
 
 namespace compute_trade {
 
-/// @brief Startup settings for the listeners†, CPU placement† and optional observation†.
+/// @brief Startup settings that main() passes to run_app(). config holds the JSON path only.
 /// @see The [run guide](../../README.md#run) and [RedZone† guide](../../docs/redzone.md).
 struct AppOptions {
   std::string config; ///< Path to the required exchange JSON configuration.
-  std::string control_path; ///< Optional acceptance-only Unix socket path.
+  std::string control_path; ///< Unix socket path for acceptance tests. Empty disables test controls and diagnostics.
   std::string bind_address{"127.0.0.1"}; ///< Numeric IPv4 address shared by both listeners†.
   std::string ingress_interface{"lo"}; ///< Single RX queue†. Loopback† uses software timestamps.
   std::uint16_t port{9000}; ///< Order-entry† port. Zero requests an ephemeral port†.
