@@ -1,6 +1,6 @@
 ## @file
-# @brief Market data oracle used by live acceptance and paced workload runs.
-"""Reconstruct a Level 3 book from deltas and stop on stream loss."""
+# @brief Market data† oracle used by live acceptance and paced workload runs.
+"""Reconstruct a Level 3† book† from deltas and stop on stream loss."""
 
 ORDER_FIELDS = ("instrument", "order_id", "side", "price", "remaining", "priority")
 
@@ -10,7 +10,7 @@ def visible_order(message):
     return {field: message[field] for field in ORDER_FIELDS}
 
 
-## @brief Sorts displayed orders by instrument, side, best price and FIFO priority.
+## @brief Sorts displayed orders by instrument†, side, best price and FIFO† priority.
 def ordered_book(orders):
     return sorted(
         orders,
@@ -23,14 +23,14 @@ def ordered_book(orders):
     )
 
 
-## @brief Reports an event that makes the subscriber's reconstructed book unusable.
+## @brief Reports an event that makes the subscriber's† reconstructed book† unusable.
 class InvalidMarketData(ValueError):
     pass
 
 
-## @brief Holds one fresh stream's live order map and permanently invalidates it on bad input.
+## @brief Holds one fresh stream's live order† map and permanently invalidates it on bad input.
 class Level3View:
-    ## @brief Creates an empty book expecting its first market update at sequence one.
+    ## @brief Creates an empty book† expecting its first market update at sequence one.
     def __init__(self):
         self.valid = True
         self.next_sequence = 1
@@ -43,7 +43,7 @@ class Level3View:
             raise InvalidMarketData("book is invalid after a market-data gap")
         return ordered_book(order.copy() for order in self._orders.values())
 
-    ## @brief Requires the exact next market sequence and invalidates the view when applying the delta fails.
+    ## @brief Requires the exact next market sequence† and invalidates the view when applying the delta fails.
     def apply(self, update):
         if not self.valid:
             raise InvalidMarketData("start a new book after a market-data gap")

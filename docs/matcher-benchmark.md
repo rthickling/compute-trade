@@ -1,6 +1,6 @@
-# Matcher benchmarks
+# [Matcher] benchmarks
 
-See [order-entry latency notes](order-entry-latency.md#measurements-to-run) for
+See the [order-entry] [latency notes](order-entry-latency.md#measurements-to-run) for
 the questions these measurements can help answer.
 
 ## In-process allocator benchmark
@@ -16,31 +16,31 @@ python3 tools/run_matcher_bench.py --executable build/release/bin/ct_matcher_ben
 python3 tests/acceptance/evidence.py matcher --runs matcher-exploration.json
 ```
 
-The CPU number is an example. Check the current shell affinity with
+The CPU number is an example. Check the current shell [affinity] with
 `taskset -pc $$`. Run the same command with `--phase confirmation` and a
 different report path for a fresh run after choosing the comparison. Add
 `--figure matcher.svg` to generate the spread and paired differences if
 Matplotlib is available. To regenerate the figure from a saved JSON or gzip
 JSON report, use `python3 tools/run_matcher_bench.py --plot-report matcher-exploration.json --figure matcher.svg`.
-Larger runs store every fill in the JSON evidence.
+Larger runs store every [fill] in the JSON evidence.
 
 The [runner](../tools/run_matcher_bench.py) starts each trial in its own
 process on the selected CPU and alternates the allocator order. Each
 pair identifies the executable by SHA-256 and the workload by a digest
 of its prefill and command pattern.
 
-Every starting order is a one-unit sell at one price. A sweep executes against
-the oldest makers and the same number of one-unit sell orders restores the
-level. Each timed run rotates through the entire starting FIFO at least once.
+Every starting order is a one-unit sell at one price. A [sweep] executes against
+the oldest [makers] and the same number of one-unit sell orders restores the
+level. Each timed run rotates through the entire starting [FIFO] at least once.
 Use `--fills 4` for a separate fixed-footprint run that changes the work per
-sweep. The maximum accepted working-set value is 1,048,576 live orders. The
+sweep. The maximum accepted working-set value is 1,048,576 [live orders]. The
 case value counts bytes in the live order records and excludes links, index
 storage, and allocator metadata. Treat it as the approximate scale of the
 live record working set.
 
 The default `match` mode measures one sweep plus restoration, including
 copying the ordered fills. Prefill and warm-up are outside the timed region.
-TCP, SBE, publication, replay and statistics are outside this experiment.
+TCP, [SBE], publication, [replay] and statistics are outside this experiment.
 Raw samples are whole-batch times in nanoseconds. Divide by
 `sweeps_per_sample` for time per sweep and restoration. Timer overhead is
 recorded separately. The [benchmark implementation](../src/matcher_bench.cpp)
@@ -65,8 +65,8 @@ python3 tests/acceptance/evidence.py matcher --runs matcher-recycle.json
 ```
 
 `prepare` measures live-node traversal, lookup and prospective fill copying
-without book mutation. Each preparation visits one price with exactly
-`--fills` makers. The size sweep also changes the number of instruments
+without [book] mutation. Each preparation visits one price with exactly
+`--fills` makers. The size sweep also changes the number of [instruments]
 and indexed prices.
 
 `recycle` measures allocation and recycling in the production list node type.
@@ -76,19 +76,19 @@ The controls help locate which effects warrant a targeted experiment. Their
 layouts and timed work differ from `match`, so subtracting the control timings
 from the matcher totals would mix different work and cache histories.
 
-## RedZone sweep scenario
+## [RedZone] sweep scenario
 
 Use [sweep-churn](../config/scenarios/sweep-churn.json) to compare end-to-end
-order-entry latency on a pinned RedZone exchange. Three maker sessions seed
-144 one-unit asks at 100 and 48 at 101. A fourth session sends buy orders
-limited to 100, so the number of fills changes while the crossing price
+order-entry latency on a pinned RedZone exchange. Three maker [sessions] seed
+144 one-unit [asks] at 100 and 48 at 101. A fourth session sends buy orders
+limited to 100, so the number of fills changes while the [crossing] price
 stays fixed.
 
 Start a fresh Release exchange with `just redzone-exchange` using the local
 config and default ports. Run the benchmark in another terminal. The
 [runner](../tools/sweep_scenario.py) opens the market subscription and uses
-the exchange placement file to keep the client off the matcher and publisher
-physical cores. See [RedZone launch and placement](redzone.md#launch-and-record)
+the exchange [placement] file to keep the client off the matcher and [publisher]
+[physical cores]. See [RedZone launch and placement](redzone.md#launch-and-record)
 to check the running exchange.
 
 ```sh
@@ -104,7 +104,7 @@ original maker session. Start a fresh exchange for every case. Compare
 builds at the same core placement, mode, fill count, and sample count. For
 custom ports, see `python3 tools/sweep_scenario.py --help`.
 
-The report records placement, p50 and p99 send-to-ack and send-to-last-fill
+The report records placement, p50 and p99 send-to-[ack] and send-to-last-fill
 latency in nanoseconds, and evidence that the work matched. The timings
 cover the client and exchange round trip, including TCP and reply decoding.
 They exclude the churn, replenishment, and checks of maker fills and market
@@ -113,3 +113,24 @@ work. Compare `maker_order_sha256` and `final_book` between runs of the same
 case before comparing latency. The report captures the book at the end of
 measurement, before the runner cancels its remaining orders and drains those
 removals.
+
+[Matcher]: ../doc/glossary.md#matcher
+[order-entry]: ../doc/glossary.md#order-entry
+[affinity]: ../doc/glossary.md#cpu-affinity
+[fill]: ../doc/glossary.md#fill
+[sweep]: ../doc/glossary.md#sweep
+[makers]: ../doc/glossary.md#maker
+[FIFO]: ../doc/glossary.md#fifo
+[live orders]: ../doc/glossary.md#resting-order
+[SBE]: ../doc/glossary.md#sbe
+[replay]: ../doc/glossary.md#replay
+[book]: ../doc/glossary.md#book
+[instruments]: ../doc/glossary.md#instrument
+[RedZone]: ../doc/glossary.md#redzone
+[sessions]: ../doc/glossary.md#session
+[asks]: ../doc/glossary.md#ask
+[crossing]: ../doc/glossary.md#crossing
+[placement]: ../doc/glossary.md#cpu-placement
+[publisher]: ../doc/glossary.md#publisher
+[physical cores]: ../doc/glossary.md#physical-core
+[ack]: ../doc/glossary.md#ack

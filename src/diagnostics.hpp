@@ -12,7 +12,7 @@
 
 namespace compute_trade {
 
-/// @brief Bounded, mutex-protected history for acceptance observations from multiple workers.
+/// @brief Bounded, mutex-protected history for acceptance observations† from multiple workers.
 /// @see The [control protocol](../tests/acceptance/README.md#test-controls).
 class Diagnostics {
   const bool enabled_;
@@ -28,7 +28,7 @@ public:
   /// @return Whether callers should collect diagnostic fields and record events.
   bool enabled() const { return enabled_; }
 
-  /// @brief Assigns a global event index and retains a new observation.
+  /// @brief Assigns a global event index and retains a new observation†.
   /// @details Disabled diagnostics return immediately. At capacity the oldest row is dropped.
   void record(std::string_view event, Json row) {
     if (!enabled_)

@@ -1,47 +1,47 @@
-# Order entry and matching latency
+# [Order entry] and matching latency
 
 This note records the findings from the order-entry review and the experiments
 they suggest. The size and instruction findings came from source inspection and
-GCC 16 x86-64 probes. They give hypotheses for RedZone timing runs.
+GCC 16 x86-64 probes. They give hypotheses for [RedZone] timing runs.
 
 ## Where latency can accumulate
 
-BlueZone selects complete frames and sends them in Simplx Events. The
-gateway decodes, plans, reserves output, commits and flushes each request
+[BlueZone] selects complete [frames] and sends them in [Simplx] [Events]. The
+[gateway] decodes, plans, reserves output, commits and flushes each request
 before decoding the next. Measure the time between dispatch and handling
-as well as the work on the matcher. Several frames can share a Simplx
+as well as the work on the [matcher]. Several frames can share a Simplx
 transfer, and the first output can wait for the rest of the turn.
-`book_in_time` and `trade_time` are samples from the BlueZone clock feed, so use
+[`book_in_time`](../doc/glossary.md#book-in-time) and [`trade_time`](../doc/glossary.md#trade-time) are samples from the BlueZone clock feed, so use
 separate elapsed-time measurements for matcher work.
 [Gateway flow](../src/app.cpp) · [Exchange architecture](architecture.md#sequencing-publication-and-memory)
 
-## Resting orders and allocation
+## [Resting orders] and allocation
 
-The book is a map of price levels with a list of orders at each level. A sweep
-does one initial tree lookup, then walks crossing levels and their FIFOs.
+The [book] is a map of [price levels] with a list of orders at each level. A [sweep]
+does one initial tree lookup, then walks [crossing] levels and their [FIFOs].
 `commit()` looks up affected orders by ID again. A resting order's `priority`
-is the token for its FIFO position. Repricing or increasing leaves assigns a
-fresh token. At startup each distinct Optiq firm name gets one 16-bit `FirmID`
-shared across its authorised sessions. The gateway obtains this ID in the same
-lookup that checks the session's allowlist. Private fills and disconnect notices
+is the token for its FIFO position. Repricing or increasing [leaves] assigns a
+fresh token. At startup each distinct [Optiq] [firm] name gets one 16-bit `FirmID`
+shared across its authorised [sessions]. The gateway obtains this ID in the same
+lookup that checks the session's allowlist. Private [fills] and [disconnect notices]
 recover the eight wire bytes by indexing the startup firm table.
 `session` is the 8-bit index of the original entry session, which receives fills and determines
 which disconnect removes the order. An authorised session can amend another
 session's order for the same firm.
 [BookOrder and matcher](../include/compute_trade/matcher.hpp)
 
-The live book already uses Simplx's Actor allocator for the price map, order
+The live book already uses Simplx's [Actor] allocator for the price map, order
 lists, and ID index. A newly resting order allocates a list node and an ID node,
 plus a map node when it opens a price. The allocator replenishes its free lists
-on demand. The plan vectors, replay history and socket storage are allocated up front.
-Ingress, private replies and market updates use the Simplx Event allocator.
+on demand. The [plan] vectors, [replay] history and socket storage are allocated up front.
+[Ingress], [private replies] and market updates use the Simplx Event allocator.
 The [page probe](redzone.md#fresh-event-pages-during-a-stalled-notice-burst)
 measures fresh backing allocations during a burst.
 [Gateway setup](../src/app.cpp) · [Publication](../src/workers.cpp)
 
 On the GCC 16 x86-64 release build, `BookOrder` occupies 48 bytes. Its five
-64-bit fields occupy the first 40 bytes, followed by instrument, firm ID, side
-and session index. The libstdc++ list links add 16 bytes. Simplx allocates the
+64-bit fields occupy the first 40 bytes, followed by [instrument], firm ID, side
+and [session index]. The libstdc++ list links add 16 bytes. Simplx allocates the
 resulting node from its 64-byte class, down from 128 bytes. A fresh 4 KiB page
 supplies 63 such slots. Simplx keeps its page link at the front and carves
 slots from the aligned end. The node starts at cache-line offset 0, its FIFO
@@ -57,10 +57,10 @@ The same build measured `MatchCommand` at 40 bytes, `BookChange` at 48,
 A preallocated vector of `alignas(64)` slots could fit each order record on one
 cache line. A shared vector with a free-slot list and FIFO links stored as
 indices would let cancellations unlink an order without shifting records.
-Keep the exchange ID index and space for one staged insertion. The standard
+Keep the [exchange ID] index and space for one staged insertion. The standard
 allocator can provide the required alignment at startup. The Actor allocator aligns
 slots of 64 bytes and larger on this target. FIFO links still need to be read,
-and churn can scatter successive makers across the vector. Measure the whole sweep as well as the record density.
+and churn can scatter successive [makers] across the vector. Measure the whole sweep as well as the record density.
 
 ## Compile-time specialization
 
@@ -85,7 +85,7 @@ and churn can scatter successive makers across the vector. Measure the whole swe
   `BookChange` from 64 to 56 bytes. The commit loop could exploit the prefix of complete
   maker removals followed by at most one partial maker and any incoming-order
   change. Preserve publication order and stage allocations before mutating
-  makers. The resting book already holds only limit orders and has no
+  makers. The resting book already holds only [limit orders] and has no
   order-type field.
 
 ## Measurements to run
@@ -93,15 +93,51 @@ and churn can scatter successive makers across the vector. Measure the whole swe
 Use the [sweep-churn runner](../tools/sweep_scenario.py) to compare the list and
 aligned-vector versions on the same pinned RedZone cores. Compare clean and churned
 queues with one and 16 fills. Check the ordered fills and final book before
-comparing client p50 and p99 send-to-ack and send-to-last-fill latency.
+comparing client p50 and p99 send-to-[ack] and send-to-last-fill latency.
 
 For `Side`, add sweeps spanning several prices and exercise both sides. For
 `MatchKind`, time a representative mix of New, Cancel, and Replace separately
-by operation. The current scenario times taker New orders and keeps churn
+by operation. The current scenario times [taker] New orders and keeps churn
 outside the timed interval. For attribution, measure preparation and commit
 separately and collect scoped branch and instruction-cache counters where
 available. The existing acceptance controls are disabled in RedZone, so use
 separate measurements for matcher timings. Compare one change at a time.
-An instrumented build can record [backpressure observations](redzone.md#backpressure-observations)
-for peak outstanding replies and market updates during RedZone runs.
-[Benchmark guide](matcher-benchmark.md) · [RedZone placement](redzone.md#launch-and-record)
+An instrumented build can record [backpressure] [observations] for peak outstanding replies
+and market updates during RedZone runs. See the [telemetry setup](redzone.md#backpressure-observations).
+For timing runs, see the [benchmark guide](matcher-benchmark.md) and the RedZone [CPU placement] [instructions](redzone.md#launch-and-record).
+
+[Order entry]: ../doc/glossary.md#order-entry
+[RedZone]: ../doc/glossary.md#redzone
+[BlueZone]: ../doc/glossary.md#bluezone
+[frames]: ../doc/glossary.md#frame
+[Simplx]: ../doc/glossary.md#simplx
+[Events]: ../doc/glossary.md#event
+[gateway]: ../doc/glossary.md#gateway
+[matcher]: ../doc/glossary.md#matcher
+[Resting orders]: ../doc/glossary.md#resting-order
+[book]: ../doc/glossary.md#book
+[price levels]: ../doc/glossary.md#price-level
+[sweep]: ../doc/glossary.md#sweep
+[crossing]: ../doc/glossary.md#crossing
+[FIFOs]: ../doc/glossary.md#fifo
+[leaves]: ../doc/glossary.md#leaves
+[Optiq]: ../doc/glossary.md#optiq
+[firm]: ../doc/glossary.md#firm
+[sessions]: ../doc/glossary.md#session
+[fills]: ../doc/glossary.md#fill
+[disconnect notices]: ../doc/glossary.md#disconnect-notice
+[Actor]: ../doc/glossary.md#actor
+[plan]: ../doc/glossary.md#match-plan
+[replay]: ../doc/glossary.md#replay
+[Ingress]: ../doc/glossary.md#ingress
+[private replies]: ../doc/glossary.md#private-reply
+[instrument]: ../doc/glossary.md#instrument
+[session index]: ../doc/glossary.md#session-index
+[exchange ID]: ../doc/glossary.md#exchange-order-id
+[makers]: ../doc/glossary.md#maker
+[limit orders]: ../doc/glossary.md#limit-order
+[ack]: ../doc/glossary.md#ack
+[taker]: ../doc/glossary.md#taker
+[backpressure]: ../doc/glossary.md#backpressure
+[observations]: ../doc/glossary.md#observation
+[CPU placement]: ../doc/glossary.md#cpu-placement

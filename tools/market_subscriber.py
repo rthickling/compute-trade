@@ -1,6 +1,6 @@
 ## @file
-# @brief CLI client for the [market data schema](../schema/market-data.xml).
-"""Subscribe to a new Compute Trade Level 3 stream and rebuild its order book."""
+# @brief CLI client for the [market data† schema](../schema/market-data.xml).
+"""Subscribe to a new Compute Trade Level 3† stream and rebuild its order book†."""
 
 import argparse
 import json
@@ -12,9 +12,9 @@ import sys
 FIELDS = ("instrument", "order_id", "side", "price", "remaining", "priority")
 
 
-## @brief Maintains live orders keyed by exchange ID for one contiguous market stream.
+## @brief Maintains live orders† keyed by exchange ID† for one contiguous market stream.
 class Level3:
-    ## @brief Starts at the empty-book sequence advertised by Ready.
+    ## @brief Starts at the empty-book† sequence advertised by Ready.
     def __init__(self):
         self.orders = {}
         self.sequence = 0
@@ -45,7 +45,7 @@ class Level3:
             raise ValueError(f"invalid {action!r} update for order {order_id}")
         self.sequence = sequence
 
-    ## @brief Returns the displayed book sorted by instrument, side, best price and FIFO priority.
+    ## @brief Returns the displayed book† sorted by instrument†, side, best price and FIFO† priority.
     def snapshot(self):
         return sorted(self.orders.values(),
                       key=lambda row: (row["instrument"], row["side"],
@@ -66,7 +66,7 @@ UPDATE = struct.Struct("<QQBIQBqQQ")
 SUBSCRIBE = HEADER.pack(10, 0, 1, 2, 1)
 
 
-## @brief Validates one schema 2 frame and decodes Ready or the fields of a BookUpdate.
+## @brief Validates one schema 2 frame† and decodes Ready or the fields of a BookUpdate.
 def read_record(stream):
     size, block, template, schema, version = HEADER.unpack(read_exact(stream, HEADER.size))
     if (schema, version) != (2, 1) or size != HEADER.size + block:

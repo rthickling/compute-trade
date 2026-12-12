@@ -1,5 +1,5 @@
 /// @file
-/// @brief Regression test for encoding into reused Optiq reply buffers.
+/// @brief Regression test for encoding into reused Optiq† reply buffers.
 
 #include "compute_trade/optiq.hpp"
 

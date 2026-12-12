@@ -1,6 +1,6 @@
 ## @file
 # @brief Client fixtures for the [acceptance suite](README.md).
-"""Process, TCP session, subscriber, and test control clients."""
+"""Process, TCP session†, subscriber†, and test control clients."""
 
 import json
 import select
@@ -67,7 +67,7 @@ def read_exact(connection, count):
     return bytes(received)
 
 
-## @brief Reads the declared frame, allowing a test to supply header bytes already consumed.
+## @brief Reads the declared frame†, allowing a test to supply header bytes already consumed.
 def read_frame(connection, prefix=b""):
     if len(prefix) > wire.HEADER.size:
         raise ValueError("frame prefix exceeds header length")
@@ -85,9 +85,9 @@ def check_fields(actual, expected):
             raise AssertionError(f"expected {name}={value!r}, got {actual!r}")
 
 
-## @brief Tracks one test client socket, inbound request sequence and private replay.
+## @brief Tracks one test client socket, inbound request sequence and private replay†.
 class Session:
-    ## @brief Initializes a connected socket before Logon and creates an unsolicited fill buffer.
+    ## @brief Initializes a connected socket before Logon† and creates an unsolicited fill† buffer.
     def __init__(self, sock):
         self.socket = sock
         self.next_request_sequence = 1
@@ -112,7 +112,7 @@ class Session:
     def send(self, data):
         self.socket.sendall(data)
 
-    ## @brief Reads and independently decodes one private frame, optionally after a partial read.
+    ## @brief Reads and independently decodes one private frame†, optionally after a partial read.
     def read(self, prefix=b""):
         return extensions.decode(read_frame(self.socket, prefix))
 
@@ -133,7 +133,7 @@ class Session:
             detail = self.socket.recv(24, socket.MSG_PEEK)
             raise AssertionError(f"expected an idle connection, got bytes or EOF {detail!r}")
 
-    ## @brief Reads Logon Ack once and raises the next outbound request sequence to the server watermark plus one.
+    ## @brief Reads Logon Ack once and raises the next outbound request sequence to the server watermark† plus one.
     def accept_logon(self):
         if self.logon_ack is None:
             self.logon_ack = self.expect(wire.LOGON_ACK)
@@ -144,7 +144,7 @@ class Session:
             )
         return self.logon_ack
 
-    ## @brief Collects a bounded private replay until ReplayComplete and keeps the transcript for assertions.
+    ## @brief Collects a bounded private replay† until ReplayComplete and keeps the transcript for assertions.
     def finish_logon(self):
         self.accept_logon()
         if self.replay is None:
@@ -163,7 +163,7 @@ class Session:
             raise AssertionError("replay did not finish within the acceptance safety bound")
         return self.replay
 
-    ## @brief Sends a private sequence confirmation through the supplied frontier.
+    ## @brief Sends a private sequence† confirmation through the supplied frontier.
     def confirm(self, sequence):
         self.send(extensions.encode(extensions.CONFIRM, sequence=sequence))
 
@@ -177,16 +177,16 @@ class Session:
     def encode_new_order(self, cid, instrument, side, price, quantity, *, firm="FIRM1"):
         return self._request(wire.new_order, cid, firm, instrument, side, price, quantity)
 
-    ## @brief Sends a NewOrder with the fixture's next inbound sequence.
+    ## @brief Sends a NewOrder with the fixture's next inbound sequence†.
     def new_order(self, cid, instrument, side, price, quantity, *, firm="FIRM1"):
         self.send(self.encode_new_order(cid, instrument, side, price, quantity, firm=firm))
 
-    ## @brief Sends a CancelRequest with an exchange ID, an original ID or both for precedence checks.
+    ## @brief Sends a CancelRequest with an exchange ID†, an original ID or both for precedence checks.
     def cancel(self, cid, order_id, *, instrument=1, side=wire.SELL, firm="FIRM1", original_id=None):
         self.send(self._request(wire.cancel, cid, firm, instrument, side, order_id,
                                 original_client_order_id=original_id))
 
-    ## @brief Sends a CancelReplace whose quantity describes the new total.
+    ## @brief Sends a CancelReplace† whose quantity describes the new total.
     def replace(self, cid, order_id, price, quantity, *, instrument=1, side=wire.SELL,
                 firm="FIRM1", original_id=None, order_type=None):
         options = {"original_client_order_id": original_id}
@@ -195,7 +195,7 @@ class Session:
         self.send(self._request(wire.replace, cid, firm, instrument, side, order_id, price, quantity,
                                 **options))
 
-    ## @brief Reads the next correlated order response while retaining preceding unsolicited fills.
+    ## @brief Reads the next correlated order response while retaining preceding unsolicited fills†.
     def reply(self, cid):
         for _ in range(4096):
             message = self.read()
@@ -211,9 +211,9 @@ class Session:
         raise AssertionError(f"reply for client order {cid} was not found")
 
 
-## @brief Client for the independent binary market data fixture.
+## @brief Client for the independent binary market data† fixture.
 class Subscriber:
-    ## @brief Subscribes to the market port and verifies that the publisher starts at sequence zero.
+    ## @brief Subscribes to the market port and verifies that the publisher† starts at sequence zero.
     def __init__(self, sock):
         self.socket = sock
         try:
@@ -261,13 +261,13 @@ class Exchange:
         self.failure_fields = fields
         self.signal_before_failure = on_sigterm
 
-    ## @brief Opens a timed raw TCP connection to the order-entry endpoint.
+    ## @brief Opens a timed raw TCP connection to the order-entry† endpoint.
     def raw_connection(self):
         sock = socket.create_connection((HOST, int(self.ports["port"])), timeout=TIMEOUT)
         self.connections.append(sock)
         return sock
 
-    ## @brief Sends Logon for a configured identity, optionally leaving recovery in progress.
+    ## @brief Sends Logon† for a configured identity, optionally leaving recovery in progress.
     def connect(self, access=1, partition=1, last_processed=0, wait=True):
         session = Session(self.raw_connection())
         session.send(wire.logon(access, partition, last_processed))
@@ -275,7 +275,7 @@ class Exchange:
             session.finish_logon()
         return session
 
-    ## @brief Opens and tracks a market subscriber for the fixture.
+    ## @brief Opens and tracks a market subscriber† for the fixture.
     def subscribe(self):
         sock = socket.create_connection((HOST, int(self.ports["market_port"])), timeout=TIMEOUT)
         subscriber = Subscriber(sock)
@@ -300,7 +300,7 @@ class Exchange:
         check_fields(result, fields)
         return result
 
-    ## @brief Reads an exchange-owned snapshot of live orders and capacity gauges.
+    ## @brief Reads an exchange-owned snapshot of live orders† and capacity gauges.
     def snapshot(self):
         return self.control("snapshot")
 

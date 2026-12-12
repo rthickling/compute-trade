@@ -1,5 +1,5 @@
 ## @file
-# @brief Live cases for socket framing, output backpressure and worker responsibility.
+# @brief Live cases for socket framing, output backpressure† and worker responsibility.
 """Transport, admission, and observable order-path cases."""
 
 import itertools
@@ -24,14 +24,14 @@ def completed(exchange, cid, session=SESSION):
     return exchange.wait_for("command_complete", client_order_id=cid, **session)
 
 
-## @brief Requires a correlated Reject and returns its fields.
+## @brief Requires a correlated Reject† and returns its fields.
 def rejects(session, cid):
     message = session.reply(cid)
     assert message.template_id == wire.REJECT, message
     return message
 
 
-## @brief Requires a correlated Ack and checks the exchange Order ID.
+## @brief Requires a correlated Ack† and checks the exchange Order ID†.
 def acks(session, cid):
     message = session.reply(cid)
     assert message.template_id == wire.ACK, message
@@ -39,7 +39,7 @@ def acks(session, cid):
     return message
 
 
-## @brief Splits one request over writes and coalesces following frames to check stream framing.
+## @brief Splits one request over writes and coalesces following frames† to check stream framing.
 def case_fragmented_and_coalesced(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -65,7 +65,7 @@ def case_fragmented_and_coalesced(exchange):
     assert {row["remaining"] for row in exchange.snapshot()["orders"]} == {2, 3}
 
 
-## @brief Sends an invalid frame on one socket and verifies another connection still works.
+## @brief Sends an invalid frame† on one socket and verifies another connection still works.
 def case_invalid_framing_is_connection_local(exchange):
     exchange.subscribe()
     good = exchange.connect()
@@ -80,7 +80,7 @@ def case_invalid_framing_is_connection_local(exchange):
     acks(good, 104)
 
 
-## @brief Verifies that a valid frame reaches the matcher before a malformed header queued behind it.
+## @brief Verifies that a valid frame† reaches the matcher† before a malformed header queued behind it.
 def case_malformed_suffix_follows_complete_frame(exchange):
     market = exchange.subscribe()
     client = exchange.connect()
@@ -94,7 +94,7 @@ def case_malformed_suffix_follows_complete_frame(exchange):
     assert added["order_id"] == removed["order_id"]
 
 
-## @brief A clean EOF must follow all complete frames, even across dispatch turns.
+## @brief A clean EOF must follow all complete frames†, even across dispatch turns.
 def case_eof_after_burst(exchange):
     market = exchange.subscribe()
     client = exchange.connect()
@@ -110,7 +110,7 @@ def case_eof_after_burst(exchange):
     assert exchange.snapshot()["orders"] == []
 
 
-## @brief Confirms that sending an application frame before Logon closes the connection.
+## @brief Confirms that sending an application frame† before Logon† closes the connection.
 def case_logon_required(exchange):
     with exchange.raw_connection() as socket_without_logon:
         socket_without_logon.sendall(wire.new_order(105, "FIRM1", 1, wire.BUY, 100, 1))
@@ -124,9 +124,9 @@ def case_logon_required(exchange):
     assert exchange.snapshot()["orders"] == []
 
 
-## @brief Uses a one-entry replay ring and a byte gate to force partial writes and history reuse.
+## @brief Uses a one-entry replay† ring and a byte gate to force partial writes and history reuse.
 def case_partial_output_retry(exchange):
-    """Pending TCP bytes survive reuse of their ordinary replay slot."""
+    """Pending TCP bytes survive reuse of their ordinary replay† slot."""
     exchange.subscribe()
     client = exchange.connect()
     exchange.control("gate", name="private_send_bytes", value=5, **SESSION)
@@ -152,7 +152,7 @@ def case_partial_output_retry(exchange):
     client.expect_quiet()
 
 
-## @brief Drops a connection mid-Ack and checks reconnect replays the entire original reply before the notice.
+## @brief Drops a connection mid-Ack† and checks reconnect replays the entire original reply before the notice.
 def case_partial_ack_disconnect_replays_full_frame(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -182,7 +182,7 @@ def case_partial_ack_disconnect_replays_full_frame(exchange):
     assert acks(returning, 109).fields["sequence"] == notice.fields["sequence"] + 1
 
 
-## @brief Hold an Ack inside a real TCP frame and signal the exchange after the feed has caught up.
+## @brief Hold an Ack† inside a real TCP frame† and signal the exchange after the feed has caught up.
 def case_sigterm_with_partial_private_reply(exchange):
     market = exchange.subscribe()
     client = exchange.connect()
@@ -197,7 +197,7 @@ def case_sigterm_with_partial_private_reply(exchange):
                             "last_committed=1 last_published=1 market_sent=1", on_sigterm=True)
 
 
-## @brief Stop inside the second feed frame. Both private Acks and the first update reach TCP in full.
+## @brief Stop inside the second feed frame†. Both private Acks and the first update reach TCP in full.
 def case_sigterm_with_partial_market_update(exchange):
     market = exchange.subscribe()
     client = exchange.connect()
@@ -228,7 +228,7 @@ def case_sigterm_after_partial_writes_complete(exchange):
     check_fields(market.read(prefix=market_prefix), {"sequence": 1, "order_id": ack.fields["order_id"]})
 
 
-## @brief A pending Ack occupies its credit until the final byte is written.
+## @brief A pending Ack† occupies its credit† until the final byte is written.
 def case_reply_capacity_halts(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -241,7 +241,7 @@ def case_reply_capacity_halts(exchange):
                             "last_committed=1 last_published=1")
 
 
-## @brief Even an empty one-slot destination cannot accommodate an Ack plus a Fill.
+## @brief Even an empty one-slot destination cannot accommodate an Ack† plus a Fill†.
 def case_sweep_reply_capacity(exchange):
     market = exchange.subscribe()
     seller, buyer = exchange.connect(), exchange.connect(access=2)
@@ -253,7 +253,7 @@ def case_sweep_reply_capacity(exchange):
                             "last_committed=1 last_published=1")
 
 
-## @brief A coalesced batch larger than the ingress allowance fails before dispatch.
+## @brief A coalesced batch larger than the ingress† allowance fails before dispatch.
 def case_ingress_capacity(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -261,7 +261,7 @@ def case_ingress_capacity(exchange):
     exchange.expect_failure("capacity exceeded stage=ingress", "required=2 available=1")
 
 
-## @brief A legal logon fits the observation window, but the first order exceeds it.
+## @brief A legal logon† fits the packet observation† window, but the first order exceeds it.
 def case_ingress_byte_window(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -270,8 +270,8 @@ def case_ingress_byte_window(exchange):
 
 
 ## @brief Cross page and chunk boundaries with an exact-fit self-match.
-# A single slot of replay history is overwritten at each Fill. Every prior
-# reply must survive in its own Event bytes with the correct sequence.
+# A single slot of replay† history is overwritten at each Fill†. Every prior
+# reply must survive in its own Event† bytes with the correct sequence.
 def case_chunked_sweep(exchange):
     market = exchange.subscribe()
     client = exchange.connect()
@@ -312,7 +312,7 @@ def case_discard_staged_events(exchange):
             pass
 
 
-## @brief Commit an order whose market Event Simplx returns to the gateway.
+## @brief Commit an order whose market Event† Simplx† returns to the gateway†.
 def case_undelivered_market_event_halts(exchange):
     market = exchange.subscribe()
     client = exchange.connect()
@@ -341,7 +341,7 @@ def case_market_lost_after_commit(exchange):
                             "last_committed=1 last_published=1 market_sent=0")
 
 
-## @brief Checks per-session and global limits and reuse after a live order is removed.
+## @brief Checks per-session† and global limits and reuse after a live order† is removed.
 def case_live_order_capacity(exchange):
     exchange.subscribe()
     first = exchange.connect()
@@ -372,7 +372,7 @@ def case_live_order_capacity(exchange):
     acks(third, 125)
 
 
-## @brief Fills the price level budget and checks existing levels remain usable.
+## @brief Fills the price level† budget and checks existing levels remain usable.
 def case_price_capacity(exchange):
     exchange.subscribe()
     client = exchange.connect()
@@ -391,7 +391,7 @@ def case_price_capacity(exchange):
     acks(client, 133)
 
 
-## @brief Exceeds the fill limit and verifies no maker changes or partial fills escape.
+## @brief Exceeds the fill† limit and verifies no maker† changes or partial fills† escape.
 def case_sweep_capacity_is_atomic(exchange):
     exchange.subscribe()
     seller, buyer = exchange.connect(), exchange.connect(access=2)
@@ -418,7 +418,7 @@ def worker_for(placement, role):
     return matches[0]
 
 
-## @brief Checks that decode, apply and Ack encoding share the observed matcher thread and iteration.
+## @brief Checks that decode, apply and Ack† encoding share the observed matcher† thread and iteration.
 def same_iteration(command, worker):
     stages = command["stages"]
     assert stages["decode_started"] == stages["frame_complete"], stages
@@ -445,9 +445,9 @@ def case_burst_yields_between_callback_turns(exchange, *, decode_limit=4, comman
     assert [command["command_sequence"] for command in applied] == list(
         range(last["command_sequence"] - len(ids) + 1, last["command_sequence"] + 1)
     )
-    # BlueZone chooses bounded batches. Several can arrive in a single
-    # Simplx turn on the receiving core, each processed without deferral.
-    frame = 2  # Logon was the first inbound frame.
+    # BlueZone† chooses bounded batches. Several can arrive in a single
+    # Simplx† turn on the receiving core, each processed without deferral.
+    frame = 2  # Logon† was the first inbound frame†.
     previous_turn = -1
     while frame < len(ids) + 2:
         batch = exchange.wait_for("input_batch", first_frame=frame, **SESSION)
@@ -466,7 +466,7 @@ def case_burst_yields_between_callback_turns(exchange, *, decode_limit=4, comman
     assert snapshot["last_committed"] == snapshot["last_published"] == last["command_sequence"]
 
 
-## @brief Verifies actual decode, matching and reply stage observations across matcher and transport.
+## @brief Verifies actual decode, matching and reply stage observations† across matcher† and transport.
 def case_actual_simplx_iteration(exchange):
     exchange.subscribe()
     placement = exchange.control("placement")
@@ -521,7 +521,7 @@ def case_actual_simplx_iteration(exchange):
     assert blocked["event_index"] < delivered["event_index"]
 
 
-## @brief Checks symmetric private execution records, stable sequence and replay correlation.
+## @brief Checks symmetric private execution records, stable sequence and replay† correlation.
 def case_private_fills_and_replay(exchange):
     exchange.subscribe()
     first = exchange.connect()
@@ -600,7 +600,7 @@ def case_injector_reports_incomplete_recovery(exchange):
         ]), report
 
 
-## @brief Keeps one identity in recovery while other sessions continue matching.
+## @brief Keeps one identity in recovery while other sessions† continue matching.
 def case_replay_holds_history_while_other_sessions_trade(exchange):
     exchange.subscribe()
     seller = exchange.connect()
@@ -621,8 +621,8 @@ def case_replay_holds_history_while_other_sessions_trade(exchange):
     buyer.new_order(192, 1, wire.BUY, 100, 1)
     acks(buyer, 192)
     assert completed(exchange, 192, OTHER)["fills"] == []
-    # Other sessions can continue matching. The disconnected seller's orders
-    # are gone, and its pipelined request waits until replay is finished.
+    # Other sessions† can continue matching. The disconnected seller's orders
+    # are gone, and its pipelined request waits until replay† is finished.
     other_seller.new_order(193, 1, wire.SELL, 100, 1, firm="FIRM2")
     acks(other_seller, 193)
     assert len(completed(exchange, 193, {"logical_access_id": 3, "partition_id": 1})["fills"]) == 1
@@ -638,14 +638,14 @@ def case_replay_holds_history_while_other_sessions_trade(exchange):
     assert acks(returning, 194).fields["sequence"] == second.fields["sequence"] + 3
 
 
-## @brief Returns the package and core identifiers for a Linux logical CPU.
+## @brief Returns the package and core identifiers for a Linux logical CPU†.
 def physical_core(cpu, sysfs="/sys/devices/system/cpu"):
     topology = Path(sysfs) / f"cpu{cpu}" / "topology"
     return ((topology / "physical_package_id").read_text().strip(),
             (topology / "core_id").read_text().strip())
 
 
-## @brief Checks worker placement and sender and receiver identities on a real market Event.
+## @brief Checks worker placement† and sender and receiver identities on a real market Event†.
 def case_worker_placement_and_event_handoff(exchange):
     subscriber = exchange.subscribe()
     placement = exchange.control("placement")
@@ -687,7 +687,7 @@ def case_worker_placement_and_event_handoff(exchange):
 
 ## @brief Compares the callback counter before and after submitting a publishable order.
 def case_publisher_encodes_only_when_an_event_arrives(exchange):
-    """An idle publisher does not keep its callback armed."""
+    """An idle publisher† does not keep its callback armed."""
     subscriber = exchange.subscribe()
     placement = exchange.control("placement")
     publisher = worker_for(placement, "publisher")
@@ -718,7 +718,7 @@ def case_publisher_encodes_only_when_an_event_arrives(exchange):
 
 ## @brief Both sides of an immediate match share the trade sample, which can equal the decode sample.
 def case_execution_clock_is_sampled_after_the_match(exchange):
-    """book_in_time stays at decode; the fill time is taken when the match commits."""
+    """book_in_time stays at decode; the fill† time is taken when the match commits."""
     exchange.subscribe()
     seller, buyer = exchange.connect(), exchange.connect(access=2)
     seller.new_order(180, 1, wire.SELL, 100, 1)

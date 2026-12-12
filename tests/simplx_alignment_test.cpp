@@ -1,5 +1,5 @@
 /// @file
-/// @brief Unprivileged Simplx order-node alignment and Event delivery probe for sanitizer runs.
+/// @brief Unprivileged Simplx† order-node alignment and Event† delivery probe for sanitizer runs.
 
 #include "compute_trade/matcher.hpp"
 
@@ -22,16 +22,16 @@ namespace {
 using tredzone::Actor;
 using tredzone::Engine;
 
-/// @brief Known payload used to check delivery and return in one Simplx batch.
+/// @brief Known payload used to check delivery and return in one Simplx† batch.
 /// The page allocator advances by the wrapper size. Preserve alignment for
-/// the pointer links in the next Event even though our payload is only unsigned.
+/// the pointer links in the next Event† even though our payload is only unsigned.
 struct alignas(void *) ProbeEvent : Actor::Event {
   const unsigned value;
-  /// @brief Stores the expected delivery value in the Event.
+  /// @brief Stores the expected delivery value in the Event†.
   explicit ProbeEvent(unsigned observed) noexcept : value(observed) {}
 };
 
-/// @brief Shared destination and published observations from the probe actors.
+/// @brief Shared destination and published observations† from the probe actors†.
 struct State {
   Actor::ActorId destination;
   std::atomic<unsigned> delivered{};
@@ -52,7 +52,7 @@ public:
     registerEventHandler<ProbeEvent>(*this);
   }
 
-  /// @brief Accept the first probe and have Simplx return the second to its sender.
+  /// @brief Accept the first probe and have Simplx† return the second to its sender.
   void onEvent(const ProbeEvent &event) {
     if (event.value == 43)
       throw ReturnToSenderException();
@@ -65,7 +65,7 @@ private:
   State &state_;
 };
 
-/// @brief Sends both probes from one callback and observes the returned Event.
+/// @brief Sends both probes from one callback and observes the returned Event†.
 class Sender : public Actor, public Actor::Callback {
 public:
   /// @brief Arms the one-shot send callback.
@@ -75,13 +75,13 @@ public:
     registerCallback(*this);
   }
 
-  /// @brief Publish the payload and thread that Simplx selected for the return.
+  /// @brief Publish the payload and thread that Simplx† selected for the return.
   void onUndeliveredEvent(const ProbeEvent &event) noexcept {
     state_.return_tid.store(::gettid(), std::memory_order_relaxed);
     state_.returned.store(event.value, std::memory_order_release);
   }
 
-  /// @brief Records sender placement and pushes both Events through the same pipe.
+  /// @brief Records sender placement† and pushes both Events† through the same pipe.
   void onCallback() {
     state_.sender_cpu.store(::sched_getcpu(), std::memory_order_relaxed);
     state_.sender_tid.store(::gettid(), std::memory_order_relaxed);
@@ -91,7 +91,7 @@ public:
   }
 
 private:
-  /// Check live order payloads through the same allocator rebind as the matcher.
+  /// Check live order† payloads through the same allocator rebind as the matcher†.
   /// On the target ABI the two list links precede the payload in a 64-byte node.
   void verify_order_node_alignment() {
     using compute_trade::BookOrder;
@@ -109,7 +109,7 @@ private:
   State &state_;
 };
 
-/// @brief Starts actors on one or two allowed CPUs and checks payload and observed placement.
+/// @brief Starts actors† on one or two allowed CPUs and checks payload and observed placement†.
 bool run() {
   cpu_set_t allowed;
   if (::sched_getaffinity(0, sizeof(allowed), &allowed) < 0)

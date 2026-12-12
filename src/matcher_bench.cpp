@@ -1,5 +1,5 @@
 /// @file
-/// @brief Matcher and allocator measurement executable.
+/// @brief Matcher† and allocator measurement executable.
 
 #include "compute_trade/matcher.hpp"
 
@@ -46,7 +46,7 @@ struct Settings {
   Mode mode{};
 };
 
-/// @brief Ordered fill fields retained so paired runs can compare identical matching work.
+/// @brief Ordered fill† fields retained so paired runs can compare identical matching work.
 struct Trade {
   std::uint64_t maker_order_id;
   std::uint64_t taker_order_id;
@@ -54,7 +54,7 @@ struct Trade {
   std::uint64_t quantity;
 };
 
-/// @brief Aggregate visit and update counts plus the ordered fills.
+/// @brief Aggregate visit and update counts plus the ordered fills†.
 struct Work {
   std::uint64_t maker_visits{};
   std::uint64_t price_visits{};
@@ -109,7 +109,7 @@ std::string_view mode_name(Mode mode) {
   throw std::logic_error("unknown benchmark mode");
 }
 
-/// @brief Validates arguments, CPU affinity and bounded workload size.
+/// @brief Validates arguments, CPU affinity† and bounded workload size.
 Settings arguments(int argc, char **argv) {
   const std::string_view allocator(argv[1]);
   if (allocator != "actor" && allocator != "system")
@@ -163,14 +163,14 @@ void apply(Book &book, const MatchCommand &command, MatchPlan &plan) {
   book.commit(plan);
 }
 
-/// @brief Work counters for one sample sweep or preparation.
+/// @brief Work counters for one sample sweep† or preparation.
 struct Sweep {
   std::uint64_t maker_visits{};
   std::uint64_t price_visits{};
   std::uint64_t updates{};
 };
 
-/// @brief Checks the fixed fill count and optionally records the ordered fills.
+/// @brief Checks the fixed fill† count and optionally records the ordered fills†.
 void record_fills(const MatchPlan &plan, std::size_t expected,
                   std::span<Trade> output) {
   if (plan.fills.size() != expected)
@@ -184,7 +184,7 @@ void record_fills(const MatchPlan &plan, std::size_t expected,
   });
 }
 
-/// @brief Consumes a fixed number of orders and restores depth at the same ask price.
+/// @brief Consumes a fixed number of orders and restores depth at the same ask† price.
 template <class Book>
 Sweep sweep(Book &book, const MatchCommand &take, const MatchCommand &restore,
             MatchPlan &plan, std::span<Trade> output) {
@@ -199,8 +199,8 @@ Sweep sweep(Book &book, const MatchCommand &take, const MatchCommand &restore,
   return counts;
 }
 
-/// @brief Times repeated groups of sweeps using preallocated temporary output.
-/// @details Collects counts and copies the per-sample fill buffer into the full
+/// @brief Times repeated groups of sweeps† using preallocated temporary output.
+/// @details Collects counts and copies the per-sample fill† buffer into the full
 /// result after stopping the sample timer.
 template <class WorkSweep>
 void matching_samples(const Settings &settings, Result &result, WorkSweep &&run) {
@@ -230,7 +230,7 @@ void matching_samples(const Settings &settings, Result &result, WorkSweep &&run)
   }
 }
 
-/// @brief Warms a separate book, then measures execution and replenishment on one price FIFO.
+/// @brief Warms a separate book†, then measures execution and replenishment on one price FIFO†.
 template <class Allocator>
 void measure_match(const Settings &settings, const Allocator &allocator,
                    Result &result) {
@@ -265,9 +265,9 @@ void measure_match(const Settings &settings, const Allocator &allocator,
   });
 }
 
-/// @brief Measures preparation over prebuilt one-price instrument groups.
-/// @details Rotates groups with the same maker count, with no commit or reclamation
-/// in the timed region. Verifies the fixed fill order after measuring.
+/// @brief Measures preparation over prebuilt one-price instrument† groups.
+/// @details Rotates groups with the same maker† count, with no commit or reclamation
+/// in the timed region. Verifies the fixed fill† order after measuring.
 template <class Allocator>
 void measure_prepare(const Settings &settings, const Allocator &allocator,
                      Result &result) {
@@ -318,7 +318,7 @@ void measure_prepare(const Settings &settings, const Allocator &allocator,
 
 /// @brief Measures allocation and recycling of the production list-node type in isolation.
 /// @details The timed operation removes the front node and appends a new one.
-/// Matcher indexes are absent and removed IDs are verified off-clock.
+/// Matcher† indexes are absent and removed IDs are verified off-clock.
 template <class Allocator>
 void measure_recycle(const Settings &settings, const Allocator &allocator,
                      Result &result) {
@@ -366,7 +366,7 @@ void measure_recycle(const Settings &settings, const Allocator &allocator,
   }
 }
 
-/// @brief Runs the selected isolated matcher workload using the supplied allocator.
+/// @brief Runs the selected isolated matcher† workload using the supplied allocator.
 template <class Allocator>
 void measure(const Settings &settings, const Allocator &allocator,
              Result &result) {
@@ -380,14 +380,14 @@ void measure(const Settings &settings, const Allocator &allocator,
   }
 }
 
-/// @brief Inputs and completion channels borrowed during benchmark actor construction.
+/// @brief Inputs and completion channels borrowed during benchmark actor† construction.
 struct ActorInput {
   const Settings &settings;
   Result &result;
   std::exception_ptr &error;
 };
 
-/// @brief Executes either allocator variant within the same Simplx pinned startup context.
+/// @brief Executes either allocator variant within the same Simplx† pinned startup context.
 class BenchmarkActor : public tredzone::Actor {
 public:
   /// @brief Verifies the executing CPU and records results or an exception for the caller.
@@ -406,7 +406,7 @@ public:
   }
 };
 
-/// @brief Writes machine-readable raw samples, mode-specific work counts and ordered fills.
+/// @brief Writes machine-readable raw samples, mode-specific work counts and ordered fills†.
 void report(const Settings &settings, const Result &result) {
   const auto total_sweeps =
       std::uint64_t{settings.samples} * settings.sweeps_per_sample;
@@ -453,7 +453,7 @@ void report(const Settings &settings, const Result &result) {
 }
 } // namespace
 
-/// @brief Runs the pinned benchmark actor and prints JSON once it has produced samples.
+/// @brief Runs the pinned benchmark actor† and prints JSON once it has produced samples.
 int main(int argc, char **argv) {
   if (argc != 7 && argc != 8) {
     std::cerr << "usage: ct_matcher_bench actor|system CPU LIVE_ORDERS FILLS_PER_SWEEP "

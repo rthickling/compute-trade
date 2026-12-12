@@ -1,4 +1,5 @@
-/// @file Deterministic packet histories for cases loopback cannot reliably generate.
+/// @file
+/// @brief Deterministic packet histories for cases loopback† cannot reliably generate.
 #include "ingress_order.hpp"
 
 #include <array>
@@ -28,8 +29,8 @@ void expect_failure(auto action, std::string_view reason) {
   throw std::runtime_error("missing expected ingress fault: " + std::string(reason));
 }
 
-/// A and B share a clock tick. A gap holds back A's entire suffix, even when
-/// its final bytes have arrived. Filling that hole can complete several frames.
+/// A and B share a clock tick†. A gap holds back A's entire suffix, even when
+/// its final bytes have arrived. Filling that hole can complete several frames†.
 void gap_and_tie() {
   constexpr Arrival first{10, 1}, ahead{20, 2}, b_done{20, 3}, gap_fill{20, 4}, repeat{30, 5};
   Stream a(UINT32_MAX - 2, 8, 16), b(100, 8, 16);

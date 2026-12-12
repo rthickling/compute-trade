@@ -1,5 +1,5 @@
 /// @file
-/// @brief Exchange supervision and the matcher actor's command and session state machines.
+/// @brief Exchange supervision and the matcher† actor's† command and session† state machines.
 
 #include "compute_trade/app.hpp"
 #include "compute_trade/workers.hpp"
@@ -45,7 +45,7 @@ using order_transport::PrivateOutput;
 using order_transport::Reply;
 using order_transport::Slot;
 
-/// @brief Fixed-capacity FIFO local to the matcher thread. Callers manage admission.
+/// @brief Fixed-capacity FIFO† local to the matcher† thread. Callers manage admission.
 /// @tparam T Element stored in each preallocated slot.
 template <typename T>
 class Ring {
@@ -79,7 +79,7 @@ public:
       throw std::logic_error("exchange ring overflow");
     at(count_++) = value;
   }
-  /// @brief Writes into the replay tail in place, reclaiming the oldest slot when full.
+  /// @brief Writes into the replay† tail in place, reclaiming the oldest slot when full.
   /// @details The writer fills the slot before the head or count is advanced. The
   /// returned reference remains valid until that slot is reused or the ring is destroyed.
   template <typename Write>
@@ -102,51 +102,51 @@ public:
   }
 };
 
-/// @brief Persistent logical-session state retained across TCP connections.
-/// @details Inbound, outbound and confirmed watermarks belong to the identity.
-/// Ordinary replies and disconnect notices share the private sequence space.
+/// @brief Persistent logical-session† state retained across TCP connections.
+/// @details Inbound, outbound and confirmed watermarks† belong to the identity.
+/// Ordinary replies and disconnect notices† share the private sequence† space.
 struct Session {
   SessionKey key;
   std::vector<AuthorizedFirm> firms;
-  Ring<Reply> replay; ///< Recent encoded ordinary replies ordered by private sequence.
+  Ring<Reply> replay; ///< Recent encoded ordinary replies ordered by private sequence†.
   std::size_t active{no_connection}; ///< Attached order-transport slot, if any.
-  std::size_t first_notice{no_notice}; ///< Head of this session's retained notice chain.
-  std::size_t last_notice{no_notice}; ///< Tail used to append the next sequenced notice.
-  std::uint32_t received{}; ///< Largest accepted inbound application sequence.
-  std::uint32_t outbound{}; ///< Last assigned outbound private application sequence.
-  std::uint32_t confirmed{}; ///< Highest valid client confirmation, including via Logon.
+  std::size_t first_notice{no_notice}; ///< Head of this session's† retained notice chain.
+  std::size_t last_notice{no_notice}; ///< Tail used to append the next sequenced† notice.
+  std::uint32_t received{}; ///< Largest accepted inbound application sequence†.
+  std::uint32_t outbound{}; ///< Last assigned outbound private application sequence†.
+  std::uint32_t confirmed{}; ///< Highest valid client confirmation, including via Logon†.
   bool started{}; ///< This identity has attached at least once.
-  std::optional<std::uint32_t> replay_through; ///< Diagnostic upper bound on staged replay.
+  std::optional<std::uint32_t> replay_through; ///< Diagnostic upper bound on staged replay†.
 
-  /// @brief Starts an identity with the configured firm list and an empty replay ring.
+  /// @brief Starts an identity with the configured firm† list and an empty replay† ring.
   Session(const SessionRule &rule, std::size_t capacity)
       : key(rule.key), firms(rule.firms), replay(capacity) {}
 };
 
-/// @brief Matcher-owned protocol state for one reusable socket slot.
-/// @details Replay cursors index stable history until the transport sends ReplayComplete.
+/// @brief Matcher†-owned protocol state for one reusable socket slot†.
+/// @details Replay† cursors index stable history until the transport sends ReplayComplete.
 struct Connection {
   Slot &transport;
   const std::size_t index;
-  std::uint64_t offered{}; ///< Includes Event data in transit and unsent TCP bytes.
+  std::uint64_t offered{}; ///< Includes Event† data in transit and unsent TCP bytes.
   std::optional<SessionIndex> session; ///< Attached logical identity.
-  std::optional<SessionIndex> requested; ///< Logon identity awaiting attachment.
-  bool recovering{}; ///< Market-affecting requests wait while replay runs.
+  std::optional<SessionIndex> requested; ///< Logon† identity awaiting attachment.
+  bool recovering{}; ///< Market-affecting requests wait while replay† runs.
   bool replay_complete_queued{}; ///< Completion must drain before reopening intake.
   std::uint32_t replay_cursor{}; ///< Last sequence already accounted for or queued for this connection.
-  std::uint32_t replay_frontier{}; ///< Last private sequence at attach.
+  std::uint32_t replay_frontier{}; ///< Last private sequence† at attach.
   std::size_t replay_ordinary{}; ///< Position of the next candidate in the ordinary reply ring.
-  std::size_t replay_notice{no_notice}; ///< Next candidate slot in this session's notice chain.
+  std::size_t replay_notice{no_notice}; ///< Next candidate slot in this session's† notice chain.
 
   /// @brief Associates logical state with the corresponding reusable transport slot.
   Connection(Slot &slot, std::size_t id) : transport(slot), index(id) {}
 
-  /// @brief Credits return only after BlueZone has completely sent the frame.
+  /// @brief Credits† return only after BlueZone† has completely sent the frame†.
   std::size_t pending() const {
     return offered - transport.written.load(std::memory_order_acquire);
   }
-  /// @brief Detaches a connection while leaving transport recycling to BlueZone.
-  /// @details A later attach initializes the replay cursors before they are used again.
+  /// @brief Detaches a connection while leaving transport recycling to BlueZone†.
+  /// @details A later attach initializes the replay† cursors before they are used again.
   void reset() {
     offered = 0;
     session.reset();
@@ -156,20 +156,20 @@ struct Connection {
   }
 };
 
-/// @brief Diagnostic observation from the actual thread and Simplx loop iteration.
+/// @brief Diagnostic observation† from the actual thread and Simplx† loop iteration.
 struct Sample {
   int thread_id{};
   int cpu{};
   std::uint64_t iteration{};
 
-  /// @return The control-protocol encoding of the observation.
+  /// @return The control-protocol encoding of the observation†.
   Json json() const {
     return Json::object().set("thread_id", thread_id).set("cpu", cpu).set("iteration", iteration);
   }
 };
 
 /// @brief Stack-only request context. Its lifetime ends before the next
-/// frame is decoded, including when a disconnect removes a whole session.
+/// frame† is decoded, including when a disconnect removes a whole session†.
 struct Command {
   const Message &request;
   SessionIndex session{};
@@ -180,8 +180,8 @@ struct Command {
   bool bad_sequence{};
 };
 
-/// @brief Matcher-owned record for a disconnect Kill awaiting handoff and confirmation.
-/// @details Live orders reserve capacity in aggregate. A concrete slot moves from
+/// @brief Matcher†-owned record for a disconnect Kill† awaiting handoff and confirmation.
+/// @details Live orders† reserve capacity in aggregate. A concrete slot moves from
 /// free to ready on disconnect, to offered on handoff, then to copied until reaped.
 struct NoticeSlot {
   /// @brief Lifecycle of a concrete notice record across the worker boundary.
@@ -192,7 +192,7 @@ struct NoticeSlot {
   State state{State::free};
 };
 
-/// @brief Tracks offered slots until BlueZone acknowledges their copy. ID zero marks an unused tracker.
+/// @brief Tracks offered slots until BlueZone† acknowledges their copy. ID zero marks an unused tracker.
 struct NoticeBatch {
   std::uint64_t id{};
   std::vector<std::size_t> slots;
@@ -210,7 +210,7 @@ struct Control {
   explicit Control(Socket socket) : fd(std::move(socket)), deadline(Clock::now() + 4s) {}
 };
 
-/// @brief State shared by the supervisor and Simplx actors until the engine stops.
+/// @brief State shared by the supervisor and Simplx† actors† until the engine stops.
 struct AppState {
   std::shared_ptr<Workers> workers;
   order_transport::Transport transport;
@@ -221,7 +221,7 @@ struct AppState {
   std::atomic<int> matcher_cpu{-1};
   std::atomic_flag recording_error{};
   std::array<char, 512> error{};
-  // Only the matcher accesses these while running. After engine shutdown
+  // Only the matcher† accesses these while running. After engine shutdown
   // the supervisor can also report them for failures on either other core.
   alignas(cache_line_bytes) std::uint64_t last_committed{};
   std::uint64_t last_published{};
@@ -230,7 +230,7 @@ struct AppState {
   AppState(const Config &config, bool diagnostics)
       : transport(config), diag(diagnostics), backpressure(config) {}
 
-  /// @brief After join, diagnose any TCP frame whose suffix was abandoned at shutdown.
+  /// @brief After join, diagnose any TCP frame† whose suffix was abandoned at shutdown.
   /// Each socket owner captured its final offset before closing. Keep an earlier fatal cause.
   void check_shutdown_output() {
     if (failed.load())
@@ -259,13 +259,13 @@ struct AppState {
   }
 };
 
-/// @brief Formats a worker's observed Linux thread and logical CPU IDs.
+/// @brief Formats a worker's observed Linux thread and logical CPU† IDs.
 Json worker_row(std::string_view role, int cpu, int thread_id) {
   return Json::object().set("role", role).set("cpu", cpu).set("thread_id", thread_id);
 }
 
-/// @brief Collects worker placement. The control socket exposes role aliases and
-/// the placement file records the shared BlueZone thread and its responsibilities.
+/// @brief Collects worker placement†. The control socket exposes role aliases and
+/// the placement† file records the shared BlueZone† thread and its responsibilities.
 Json placement(const AppState &state, bool role_aliases) {
   const auto [publisher, blue] = state.workers->placement();
   auto workers = Json::array();
@@ -286,24 +286,24 @@ Json placement(const AppState &state, bool role_aliases) {
   return Json::object().set("process_id", ::getpid()).set("workers", std::move(workers));
 }
 
-/// @brief Input borrowed for matcher actor construction and shared state retained by the actor.
+/// @brief Input borrowed for matcher† actor† construction and shared state retained by the actor†.
 struct GatewayInit {
   const AppOptions &options;
   const Config &config;
   std::shared_ptr<AppState> state;
 };
 
-/// @brief Matcher-thread actor that sequences, validates, matches and retires application commands.
-/// @details Owns the book and logical session state. BlueZone owns TCP I/O and the
-/// publisher owns market encoding. See the [exchange architecture](../docs/architecture.md).
+/// @brief Matcher†-thread actor† that sequences†, validates, matches and retires application commands.
+/// @details Owns the book† and logical session† state. BlueZone† owns TCP I/O and the
+/// publisher† owns market encoding. See the [exchange architecture](../docs/architecture.md).
 class Gateway : public Actor, public Actor::Callback {
   Limits limits_;
   std::shared_ptr<AppState> state_;
-  ActorId market_destination_; ///< Publisher installed earlier in the Simplx start sequence.
+  ActorId market_destination_; ///< Publisher† installed earlier in the Simplx† start sequence.
   const std::vector<optiq::Firm> firm_names_; ///< Wire names in startup FirmID order.
   std::vector<Session> sessions_;
   std::vector<Connection> connections_;
-  std::vector<std::size_t> recovering_; ///< Only sockets awaiting attachment or replay.
+  std::vector<std::size_t> recovering_; ///< Only sockets awaiting attachment or replay†.
   std::map<SessionKey, SessionIndex> session_indices_;
   std::vector<Control> controls_;
 
@@ -314,8 +314,8 @@ class Gateway : public Actor, public Actor::Callback {
   std::uint32_t next_execution_id_{1};
   std::optional<std::size_t> publication_cap_;
   bool fail_staging_{}; ///< Acceptance-only fault after staging both chains, before commit.
-  std::vector<std::size_t> destinations_; ///< Sessions touched by this command only.
-  std::vector<std::size_t> reply_demand_; ///< Scratch counts of private frames required per session.
+  std::vector<std::size_t> destinations_; ///< Sessions† touched by this command only.
+  std::vector<std::size_t> reply_demand_; ///< Scratch counts of private frames† required per session†.
 
   std::vector<NoticeSlot> notices_;
   std::vector<std::size_t> free_notices_; ///< Pool of unassigned concrete notice slots.
@@ -328,17 +328,17 @@ class Gateway : public Actor, public Actor::Callback {
   std::size_t notice_peak_{};
   std::size_t handoff_peak_{};
 
-  /// @return The count of concrete notice slots in use, excluding live orders' reservations.
+  /// @return The count of concrete notice slots in use, excluding live orders†' reservations.
   std::size_t notice_occupied() const { return notices_.size() - free_notices_.size(); }
 
-  /// @return Actual matcher placement and loop count for a diagnostic stage.
+  /// @return Actual matcher† placement† and loop count for a diagnostic stage.
   Sample sample() const {
     return {state_->matcher_tid.load(std::memory_order_relaxed),
             state_->matcher_cpu.load(std::memory_order_relaxed),
             getCorePerformanceCounters().getLoopTotalCount()};
   }
 
-  /// @return The session identity fields used to correlate control events.
+  /// @return The session† identity fields used to correlate control events.
   Json with_session(std::size_t index) const {
     const auto &key = sessions_[index].key;
     return Json::object().set("logical_access_id", key.access).set("partition_id", key.partition);
@@ -365,7 +365,7 @@ class Gateway : public Actor, public Actor::Callback {
     handoff_peak_ = std::max(handoff_peak_, outstanding_);
   }
 
-  /// @brief The single ingress actor has already selected a total order.
+  /// @brief The single ingress† actor† has already selected a total order.
   /// Sequence and execute synchronously, including synthetic disconnects.
   void execute(Command command) {
     if (next_command_ == UINT64_MAX)
@@ -376,8 +376,8 @@ class Gateway : public Actor, public Actor::Callback {
     apply(command);
   }
 
-  /// @brief Remove this session at the position of its close in the input stream.
-  /// Detach first so the Kill records go to recovery, never to a dying socket.
+  /// @brief Remove this session† at the position of its close in the input stream.
+  /// Detach first so the Kill† records go to recovery, never to a dying socket.
   void disconnect(std::size_t slot) {
     auto &connection = connections_[slot];
     if (connection.session) {
@@ -390,14 +390,14 @@ class Gateway : public Actor, public Actor::Callback {
     connection.reset();
   }
 
-  /// @brief A malformed frame ends just this stream. Ignore subsequent frames
+  /// @brief A malformed frame† ends just this stream. Ignore subsequent frames†
   /// already in flight until the transport confirms closure on its input pipe.
   void close_connection(std::size_t slot) {
     connections_[slot].transport.close_requested.store(true, std::memory_order_release);
     disconnect(slot);
   }
 
-  /// @brief Account for private frames from reservation through complete send.
+  /// @brief Account for private frames† from reservation through complete send.
   void charge(Connection &connection) {
     ++connection.offered;
     state_->backpressure.record([&](auto &log) {
@@ -406,8 +406,8 @@ class Gateway : public Actor, public Actor::Callback {
     });
   }
 
-  /// @brief Logon and replay are deliberately single-flight. BlueZone encodes
-  /// these messages in its own socket storage during the Event handler.
+  /// @brief Logon† and replay† are deliberately single-flight. BlueZone† encodes
+  /// these messages in its own socket storage during the Event† handler.
   void defer_session_reply(Connection &connection, const Message &message,
                            std::uint32_t sequence = 0, bool close = false) {
     if (connection.pending())
@@ -417,7 +417,7 @@ class Gateway : public Actor, public Actor::Callback {
     charge(connection);
   }
 
-  /// @brief Releases the contiguous confirmed and copied prefix of a session's notice chain.
+  /// @brief Releases the contiguous confirmed and copied prefix of a session's† notice chain.
   void reap_notices(Session &identity) {
     while (identity.first_notice != no_notice) {
       const auto slot = identity.first_notice;
@@ -433,8 +433,8 @@ class Gateway : public Actor, public Actor::Callback {
       identity.last_notice = no_notice;
   }
 
-  /// @brief Advances a valid client watermark and reclaims covered replay and notice records.
-  /// @details A claimed sequence beyond the last assigned private sequence has no effect.
+  /// @brief Advances a valid client watermark† and reclaims covered replay† and notice records.
+  /// @details A claimed sequence beyond the last assigned private sequence† has no effect.
   void confirm(std::size_t owner, std::uint32_t through, bool record) {
     auto &identity = sessions_[owner];
     if (through > identity.outbound)
@@ -447,9 +447,9 @@ class Gateway : public Actor, public Actor::Callback {
       event("private_confirmed", with_session(owner).set("sequence", through));
   }
 
-  /// @brief Binds a requested identity, starts replay and stages Logon Ack when the session is ready.
-  /// @details An active session delays attachment until its ordered close. A request
-  /// that remains blocked past the logon deadline or claims a future watermark is rejected.
+  /// @brief Binds a requested identity, starts replay† and stages Logon Ack when the session† is ready.
+  /// @details An active session† delays attachment until its ordered close. A request
+  /// that remains blocked past the logon† deadline or claims a future watermark† is rejected.
   void attach(Connection &connection, std::size_t slot) {
     if (!connection.requested)
       return;
@@ -480,9 +480,9 @@ class Gateway : public Actor, public Actor::Callback {
     connection.replay_frontier = identity.outbound;
     connection.replay_cursor = std::max(connection.replay_cursor, identity.confirmed);
     confirm(index, connection.replay_cursor, false);
-    // Disconnect has committed behind earlier commands and removed this session's
-    // orders, so it has no resting orders that can produce fills. Intake waits
-    // until ReplayComplete is sent. The ordinary ring stays fixed during replay.
+    // Disconnect has committed behind earlier commands and removed this session's†
+    // orders, so it has no resting orders† that can produce fills†. Intake waits
+    // until ReplayComplete is sent. The ordinary ring stays fixed during replay†.
     // Only confirmed notice links, which this cursor skips, can be reclaimed.
     connection.replay_ordinary = 0;
     connection.replay_notice = identity.first_notice;
@@ -492,7 +492,7 @@ class Gateway : public Actor, public Actor::Callback {
     defer_session_reply(connection, Message{.type = Template::LogonAck, .sequence = identity.received});
   }
 
-  /// @brief Reconstructs a private disconnect Kill from the retained compact record.
+  /// @brief Reconstructs a private disconnect Kill† from the retained compact record.
   Message notice_message(const NoticeRecord &notice) const {
     Message result{};
     result.type = Template::Kill;
@@ -506,10 +506,10 @@ class Gateway : public Actor, public Actor::Callback {
     return result;
   }
 
-  /// @brief Merges retained ordinary replies and copied notices in private-sequence order.
-  /// @details Sends at most one frame when output is empty, waits for an uncopied
+  /// @brief Merges retained ordinary replies and copied notices in private-sequence† order.
+  /// @details Sends at most one frame† when output is empty, waits for an uncopied
   /// notice, and emits a gap for missing reply history. Intake resumes after
-  /// BlueZone sends the entire completion marker.
+  /// BlueZone† sends the entire completion marker.
   void stage_replay(Connection &connection) {
     if (!connection.recovering || connection.pending())
       return;
@@ -568,7 +568,7 @@ class Gateway : public Actor, public Actor::Callback {
     }
   }
 
-  /// @brief Looks up a Logon identity and records the client's requested replay cursor.
+  /// @brief Looks up a Logon† identity and records the client's requested replay† cursor.
   void logon(Connection &connection, const Message &request) {
     auto index = session_indices_.find({request.logical_access_id, request.partition_id});
     if (index == session_indices_.end()) {
@@ -584,10 +584,10 @@ class Gateway : public Actor, public Actor::Callback {
                 .set("resuming", sessions_[index->second].started));
   }
 
-  /// @brief Handle session control or execute one decoded request immediately.
-  /// @return False if the frame is unexpected in the connection's protocol state.
-  /// @details A bad inbound application sequence produces a correlated Reject.
-  /// It does not advance the accepted inbound watermark.
+  /// @brief Handle session† control or execute one decoded request immediately.
+  /// @return False if the frame† is unexpected in the connection's protocol state.
+  /// @details A bad inbound application sequence† produces a correlated Reject†.
+  /// It does not advance the accepted inbound watermark†.
   bool handle(std::size_t slot, const Message &message, Sample decode_started,
               std::uint64_t book_in_time) {
     auto &connection = connections_[slot];
@@ -618,7 +618,7 @@ class Gateway : public Actor, public Actor::Callback {
     return true;
   }
 
-  /// @brief Decode strictly within the borrowed Event lifetime. Keep protocol
+  /// @brief Decode strictly within the borrowed Event† lifetime. Keep protocol
   /// exceptions local to decoding. A failure in matching or delivery is fatal.
   void service_input(const order_transport::InputEvent &input) {
     auto &transport = connections_[input.slot].transport;
@@ -658,15 +658,15 @@ class Gateway : public Actor, public Actor::Callback {
     return slot == no_connection ? SIZE_MAX : limits_.reply_slots - connections_[slot].pending();
   }
 
-  /// @brief Assigns the next private sequence while preserving reserved terminal values.
+  /// @brief Assigns the next private sequence† while preserving reserved terminal values.
   std::uint32_t private_sequence(Session &identity) {
     if (identity.outbound >= optiq::max_application_sequence)
       throw std::overflow_error("private application sequence exhausted");
     return ++identity.outbound;
   }
 
-  /// @brief Encode once in history and stage a copy in reserved Event storage.
-  /// @details The outbound copy survives later eviction of the replay entry.
+  /// @brief Encode once in history and stage a copy in reserved Event† storage.
+  /// @details The outbound copy survives later eviction of the replay† entry.
   void send_private(PrivateOutput &output, std::size_t index, Message message) {
     auto &identity = sessions_[index];
     auto *connection = identity.active == no_connection ? nullptr : &connections_[identity.active];
@@ -691,7 +691,7 @@ class Gateway : public Actor, public Actor::Callback {
     }
   }
 
-  /// @brief Builds the request's correlated Ack, Kill or Reject before sequence assignment.
+  /// @brief Builds the request's correlated Ack†, Kill† or Reject† before sequence assignment.
   Message response_for(const Message &request, const BookOrder &result,
                        std::string_view rejection, bool traded,
                        std::uint64_t book_in_time) {
@@ -743,7 +743,7 @@ class Gateway : public Actor, public Actor::Callback {
     return optiq::reject_code::invalid_request;
   }
 
-  /// @brief Routes a per-party Fill using the shared execution ID and sampled trade time.
+  /// @brief Routes a per-party Fill† using the shared execution ID† and sampled trade time†.
   void send_fill(PrivateOutput &output, const MatchFillParty &party, const MatchFill &fill, Side side,
                  std::uint64_t trade_time) {
     Message response{};
@@ -760,7 +760,7 @@ class Gateway : public Actor, public Actor::Callback {
     send_private(output, party.session, response);
   }
 
-  /// @brief Converts the disconnecting order's live reservation into a sequenced Kill record.
+  /// @brief Converts the disconnecting order's live reservation† into a sequenced† Kill† record.
   void reserve_notice(const ChangedOrder &order, std::uint64_t book_in_time) {
     const auto slot = free_notices_.back();
     free_notices_.pop_back();
@@ -834,8 +834,8 @@ class Gateway : public Actor, public Actor::Callback {
     throw std::runtime_error(message.data());
   }
 
-  /// @brief Checks sequence, firm authorization and the supported lit-limit request subset.
-  /// @param[out] firm Receives the authorised firm ID for an ordinary request. Disconnect has no firm.
+  /// @brief Checks sequence, firm† authorization and the supported lit-limit request subset.
+  /// @param[out] firm Receives the authorised firm† ID for an ordinary request. Disconnect has no firm†.
   std::string_view validate_request(const Command &command, FirmID &firm) const {
     if (command.disconnect)
       return {};
@@ -856,9 +856,9 @@ class Gateway : public Actor, public Actor::Callback {
     return {};
   }
 
-  /// @brief Preflight every destination, stage both Event chains, then
-  /// mutate once. The same actor owns the book throughout this operation.
-  /// Business rejections consume one reply and never change the book.
+  /// @brief Preflight every destination, stage both Event† chains, then
+  /// mutate once. The same actor† owns the book† throughout this operation.
+  /// Business rejections consume one reply and never change the book†.
   void apply(const Command &command) {
     const auto &request = command.request;
     FirmID firm{};
@@ -890,8 +890,8 @@ class Gateway : public Actor, public Actor::Callback {
         live_reservations_ - plan_.reservations_released + notice_occupied() >= limits_.notices)
       rejection = "notice_capacity";
 
-    // A session can receive the Ack as well as both sides of a fill.
-    // Visit each affected destination once, independent of idle sessions.
+    // A session† can receive the Ack† as well as both sides of a fill†.
+    // Visit each affected destination once, independent of idle sessions†.
     destinations_.clear();
     const auto require_reply = [this](std::size_t session) {
       if (reply_demand_[session]++ == 0)
@@ -911,8 +911,8 @@ class Gateway : public Actor, public Actor::Callback {
       const auto available = connection_capacity(i);
       if (demand > available)
         capacity_failure(command, "reply", i, demand, available);
-      // Every reply consumes a private sequence number. Only a live destination also needs
-      // an Event row, because send_private() writes history even for a disconnected session.
+      // Every reply consumes a private sequence† number. Only a live destination also needs
+      // an Event† row, because send_private() writes history even for a disconnected session†.
       if (sessions_[i].active != no_connection)
         private_count += demand;
       if (demand > optiq::max_application_sequence - sessions_[i].outbound)
@@ -936,8 +936,8 @@ class Gateway : public Actor, public Actor::Callback {
         capacity_failure(command, "publication", command.session, plan_.changes.size(), available);
     }
 
-    // No other command can consume the checked credits until we return.
-    // Batch allocation happens before commit, including every private Fill.
+    // No other command can consume the checked credits† until we return.
+    // Batch allocation happens before commit, including every private Fill†.
     PrivateOutput output(*this, state_->transport.tcp_id, private_count);
     order_transport::StagedPipe market(*this, market_destination_);
     if (rejection.empty()) {
@@ -990,14 +990,14 @@ class Gateway : public Actor, public Actor::Callback {
       report_completion(command, applied, encoded, rejection, matcher_time.count());
   }
 
-  /// @brief Projects a live order into the Level 3 fields used by the control snapshot.
+  /// @brief Projects a live order† into the Level 3† fields used by the control snapshot.
   static Json order_row(const BookOrder &row) {
     return Json::object().set("instrument", row.instrument).set("order_id", row.order_id)
         .set("side", static_cast<unsigned>(row.side)).set("price", row.price)
         .set("remaining", row.remaining).set("priority", row.priority);
   }
 
-  /// @brief Reports completed fills, change count, timing, rejection and execution stages for acceptance tests.
+  /// @brief Reports completed fills†, change count, timing, rejection and execution stages for acceptance tests.
   void report_completion(const Command &command, const Sample &applied, const Sample &encoded,
                          std::string_view rejection, std::int64_t matcher_ns) {
     auto fills = Json::array();
@@ -1022,7 +1022,7 @@ class Gateway : public Actor, public Actor::Callback {
     event("command_complete", std::move(row));
   }
 
-  /// @brief Captures the live book, completed sequence numbers and current and peak notice usage.
+  /// @brief Captures the live book†, completed sequence numbers and current and peak notice usage.
   Json snapshot() const {
     auto orders = Json::array();
     for (const auto &order : matcher_.snapshot())
@@ -1053,8 +1053,8 @@ class Gateway : public Actor, public Actor::Callback {
     } else if (tag == "market_frame_prefix_bytes") {
       state_->workers->set_market_frame_prefix(value.is_null() ? SIZE_MAX : value.number());
     } else if (tag == "misroute_market_event") {
-      // The TCP actor has no MarketEvent handler. Simplx returns the genuine
-      // committed batch to this gateway through its normal cross-core path.
+      // The TCP actor† has no MarketEvent handler. Simplx† returns the genuine
+      // committed batch to this gateway† through its normal cross-core path.
       market_destination_ = value.boolean() ? state_->transport.tcp_id : state_->workers->publisher_id();
     } else if (tag == "fail_staging") {
       fail_staging_ = value.boolean();
@@ -1163,7 +1163,7 @@ class Gateway : public Actor, public Actor::Callback {
     std::erase_if(controls_, [&](auto &control) { return !serve_control(control); });
   }
 
-  /// @brief Ordinary requests execute in the Event handler. Only logon and
+  /// @brief Ordinary requests execute in the Event† handler. Only logon† and
   /// recovery need callbacks while a prior socket or partial write completes.
   void service_recovery() {
     std::erase_if(recovering_, [&](std::size_t slot) {
@@ -1175,7 +1175,7 @@ class Gateway : public Actor, public Actor::Callback {
   }
 
 public:
-  /// @brief Initializes the actor's book, indexes, bounded buffers and callback.
+  /// @brief Initializes the actor's† book†, indexes, bounded buffers and callback.
   explicit Gateway(const GatewayInit &init)
       : limits_(init.config.limits), state_(init.state), market_destination_(state_->workers->publisher_id()),
         firm_names_(init.config.firm_names), control_(init.options.control_path),
@@ -1219,32 +1219,32 @@ public:
         batch.command_sequence, batch.first + 1, batch.updates.size()));
   }
 
-  /// @brief Private replies can span sessions. Only the envelope count is needed on return.
+  /// @brief Private replies† can span sessions†. Only the envelope count is needed on return.
   void onUndeliveredEvent(const order_transport::ReplyEvent &event) {
     throw std::runtime_error(std::format(
         "undelivered critical Event type=ReplyEvent sender=gateway_matcher count={}", event.records.size()));
   }
 
-  /// @brief Identify the socket whose logon or recovery message could not reach transport.
+  /// @brief Identify the socket whose logon† or recovery message could not reach transport.
   void onUndeliveredEvent(const order_transport::SessionEvent &event) {
     throw std::runtime_error(std::format(
         "undelivered critical Event type=SessionEvent sender=gateway_matcher slot={} sequence={}",
         event.slot, event.sequence));
   }
 
-  /// @brief Losing the retirement marker prevents safe reuse of this socket slot.
+  /// @brief Losing the retirement marker prevents safe reuse of this socket slot†.
   void onUndeliveredEvent(const order_transport::Retired &event) {
     throw std::runtime_error(std::format(
         "undelivered critical Event type=Retired sender=gateway_matcher slot={}", event.slot));
   }
 
-  /// @brief BlueZone could not take ownership of the offered disconnect notices.
+  /// @brief BlueZone† could not take ownership of the offered disconnect notices†.
   void onUndeliveredEvent(const NoticeEvent &event) {
     throw std::runtime_error(std::format(
         "undelivered critical Event type=NoticeEvent sender=gateway_matcher lane={}", event.lane));
   }
 
-  /// @brief A fatal exception must fence later Events even in this same batch.
+  /// @brief A fatal exception must fence later Events† even in this same batch.
   void onEvent(const order_transport::InputEvent &input) noexcept {
     if (state_->failed.load(std::memory_order_acquire))
       return;
@@ -1257,7 +1257,7 @@ public:
     }
   }
 
-  /// @brief Perform session maintenance between batches, including when idle.
+  /// @brief Perform session† maintenance between batches, including when idle.
   void onCallback() noexcept {
     try {
       if (state_->failed.load())
@@ -1284,13 +1284,13 @@ public:
   }
 };
 
-/// @brief Adapts asynchronous Simplx failures to the application's fatal error state.
+/// @brief Adapts asynchronous Simplx† failures to the application's fatal error state.
 class AppExceptionHandler final : public tredzone::AsyncExceptionHandler {
   AppState &state_;
 public:
   /// @brief Retains the application state for the engine's lifetime.
   explicit AppExceptionHandler(AppState &state) : state_(state) {}
-  /// @brief Simplx forwards exceptions from both delivery and sender-side return handlers here.
+  /// @brief Simplx† forwards exceptions from both delivery and sender-side return handlers here.
   /// The supervisor logs the first fatal diagnostic after the engine joins.
   void onEventException(Actor *, const std::type_info &, const char *, const Actor::Event &,
                         const char *reason) noexcept override {
@@ -1304,7 +1304,7 @@ public:
   }
 };
 
-/// @brief Checks effective FIFO scheduling and singleton affinity for a Linux worker.
+/// @brief Checks effective FIFO scheduling† and singleton affinity† for a Linux worker.
 bool real_time(int id, unsigned expected_cpu) {
   cpu_set_t affinity;
   CPU_ZERO(&affinity);
@@ -1364,8 +1364,8 @@ int run_app(const AppOptions &options, const volatile std::sig_atomic_t &stoppin
                                state_ptr->fail(error);
                              });
   start.addActor<Gateway>(matcher_cpu, GatewayInit{options, config, state});
-  // Simplx temporarily pins the engine constructor to each worker CPU for
-  // allocation and actor initialization. Keep that work off the supervisor.
+  // Simplx† temporarily pins the engine constructor to each worker CPU for
+  // allocation and actor† initialization. Keep that work off the supervisor.
   int startup_tid{};
   auto engine = std::async(std::launch::async, [&] {
     startup_tid = ::gettid();
@@ -1374,7 +1374,7 @@ int run_app(const AppOptions &options, const volatile std::sig_atomic_t &stoppin
   const auto until = Clock::now() + 3s;
   for (;;) {
     if (state->failed.load()) {
-      // An Event can return before READY. Join before sampling matcher-owned watermarks.
+      // An Event† can return before READY. Join before sampling matcher†-owned watermarks†.
       engine.reset();
       throw std::runtime_error(std::string(state->error.data()) +
         " last_committed=" + std::to_string(state->last_committed) +

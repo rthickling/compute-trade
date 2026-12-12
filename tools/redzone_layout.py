@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 ## @file
-# @brief CPU and boot-plan helper used by the [RedZone recipes](../docs/redzone.md#just-recipes).
-"""Choose two RedZone CPUs and general-purpose housekeeping from this host.
+# @brief CPU and boot-plan helper used by the [RedZone† recipes](../docs/redzone.md#just-recipes).
+"""Choose two RedZone† CPUs and general-purpose housekeeping† from this host.
 
-RedZone uses two physical cores (matcher + publisher). Everything else stays
-general-purpose; BlueZone runs on one housekeeping CPU under normal scheduling.
+RedZone† uses two physical cores† (matcher† + publisher†). Everything else stays
+general-purpose; BlueZone† runs on one housekeeping† CPU under normal scheduling.
 
 Selection rules (override with flags or REDZONE_* environment variables):
 1. If the kernel already isolates exactly two CPUs, use those (sorted).
-2. Otherwise take the two highest non-boot physical cores' primary threads.
-3. BlueZone defaults to the highest remaining primary thread.
+2. Otherwise take the two highest non-boot physical cores†' primary threads.
+3. BlueZone† defaults to the highest remaining primary thread.
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ def boot_core(cores: dict[tuple[int, int], list[int]]) -> tuple[int, int] | None
     return None
 
 
-## @brief Selects worker CPUs and derives current and post-nosmt housekeeping sets.
+## @brief Selects worker CPUs and derives current and post-nosmt housekeeping† sets.
 # @details The boot command line uses post-nosmt primaries for interrupt affinity. The result remains a plan, with effective isolation checked by redzone_status.
 def layout(matcher=None, publisher=None, blue=None) -> dict:
     online = online_cpus()
@@ -114,7 +114,7 @@ def layout(matcher=None, publisher=None, blue=None) -> dict:
     if matcher is None or publisher is None:
         if len(primaries) < 2:
             raise ValueError("need at least two non-boot physical cores for RedZone")
-        # Highest-numbered physical cores: prefer leaving low cores for the OS.
+        # Highest-numbered physical cores†: prefer leaving low cores for the OS.
         publisher = publisher if publisher is not None else primaries[-2]
         matcher = matcher if matcher is not None else primaries[-1]
 
@@ -125,7 +125,7 @@ def layout(matcher=None, publisher=None, blue=None) -> dict:
         missing = sorted(red - online)
         raise ValueError(f"RedZone CPUs not online: {missing}")
 
-    # Primaries across every physical core (including the boot core).
+    # Primaries across every physical core† (including the boot core).
     all_primaries = []
     for key, cpus in sorted(cores.items()):
         cpu = primary(cpus, online)

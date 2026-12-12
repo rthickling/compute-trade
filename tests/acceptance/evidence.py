@@ -1,24 +1,24 @@
 ## @file
-# @brief Evidence format and validation for [workloads](../../docs/workloads.md) and [matcher measurements](../../docs/matcher-benchmark.md).
-"""Validate paced-load and matcher-only evidence without timing thresholds.
+# @brief Evidence format and validation for [workloads](../../docs/workloads.md) and [matcher† measurements](../../docs/matcher-benchmark.md).
+"""Validate paced-load and matcher†-only evidence without timing thresholds.
 
 All inputs are JSON. For `workload`, --trace and --regenerated contain
 `near_best_ticks` (a nonnegative price band) and a `scenarios` object with
 `thin_quiet`, `deep_quiet`, `thin_shock`, and `deep_shock`. Each scenario
-contains its instrument, seed, starting orders, commands, and observations.
-Orders carry instrument, side (1/2), price, quantity, and order_id. Commands
+contains its instrument†, seed, starting orders, commands, and observations†.
+Orders carry instrument†, side (1/2), price, quantity, and order_id. Commands
 carry id, operation (new/cancel/replace), phase (quiet/shock/replenishment),
 and planned_ns relative to the load origin. New and replace commands also
-carry instrument, side, price, and quantity. Each command has an observation
-with id, best_bid, best_ask, available_buy_quantity, ordered fills (price and
+carry instrument†, side, price, and quantity. Each command has an observation†
+with id, best_bid, best_ask, available_buy_quantity, ordered fills† (price and
 quantity plus identity), and prices_crossed. Shock cancellations additionally
-record cancel_rule in the scenario and cancelled_quantity in the observation.
+record cancel_rule in the scenario and cancelled_quantity in the observation†.
 
 The --runs file contains a `runs` array. Each workload run identifies run_id,
 build_id, scenario, and trace_id (digest of initial_book and commands). Its
 requests match the command IDs in scheduled order. Each contains zero or more
 send_attempts_ns. A request can also carry encoded_ns, submitted_ns (full
-frame accepted by the socket), reply_decoded_ns, reply_correlated_ns, outcome
+frame† accepted by the socket), reply_decoded_ns, reply_correlated_ns, outcome
 (accepted/rejected), matcher_ns, lateness_ns and rtt_ns. Timestamps use the
 same relative origin as planned_ns. A run supplies drain_until_ns, counts,
 peak_outstanding, backlog_drained, and market_data_enabled. Request counts
@@ -32,9 +32,9 @@ For `matcher`, --runs contains environment, timing, and an ordered `pairs`
 array. Timing records start, stop, overhead_ns, exclusions, fill_recording,
 event_preparation_included, and notice_preparation_included. Each pair has
 case_id, phase (exploration/confirmation), working_set_bytes, trace_id and two
-runs in execution order. The trace ID identifies both the starting book and
+runs in execution order. The trace ID identifies both the starting book† and
 commands. Each run has run_id, variant, build_id, trace_id, timing_only, work
-(ordered fills and fill_count, operation_counts, maker_visits, price_visits,
+(ordered fills† and fill_count, operation_counts, maker_visits, price_visits,
 and output_counts), raw
 samples_ns and sample_count. A case repeated under the same conditions must
 include both run orders. Optional cache_observations is a list. Each entry
@@ -99,7 +99,7 @@ def validate_counts(counts, context):
         nonnegative(count, f"{context}.{field}")
 
 
-## @brief Hashes the canonical starting book and ordered commands to identify the submitted workload.
+## @brief Hashes the canonical starting book† and ordered commands to identify the submitted workload.
 def trace_id(scenario):
     inputs = {field: scenario[field] for field in ("initial_book", "commands")}
     canonical = json.dumps(
@@ -131,7 +131,7 @@ def starting_liquidity(book, instrument, band, context):
     )
 
 
-## @brief Validates correlated trace observations and summarizes command pressure, crossing and depth by phase.
+## @brief Validates correlated trace observations† and summarizes command pressure, crossing† and depth by phase.
 def observations(scenario, name):
     commands = scenario["commands"]
     observed = scenario["observations"]
@@ -214,7 +214,7 @@ def observations(scenario, name):
 
 ## @brief Checks deterministic regeneration and paired scenario geometry and shock input equivalence.
 def validate_traces(trace, regenerated):
-    # JSON round trips normalize key order but preserve book/command/fill order.
+    # JSON round trips normalize key order but preserve book†/command/fill† order.
     require(trace == regenerated, "trace regeneration", "regenerated evidence differs")
     scenarios = trace["scenarios"]
     require(set(scenarios) == set(SCENARIOS), "traces", "expected all four scenarios")
@@ -623,7 +623,7 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-## @brief Dispatches workload or matcher evidence validation and prints the computed summary.
+## @brief Dispatches workload or matcher† evidence validation and prints the computed summary.
 def main():
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     subparsers = parser.add_subparsers(dest="kind", required=True)

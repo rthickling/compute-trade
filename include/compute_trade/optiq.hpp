@@ -1,5 +1,5 @@
 /// @file
-/// @brief Fixed-buffer codec for Optiq order entry and the exchange replay extension.
+/// @brief Fixed-buffer codec for Optiq† order entry† and the exchange replay† extension.
 
 #pragma once
 
@@ -21,8 +21,8 @@
 
 namespace compute_trade::optiq {
 
-/// @brief Template IDs from the Optiq OEG v354 subset and Compute Trade session control.
-/// @see The [order-entry contract](../../docs/architecture.md#tcp-contract) identifies the upstream specification.
+/// @brief Template IDs from the Optiq† OEG v354 subset and Compute Trade session† control.
+/// @see The [order-entry† contract](../../docs/architecture.md#tcp-contract) identifies the upstream specification.
 enum class Template : std::uint16_t {
   NewOrder = 1,
   Ack = 3,
@@ -39,44 +39,44 @@ enum class Template : std::uint16_t {
   ReplayComplete = 202
 };
 
-constexpr std::size_t header_size = 10; ///< Two-byte inclusive length plus the SBE header.
-constexpr std::size_t max_frame_size = 256; ///< Largest accepted inclusive frame length.
+constexpr std::size_t header_size = 10; ///< Two-byte inclusive length plus the SBE† header.
+constexpr std::size_t max_frame_size = 256; ///< Largest accepted inclusive frame† length.
 /// @brief Wire null for uncorrelated private messages and absent client order references.
 constexpr std::int64_t null_client_order_id =
     std::numeric_limits<std::int64_t>::min();
 /// @brief Unsigned 64-bit wire null, also used for absent priority and timing fields.
 constexpr std::uint64_t null_order_id =
     std::numeric_limits<std::uint64_t>::max();
-/// @brief Reserved all-ones value outside the usable replay sequence range.
+/// @brief Reserved all-ones value outside the usable replay† sequence range.
 constexpr std::uint32_t null_sequence =
     std::numeric_limits<std::uint32_t>::max();
-/// Highest assignable application sequence. The next value can bound replay and all ones denotes null.
+/// Highest assignable application sequence. The next value can bound replay† and all ones denotes null.
 constexpr std::uint32_t max_application_sequence = null_sequence - 2;
-/// Wire values for the continuous, lit, day-order subset accepted by the gateway.
+/// Wire values for the continuous, lit, day-order subset accepted by the gateway†.
 constexpr std::uint8_t continuous_trading = 1, lit_order = 1, day_order = 0;
 /// An empty instruction bitmap allows ordinary lit execution.
 constexpr std::uint8_t no_execution_instructions = 0;
-/// Ack Type codes used for entry and amendment respectively.
+/// Ack† Type codes used for entry and amendment† respectively.
 constexpr std::uint8_t new_order_ack = 0, replace_ack = 1;
-/// Independent Ack Qualifiers bits in the v354 field bitmap.
+/// Independent Ack† Qualifiers bits in the v354 field bitmap.
 constexpr std::uint8_t ack_with_client_id = 1u << 2;
 constexpr std::uint8_t ack_reports_entry_execution = 1u << 6;
 constexpr std::uint8_t ack_executed_on_entry = 1u << 7;
-/// LogonReject codes emitted for an unknown access or an unsuccessful session attachment.
+/// LogonReject codes emitted for an unknown access or an unsuccessful session† attachment.
 constexpr std::uint8_t unknown_access_reject = 1, session_attach_reject = 2;
-/// Logon Queueing Indicator requesting that throttled messages be queued.
+/// Logon† Queueing Indicator requesting that throttled messages be queued.
 constexpr std::uint8_t queue_on_throttle = 1;
-/// Kill reasons for explicit cancellation and disconnect cleanup.
+/// Kill† reasons for explicit cancellation and disconnect cleanup.
 constexpr std::uint16_t client_cancel = 1;
 constexpr std::uint16_t disconnect_cancel = 11;
 
-/// Exchange-local Reject Error Code values from the [TCP contract](../../docs/architecture.md#tcp-contract).
+/// Exchange-local Reject† Error Code values from the [TCP contract](../../docs/architecture.md#tcp-contract).
 namespace reject_code {
 constexpr std::uint16_t invalid_request = 1, unauthorised_firm = 2, unknown_instrument = 3,
                         inaccessible_order = 4, invalid_amendment = 5, capacity = 6, invalid_sequence = 7;
 } // namespace reject_code
 
-/// @brief Validates and pads a one- to eight-byte configured firm name.
+/// @brief Validates and pads a one- to eight-byte configured firm† name.
 /// @param text Name containing non-NUL ASCII bytes.
 /// @throws std::invalid_argument If the name is empty, too long or contains disallowed bytes.
 inline Firm firm_id(std::string_view text) {
@@ -93,10 +93,10 @@ inline Firm firm_id(std::string_view text) {
 
 /// @brief Host-side projection of the fields used by the supported templates.
 /// @details Only fields identified by the template's layout are encoded.
-/// For Fill, price is the maker's execution price and quantity is executed units.
+/// For Fill†, price is the maker's† execution price and quantity is executed units.
 struct Message {
   Template type{};
-  std::uint32_t sequence{}; ///< Template-specific sequence or frontier. Logon Ack carries the inbound watermark.
+  std::uint32_t sequence{}; ///< Template-specific sequence or frontier. Logon Ack carries the inbound watermark†.
   Firm firm{};
   std::int64_t client_order_id{null_client_order_id};
   std::int64_t original_client_order_id{null_client_order_id};
@@ -106,8 +106,8 @@ struct Message {
   std::int64_t price{};
   std::uint64_t quantity{};
   std::uint64_t priority{null_order_id};
-  std::uint64_t leaves{}; ///< Private Fill quantity remaining on this order after the execution.
-  std::uint64_t time{}; ///< First private timestamp, Trade Time on a Fill.
+  std::uint64_t leaves{}; ///< Private Fill† quantity remaining on this order after the execution.
+  std::uint64_t time{}; ///< First private timestamp, Trade Time† on a Fill†.
   std::uint64_t book_in_time{null_order_id}; ///< Sampled UTC epoch nanoseconds where available.
   std::uint8_t order_type{limit_order};
   std::uint8_t time_in_force{day_order};
@@ -125,18 +125,18 @@ struct Message {
   std::uint16_t rejected_message_id{std::numeric_limits<std::uint16_t>::max()};
   std::uint32_t logical_access_id{};
   std::uint16_t partition_id{};
-  std::uint32_t last_sequence{}; ///< Client's processed watermark on Logon or inclusive end of a ReplayGap.
-  std::uint32_t first_sequence{}; ///< Inclusive start of the missing range in ReplayGap.
-  std::uint32_t execution_id{}; ///< Shared execution identifier across the maker and taker fills.
+  std::uint32_t last_sequence{}; ///< Client's processed watermark† on Logon† or inclusive end of a ReplayGap†.
+  std::uint32_t first_sequence{}; ///< Inclusive start of the missing range in ReplayGap†.
+  std::uint32_t execution_id{}; ///< Shared execution identifier† across the maker† and taker† fills†.
   bool has_optional_groups{}; ///< Set on decode when any repeating group contains entries.
 };
 
-/// @brief Fixed-capacity frame storage with the byte count of its valid prefix.
+/// @brief Fixed-capacity frame† storage with the byte count of its valid prefix.
 struct Frame {
   std::array<std::byte, max_frame_size> bytes{};
   std::size_t size{}; ///< Valid byte count starting at the TCP length field.
 
-  /// @return The valid prefix for reading or sending. The view borrows the frame.
+  /// @return The valid prefix for reading or sending. The view borrows the frame†.
   std::span<const std::byte> view() const {
     return std::span<const std::byte>(bytes).first(size);
   }
@@ -171,7 +171,7 @@ void store(std::span<std::byte> bytes, std::size_t offset, T value) {
   std::memcpy(bytes.data() + offset, &bits, sizeof(bits));
 }
 
-/// @brief Writes all eight bytes of a padded firm field.
+/// @brief Writes all eight bytes of a padded firm† field.
 inline void store_firm(std::span<std::byte> bytes, const Firm &firm) {
   for (std::size_t i = 0; i < firm.size(); ++i) {
     bytes[i] = static_cast<std::byte>(firm[i]);
@@ -187,7 +187,7 @@ inline Firm load_firm(std::span<const std::byte> bytes) {
   return firm;
 }
 
-/// Values emitted by the demo for mandatory order-entry and execution fields.
+/// Values emitted by the demo for mandatory order-entry† and execution fields.
 constexpr std::int32_t execution_short_code = 1;
 constexpr std::uint8_t dealing_on_own_account = 1, house_account = 2;
 constexpr std::uint8_t continuous_phase = 1, conventional_trade = 1;
@@ -200,7 +200,7 @@ constexpr std::size_t group_header_size = 2, group_count_offset = 1;
 
 /// @brief Fixed-block size and ordered repeating-group block widths for one template.
 struct Layout {
-  std::uint16_t size; ///< SBE fixed block length, excluding envelope and repeating groups.
+  std::uint16_t size; ///< SBE† fixed block length, excluding envelope and repeating groups.
   std::span<const std::uint8_t> groups{}; ///< Block width expected in each two-byte group header.
   std::uint16_t schema{};
   std::uint16_t version{oeg_version};
@@ -251,9 +251,9 @@ constexpr std::uint16_t null_short = std::numeric_limits<std::uint16_t>::max();
 constexpr std::int32_t null_int = std::numeric_limits<std::int32_t>::min();
 
 /// Wire bytes in each template's fixed body, excluding the TCP length prefix,
-/// SBE header and all repeating groups. This is the SBE header's blockLength field.
+/// SBE† header and all repeating groups. This is the SBE† header's blockLength field.
 namespace block_length {
-/// @name Optiq OEG v354 templates
+/// @name Optiq† OEG v354 templates
 /// @{
 inline constexpr std::uint16_t new_order = 74;
 inline constexpr std::uint16_t ack = 133;
@@ -267,11 +267,11 @@ inline constexpr std::uint16_t logon_ack = 12;
 inline constexpr std::uint16_t logon_reject = 17;
 /// @}
 
-/// @name Compute Trade replay extension
+/// @name Compute Trade replay† extension
 /// @{
-inline constexpr std::uint16_t confirm = 4;         ///< Client's confirmed private sequence.
-inline constexpr std::uint16_t replay_complete = 4; ///< Private sequence through which replay is complete.
-inline constexpr std::uint16_t replay_gap = 8;      ///< First and last missing private sequences.
+inline constexpr std::uint16_t confirm = 4;         ///< Client's confirmed private sequence†.
+inline constexpr std::uint16_t replay_complete = 4; ///< Private sequence† through which replay† is complete.
+inline constexpr std::uint16_t replay_gap = 8;      ///< First and last missing private sequences†.
 /// @}
 } // namespace block_length
 
@@ -309,14 +309,14 @@ constexpr Layout layout(Template type) {
   throw std::invalid_argument("unsupported OEG template ID");
 }
 
-/// @brief Encodes the sequence, firm and first timestamp in common private bodies.
+/// @brief Encodes the sequence, firm† and first timestamp in common private bodies.
 inline void private_common(std::span<std::byte> body, const Message &message) {
   store(body, offset::common::sequence, message.sequence);
   store_firm(body.subspan(offset::common::firm), message.firm);
   store(body, offset::common::time, message.time);
 }
 
-/// @brief Writes the Ack, Kill or Reject common fields and marks unmeasured timings null.
+/// @brief Writes the Ack†, Kill† or Reject† common fields and marks unmeasured timings null.
 inline void private_reply(std::span<std::byte> body, const Message &message) {
   private_common(body, message);
   store(body, offset::private_reply::gateway_in_from_member, null_order_id);
@@ -328,7 +328,7 @@ inline void private_reply(std::span<std::byte> body, const Message &message) {
   store(body, offset::private_reply::client_order_id, message.client_order_id);
 }
 
-/// @brief Reads the prefix shared by application requests and private replies.
+/// @brief Reads the prefix shared by application requests and private replies†.
 inline void read_private_common(Message &message,
                                 std::span<const std::byte> body) {
   message.sequence = load<std::uint32_t>(body, offset::common::sequence);
@@ -336,7 +336,7 @@ inline void read_private_common(Message &message,
   message.time = load<std::uint64_t>(body, offset::common::time);
 }
 
-/// @brief Writes the instrument, market model, side and order type at a template-specific offset.
+/// @brief Writes the instrument†, market model, side and order type at a template-specific offset.
 inline void request_instrument(std::span<std::byte> body, std::size_t base,
                                const Message &message) {
   store(body, base, message.instrument);
@@ -345,7 +345,7 @@ inline void request_instrument(std::span<std::byte> body, std::size_t base,
   store(body, base + offset::instrument::order_type, message.order_type);
 }
 
-/// @brief Reads the request instrument fields from the specified block offset.
+/// @brief Reads the request instrument† fields from the specified block offset.
 inline void read_request_instrument(Message &message,
                                     std::span<const std::byte> body,
                                     std::size_t base) {
@@ -357,15 +357,15 @@ inline void read_request_instrument(Message &message,
 
 } // namespace detail
 
-/// @brief Largest ordinary private reply produced by this encoder, with empty groups.
-/// The handoff can reserve each record before the book is committed.
+/// @brief Largest ordinary private reply† produced by this encoder, with empty groups.
+/// The handoff can reserve each record before the book† is committed.
 inline constexpr auto max_reply_size = std::max({
     detail::layout(Template::Ack).encoded_size(), detail::layout(Template::Fill).encoded_size(),
     detail::layout(Template::Kill).encoded_size(), detail::layout(Template::Reject).encoded_size()});
 static_assert(max_reply_size <= max_frame_size);
 
-/// @brief Validates the inclusive TCP frame length in a complete envelope header.
-/// @return Declared frame size. Its body may still be arriving on the socket.
+/// @brief Validates the inclusive TCP frame† length in a complete envelope header.
+/// @return Declared frame† size. Its body may still be arriving on the socket.
 /// @throws std::invalid_argument If the envelope header is incomplete or the length is out of bounds.
 inline std::size_t frame_length(std::span<const std::byte> bytes) {
   if (bytes.size() < header_size) {
@@ -378,7 +378,7 @@ inline std::size_t frame_length(std::span<const std::byte> bytes) {
   return length;
 }
 
-/// @brief Encodes one message into caller-owned frame storage.
+/// @brief Encodes one message into caller-owned frame† storage.
 /// @param message Message whose template selects the layout.
 /// @param[out] frame Destination with a fully written valid prefix and empty repeating groups.
 /// @details Bytes past the encoded prefix may retain earlier contents.
@@ -526,18 +526,18 @@ inline void encode_into(const Message &message, Frame &frame) {
   }
 }
 
-/// @return A new frame value containing the encoded message.
+/// @return A new frame† value containing the encoded message.
 inline Frame encode(const Message &message) {
   Frame frame;
   encode_into(message, frame);
   return frame;
 }
 
-/// @brief Decodes a complete frame and validates its envelope, layout and group boundaries.
-/// @param bytes Exactly one whole frame, including the TCP length prefix.
+/// @brief Decodes a complete frame† and validates its envelope, layout and group boundaries.
+/// @param bytes Exactly one whole frame†, including the TCP length prefix.
 /// @return The supported fields and whether any optional group contained entries.
-/// @throws std::invalid_argument If framing, layout or replay-control sequence values are invalid.
-/// @details The gateway separately validates application fields such as side, firm and order attributes.
+/// @throws std::invalid_argument If framing, layout or replay†-control sequence values are invalid.
+/// @details The gateway† separately validates application fields such as side, firm† and order attributes.
 inline Message decode(std::span<const std::byte> bytes) {
   using namespace detail;
   const auto length = frame_length(bytes);

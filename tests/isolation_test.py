@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 ## @file
-# @brief Live test for an isolated, real-time RedZone boot.
-"""RedZone scheduling checks. Skips with status 77 when isolated CPUs or realtime priority are unavailable."""
+# @brief Live test for an isolated, real-time RedZone† boot.
+"""RedZone† scheduling checks. Skips with status 77 when isolated CPUs or realtime priority are unavailable."""
 
 import json
 import os
@@ -45,11 +45,11 @@ def read_ready(process, timeout):
 
 
 
-## @brief Bounds cleanup of the isolated FIFO workers after a test.
+## @brief Bounds cleanup of the isolated SCHED_FIFO† workers after a test.
 def stop_exchange(process):
     """Stop the exchange without hiding the test failure.
 
-    A RedZone matcher spins at SCHED_FIFO on an isolated core, so SIGINT can
+    A RedZone† matcher† spins at SCHED_FIFO† on an isolated core, so SIGINT can
     sit pending on that thread. Kill the process, and keep any wait timeout
     inside this function.
     """
@@ -69,7 +69,7 @@ def stop_exchange(process):
             print("exchange process did not exit after SIGKILL", file=sys.stderr)
 
 
-## @brief Verifies effective FIFO policies and CPU pinning and checks a real order and its market update.
+## @brief Verifies effective SCHED_FIFO† policies and CPU pinning and checks a real order and its market update.
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: isolation_test.py EXCHANGE_EXECUTABLE")
@@ -114,7 +114,7 @@ def main():
             assert os.sched_getaffinity(blue["thread_id"]) == {layout["blue"]}, blue
             assert layout["blue"] not in set(layout["isolated_now"])
 
-            # A resting order is held until the market feed can publish it.
+            # A resting order† is held until the market feed can publish it.
             subscriber = Subscriber(socket.create_connection(
                 ("127.0.0.1", int(fields["market_port"])), timeout=5))
             session = Session(socket.create_connection(("127.0.0.1", int(fields["port"])), timeout=5))

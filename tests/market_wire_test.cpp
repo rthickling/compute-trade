@@ -26,7 +26,7 @@ T load(const std::array<std::byte, 64> &bytes, std::size_t offset) {
   return value;
 }
 
-/// @brief Checks encoded frame size, alignment, template header and every update field.
+/// @brief Checks encoded frame† size, alignment, template header and every update field.
 void update_frame_matches_the_published_layout() {
   static_assert(sizeof(compute_trade::market_wire::UpdateFrame) == 64);
   static_assert(alignof(compute_trade::market_wire::UpdateFrame) == 64);

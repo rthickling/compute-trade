@@ -1,5 +1,5 @@
 /// @file
-/// @brief Dedicated-build malloc probe for fresh Simplx Event allocator backing.
+/// @brief Dedicated-build malloc probe for fresh Simplx† Event† allocator backing.
 
 #include <sched.h>
 #include <time.h>

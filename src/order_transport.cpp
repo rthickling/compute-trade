@@ -1,5 +1,5 @@
 /// @file
-/// @brief BlueZone order-entry listener, frame assembly and nonblocking reply delivery.
+/// @brief BlueZone† order-entry† listener†, frame† assembly and nonblocking reply delivery.
 
 #include "order_transport.hpp"
 
@@ -30,9 +30,9 @@ using tredzone::Actor;
 // A missing TCP delivery can invalidate packet provenance. This deadline
 // halts a stalled sequencer and never grants a later order priority.
 constexpr auto ingress_delivery_timeout = 30s;
-constexpr auto private_write_timeout = 30s; ///< Maximum time without TCP progress on a private reply.
-constexpr std::size_t receive_buffer_bytes = 4096; ///< Per-connection storage for partial and coalesced frames.
-// poll() watches the listener and packet observer before the accepted sockets.
+constexpr auto private_write_timeout = 30s; ///< Maximum time without TCP progress on a private reply†.
+constexpr std::size_t receive_buffer_bytes = 4096; ///< Per-connection storage for partial and coalesced frames†.
+// poll() watches the listener† and packet observer before the accepted sockets.
 constexpr std::size_t observer_poll_index = 1;
 constexpr std::size_t first_connection_poll_index = observer_poll_index + 1;
 constexpr short peer_terminal_events = POLLRDHUP | POLLHUP | POLLERR;
@@ -43,26 +43,26 @@ std::uint64_t nanoseconds(auto since_epoch) {
       std::chrono::duration_cast<std::chrono::nanoseconds>(since_epoch).count());
 }
 
-/// @brief BlueZone-owned socket and partial input/output state for a reusable slot.
+/// @brief BlueZone†-owned socket and partial input/output state for a reusable slot.
 struct TcpConnection {
   Socket fd;
   std::array<std::byte, receive_buffer_bytes> input{};
   std::size_t input_start{}; ///< Offset of the next unconsumed byte in input.
-  std::size_t buffered{}; ///< Unconsumed bytes, including any fragment of the next frame.
+  std::size_t buffered{}; ///< Unconsumed bytes, including any fragment of the next frame†.
   ingress::Peer peer{};
   std::uint64_t dispatched_bytes{}; ///< TCP stream offset immediately preceding input_start.
-  std::size_t staged_bytes{}, staged_frames{}; ///< Complete frames selected by the socket service budget.
+  std::size_t staged_bytes{}, staged_frames{}; ///< Complete frames† selected by the socket service budget.
   bool closing{}; ///< Finish staged input before emitting the ordered close marker.
-  std::optional<ingress::Arrival> close_boundary; ///< Last observed packet when the local close is sequenced.
+  std::optional<ingress::Arrival> close_boundary; ///< Last observed packet when the local close is sequenced†.
   std::size_t released_this_turn{}; ///< Enforce the per-connection limit when a held prefix becomes eligible.
-  std::size_t written{}; ///< Offset into a partially written TCP frame.
+  std::size_t written{}; ///< Offset into a partially written TCP frame†.
   bool free{true}; ///< A closed socket waits for Retired before it is reusable.
-  std::uint64_t submitted{}; ///< Input credits charged by this socket.
-  std::vector<Reply> output; ///< Only BlueZone accesses the pending TCP bytes.
+  std::uint64_t submitted{}; ///< Input credits† charged by this socket.
+  std::vector<Reply> output; ///< Only BlueZone† accesses the pending TCP bytes.
   std::uint64_t received{};
   std::uint64_t sent{};
 
-  /// @brief The matcher charged a credit for this frame before releasing its Event.
+  /// @brief The matcher† charged a credit† for this frame† before releasing its Event†.
   Reply &reserve() {
     if (received - sent >= output.size())
       throw std::logic_error("TCP delivery exceeded private reservation");
@@ -73,7 +73,7 @@ struct TcpConnection {
   bool write_reported{};
 };
 
-/// @brief Startup inputs and fatal-error sink for the order transport actor.
+/// @brief Startup inputs and fatal-error sink for the order transport actor†.
 struct Init {
   const AppOptions &options;
   Transport &transport;
@@ -81,8 +81,8 @@ struct Init {
   std::function<void(std::string_view)> fail;
 };
 
-/// @brief BlueZone TCP actor that delimits incoming frames and drains private replies.
-/// @details Full protocol decoding and session sequencing are owned by the matcher.
+/// @brief BlueZone† TCP actor† that delimits incoming frames† and drains private replies†.
+/// @details Full protocol decoding and session† sequencing† are owned by the matcher†.
 class TcpWorker : public Actor, public Actor::Callback {
   Transport &transport_;
   Diagnostics &diag_;
@@ -93,13 +93,13 @@ class TcpWorker : public Actor, public Actor::Callback {
   std::vector<pollfd> readiness_;
   std::vector<std::size_t> readiness_slots_;
   bool probe_again_{}; ///< A bounded capture read stopped before proving the queue was empty.
-  std::optional<ingress::Arrival> awaiting_tcp_; ///< Ranked packet whose frame has yet to reach socket service.
+  std::optional<ingress::Arrival> awaiting_tcp_; ///< Ranked packet whose frame† has yet to reach socket service.
   Clock::time_point awaiting_since_{};
   std::size_t first_input_{}; ///< Rotate the first eligible socket after each poll.
   int tid_{-1};
   int cpu_{-1};
 
-  /// @brief Builds a diagnostic row with the configured identity and actual transport placement.
+  /// @brief Builds a diagnostic row with the configured identity and actual transport placement†.
   Json with_session(std::size_t index) const {
     const auto &key = transport_.config.sessions[index].key;
     return Json::object().set("logical_access_id", key.access).set("partition_id", key.partition)
@@ -107,13 +107,13 @@ class TcpWorker : public Actor, public Actor::Callback {
         .set("iteration", getCorePerformanceCounters().getLoopTotalCount());
   }
 
-  /// @brief Order EOF after every frame already offered on this pipe. The
-  /// reverse Retired Event fences old replies before the index can be reused.
+  /// @brief Order EOF after every frame† already offered on this pipe. The
+  /// reverse Retired Event† fences old replies before the index can be reused.
   void close(std::size_t index) {
     auto &connection = connections_[index];
     connection.fd.reset();
     connection.closing = true;
-    connection.buffered = connection.staged_bytes; // A partial trailing frame has no priority.
+    connection.buffered = connection.staged_bytes; // A partial trailing frame† has no priority.
   }
 
   /// @brief Accepts one socket into a free slot and publishes its initialized state.
@@ -152,7 +152,7 @@ class TcpWorker : public Actor, public Actor::Callback {
     ingress_.forget(peer); // A connection refused for lack of a slot owns no packet history.
   }
 
-  /// @brief Reports retained bytes after a receive for logged-on sessions with diagnostics enabled.
+  /// @brief Reports retained bytes after a receive for logged-on sessions† with diagnostics enabled.
   void record_partial_input(const Slot &slot, const TcpConnection &connection) {
     if (!diag_.enabled() || connection.buffered == connection.staged_bytes)
       return;
@@ -161,8 +161,8 @@ class TcpWorker : public Actor, public Actor::Callback {
       diag_.record("input_buffered", with_session(session).set("buffered_bytes", connection.buffered - connection.staged_bytes));
   }
 
-  /// Inspect the SBE framing header. Forward a malformed header to the gateway
-  /// after earlier valid frames so its normal connection-local rejection applies.
+  /// Inspect the SBE† framing header. Forward a malformed header to the gateway†
+  /// after earlier valid frames† so its normal connection-local rejection applies.
   static std::size_t next_length(std::span<const std::byte> input, bool &malformed) {
     if (input.size() < optiq::header_size)
       return optiq::header_size;
@@ -175,7 +175,7 @@ class TcpWorker : public Actor, public Actor::Callback {
   }
 
   /// Socket service only. The packet observer independently decides when a
-  /// staged frame may enter the one gateway pipe.
+  /// staged frame† may enter the one gateway† pipe.
   std::size_t stage_buffered(std::size_t index, std::size_t budget, bool logon) {
     auto &c = connections_[index];
     auto &slot = transport_.slots[index];
@@ -207,14 +207,14 @@ class TcpWorker : public Actor, public Actor::Callback {
     return frames;
   }
 
-  /// Frame and lifecycle ordering on the single gateway pipe.
+  /// Frame† and lifecycle ordering on the single gateway† pipe.
   struct Priority {
     ingress::Arrival arrival;
-    bool is_close; ///< Local lifecycle markers follow frames at the same observed boundary.
+    bool is_close; ///< Local lifecycle markers follow frames† at the same observed boundary.
     auto operator<=>(const Priority &) const = default;
   };
 
-  /// Read the frame length from observed bytes if TCP has yet to be serviced.
+  /// Read the frame† length from observed bytes if TCP has yet to be serviced.
   /// A header alone cannot hold up a completed request on another connection.
   std::optional<Priority> head(std::size_t index) {
     auto &c = connections_[index];
@@ -241,7 +241,7 @@ class TcpWorker : public Actor, public Actor::Callback {
     return stamp ? std::optional(Priority{*stamp, false}) : std::nullopt;
   }
 
-  /// Flush the selected stream through its last staged frame ahead of every
+  /// Flush the selected stream through its last staged frame† ahead of every
   /// competitor. Equal packet keys within this stream retain byte order.
   std::size_t release(std::size_t index, ingress::Arrival first_arrival,
                       std::optional<Priority> competitor, std::size_t budget) {
@@ -262,7 +262,7 @@ class TcpWorker : public Actor, public Actor::Callback {
     const auto session = slot.session.load(std::memory_order_acquire);
     stream.verify_and_retire(input.first(bytes));
     Event::Pipe pipe(*this, transport_.gateway_id);
-    // Simplx appends byte allocations. Pad this payload so the following
+    // Simplx† appends byte allocations. Pad this payload so the following
     // InputEvent wrapper starts on its natural alignment.
     constexpr std::size_t alignment = alignof(InputEvent);
     const auto padded = (bytes + alignment - 1) & ~(alignment - 1);
@@ -286,9 +286,9 @@ class TcpWorker : public Actor, public Actor::Callback {
   }
 
   /// An earlier packet can belong to a socket serviced on a later turn.
-  /// Hold the later frame until its predecessor has been framed, without
-  /// waiting on a socket in the matcher or using a timer to guess readiness.
-  /// @see [Order-entry ingress](../docs/architecture.md#order-entry-ingress) for the priority rule.
+  /// Hold the later frame† until its predecessor has been framed, without
+  /// waiting on a socket in the matcher† or using a timer to guess readiness.
+  /// @see [Order-entry† ingress†](../docs/architecture.md#order-entry-ingress) for the priority rule.
   void sequence(bool capture_drained, std::size_t budget, Clock::time_point now) {
     if (std::ranges::none_of(connections_, [](const auto &c) { return c.staged_frames || c.closing; })) {
       awaiting_tcp_.reset();
@@ -309,7 +309,7 @@ class TcpWorker : public Actor, public Actor::Callback {
     }
     for (;;) {
       // Only each connection's head can win because TCP preserves byte order. Pass the runner-up
-      // to release() so it ends the winning batch before a later frame would overtake that competitor.
+      // to release() so it ends the winning batch before a later frame† would overtake that competitor.
       std::optional<Priority> first, second;
       std::size_t winner{};
       for (std::size_t i = 0; i < connections_.size(); ++i) {
@@ -344,13 +344,13 @@ class TcpWorker : public Actor, public Actor::Callback {
       } else if (budget && c.released_this_turn < per_connection) {
         budget -= release(winner, first->arrival, second, std::min(budget, per_connection - c.released_this_turn));
       } else {
-        break; // Leave the next frame at the head when its service budget is exhausted.
+        break; // Leave the next frame† at the head when its service budget is exhausted.
       }
     }
   }
 
   /// @brief Use buffered bytes first, then try a single nonblocking read.
-  /// Logon travels alone until the gateway reopens intake after replay.
+  /// Logon† travels alone until the gateway† reopens intake after replay†.
   std::size_t read_frames(std::size_t index, Clock::time_point now, bool readable,
                           std::size_t budget) {
     auto &connection = connections_[index];
@@ -392,7 +392,7 @@ class TcpWorker : public Actor, public Actor::Callback {
 
   /// @brief A failed send may precede this socket's next input turn. Finish
   /// the eligible prefix already read from TCP before reporting the close.
-  /// This exceptional path is bounded by the receive buffer and ingress credits.
+  /// This exceptional path is bounded by the receive buffer and ingress† credits†.
   void write_failed(std::size_t index) {
     const auto &connection = connections_[index];
     const auto &slot = transport_.slots[index];
@@ -404,8 +404,8 @@ class TcpWorker : public Actor, public Actor::Callback {
     close(index);
   }
 
-  /// @brief Advances a single private reply, preserving its offset across retries.
-  /// @details Return a credit only after TCP has accepted the complete frame.
+  /// @brief Advances a single private reply†, preserving its offset across retries.
+  /// @details Return a credit† only after TCP has accepted the complete frame†.
   /// @return True if a full reply was sent and the caller may send another this turn.
   bool write_frame(std::size_t index, Clock::time_point now, bool writable) {
     auto &connection = connections_[index];
@@ -463,7 +463,7 @@ class TcpWorker : public Actor, public Actor::Callback {
   }
 
   /// @brief Select one bounded, rotating input turn on the single socket
-  /// owner. Socket rotation controls service opportunities. Packet observations control dispatch.
+  /// owner. Socket rotation controls service opportunities. Packet observations† control dispatch.
   /// Output service continues even after the input budget has been used.
   void poll_connections(Clock::time_point now) {
     readiness_.clear();
@@ -532,7 +532,7 @@ class TcpWorker : public Actor, public Actor::Callback {
       }
     }
     // Drain after the TCP reads. At EAGAIN the tap must account for every
-    // byte just staged, since packet sockets see ingress before TCP delivery.
+    // byte just staged, since packet sockets see ingress† before TCP delivery.
     const bool observe = probe_again_ || (readiness_[observer_poll_index].revents & POLLIN) || remaining < turn_budget;
     const bool drained = observe && ingress_.receive();
     probe_again_ = observe && !drained;
@@ -542,7 +542,7 @@ class TcpWorker : public Actor, public Actor::Callback {
   }
 
 public:
-  /// @brief Binds the order listener and preallocates connection and poll state.
+  /// @brief Binds the order listener† and preallocates connection and poll state.
   explicit TcpWorker(const Init &init)
       : transport_(init.transport), diag_(init.diagnostics), fail_(init.fail),
         listener_(app_io::listener(init.options.bind_address, init.options.port, transport_.port, false)),
@@ -564,8 +564,8 @@ public:
     registerCallback(*this);
   }
 
-  /// @brief Preserve a truncated reply before actor destruction releases its socket and buffers.
-  /// An earlier peer disconnect has already handed recovery to the session replay path.
+  /// @brief Preserve a truncated reply before actor† destruction releases its socket and buffers.
+  /// An earlier peer disconnect has already handed recovery to the session† replay† path.
   ~TcpWorker() noexcept override {
     for (std::size_t slot = 0; slot < connections_.size(); ++slot) {
       const auto &connection = connections_[slot];
@@ -584,7 +584,7 @@ public:
         event.slot, event.through, event.bytes.size()));
   }
 
-  /// @brief Copy only the live prefix while the Event page is still valid.
+  /// @brief Copy only the live prefix while the Event page† is still valid.
   /// History retains a separate copy if the connection closed in transit.
   void onEvent(const ReplyEvent &batch) {
     for (const auto &entry : batch.records) {
@@ -599,7 +599,7 @@ public:
     }
   }
 
-  /// @brief Encode session control once. A partial write resumes from local storage.
+  /// @brief Encode session† control once. A partial write resumes from local storage.
   void onEvent(const SessionEvent &event) {
     auto &connection = connections_[event.slot];
     if (!connection.fd)
@@ -617,10 +617,10 @@ public:
     }
   }
 
-  /// @brief Only the gateway can release a closed slot for another socket.
+  /// @brief Only the gateway† can release a closed slot for another socket.
   void onEvent(const Retired &event) { connections_[event.slot].free = true; }
 
-  /// @brief Publishes clock samples and advances nonblocking I/O on each BlueZone turn.
+  /// @brief Publishes clock samples and advances nonblocking I/O on each BlueZone† turn.
   void onCallback() noexcept {
     try {
       const auto now = Clock::now();
@@ -655,7 +655,7 @@ Transport::Transport(const Config &configuration)
     slots.emplace_back();
 }
 
-/// @brief Passes startup inputs and the exchange's failure callback to the BlueZone actor.
+/// @brief Passes startup inputs and the exchange's failure callback to the BlueZone† actor†.
 void add_actor(tredzone::Engine::StartSequence &start, Actor::CoreId cpu, const AppOptions &options,
                Transport &transport, Diagnostics &diagnostics,
                std::function<void(std::string_view)> fail) {

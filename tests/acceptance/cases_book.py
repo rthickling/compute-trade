@@ -1,6 +1,6 @@
 ## @file
-# @brief Live scenarios for the [order and Level 3 contract](README.md#coverage).
-"""Run ordinary order behaviour and Level 3 parity through the exchange's TCP port."""
+# @brief Live scenarios for the [order and Level 3† contract](README.md#coverage).
+"""Run ordinary order behaviour and Level 3† parity through the exchange's TCP port."""
 
 import random
 
@@ -22,9 +22,9 @@ def equal(actual, expected, meaning):
         raise AssertionError(f"{meaning}: expected {expected!r}, got {actual!r}")
 
 
-## @brief Runs each request against the exchange, reference book and subscriber reconstruction.
+## @brief Runs each request against the exchange, reference book† and subscriber† reconstruction.
 class BookTrace:
-    ## @brief Subscribes before the first command and initializes reference-to-exchange ID mappings.
+    ## @brief Subscribes before the first command and initializes reference-to-exchange ID† mappings.
     def __init__(self, exchange):
         self.exchange = exchange
         self.reference = ReferenceExchange(FIRMS, (1, 2))
@@ -72,7 +72,7 @@ class BookTrace:
         )
         return expected
 
-    ## @brief Translates the target ID and checks a total-quantity amendment against the reference.
+    ## @brief Translates the target ID and checks a total-quantity amendment† against the reference.
     def amend(
         self,
         order_id,
@@ -139,7 +139,7 @@ class BookTrace:
             equal(completed["market_update_count"], 0, f"{label} rejection publishes no changes")
         self._verify_market(completed, expected.fills, label)
 
-    ## @brief Checks the expected response fields and records new reference-to-exchange ID pairs.
+    ## @brief Checks the expected response fields and records new reference-to-exchange ID† pairs.
     def _verify_reply(self, reply, expected, request_template, quantity, label):
         if expected.error is not None:
             equal(reply.template_id, wire.REJECT, f"{label} rejection for {expected.error}")
@@ -169,7 +169,7 @@ class BookTrace:
         else:
             equal(order_id, self.ids[expected.order.id], f"{label} target exchange order ID")
 
-    ## @brief Compares ordered fills and live orders after applying the command's market updates.
+    ## @brief Compares ordered fills† and live orders† after applying the command's market updates.
     def _verify_market(self, completed, fills, label):
         actual = [
             (fill["maker_order_id"], fill["taker_order_id"], fill["price"], fill["quantity"])
@@ -203,7 +203,7 @@ class BookTrace:
         )
 
 
-## @brief Checks best price and FIFO execution with a live order in another instrument.
+## @brief Checks best price and FIFO† execution with a live order† in another instrument†.
 def case_price_time_and_instrument(exchange):
     trace = BookTrace(exchange)
     oldest = trace.enter(104, 2).order
@@ -227,10 +227,10 @@ def case_price_time_and_instrument(exchange):
         (Fill(better_bid.id, trade.order.id, 106, 1), Fill(take.order.id, trade.order.id, 105, 1)),
         "sell fills at the highest bid first, leaving a partial maker",
     )
-    trace.enter(106, 2)  # Too expensive to cross the last bid at 105.
+    trace.enter(106, 2)  # Too expensive to cross the last bid† at 105.
 
 
-## @brief Removes a middle FIFO order and verifies the remaining execution order.
+## @brief Removes a middle FIFO† order and verifies the remaining execution order.
 def case_fifo_after_cancelling_middle_order(exchange):
     trace = BookTrace(exchange)
     first = trace.enter(100, 2).order
@@ -251,7 +251,7 @@ def case_fifo_after_cancelling_middle_order(exchange):
     )
 
 
-## @brief Checks that a size reduction uses the original executed quantity and retains FIFO priority.
+## @brief Checks that a size reduction uses the original executed quantity and retains FIFO† priority.
 def case_amendment_preserves_priority_after_partial_fill(exchange):
     trace = BookTrace(exchange)
     first = trace.enter(100, 10).order
@@ -294,7 +294,7 @@ def case_reprice_and_size_increase_lose_priority(exchange):
     )
 
 
-## @brief Exercises cross-session ownership and exchange ID precedence over an original client ID.
+## @brief Exercises cross-session† ownership and exchange ID† precedence over an original client ID†.
 def case_firm_authorisation_and_order_id_precedence(exchange):
     trace = BookTrace(exchange)
     first = trace.enter(110, 4).order
@@ -314,7 +314,7 @@ def case_firm_authorisation_and_order_id_precedence(exchange):
     trace.amend(None, 109, 1, original_id=false_original)
     trace.cancel(None, original_id=false_original)
     trace.amend(first.id, 110, 3, original_id=false_original)
-    trace.amend(first.id, 110, 2, access=2)  # Same firm through another session.
+    trace.amend(first.id, 110, 2, access=2)  # Same firm† through another session†.
     trace.cancel(first.id, original_id=false_original)
     trace.cancel(first.id)
     trace.amend(first.id, 109, 1)
@@ -337,7 +337,7 @@ def case_level3_missing_update_invalidates_view(exchange):
 
     missing = Level3View()
     missing.apply(updates[0])
-    # Withhold sequence 2 before applying sequence 3 to a separate subscriber view.
+    # Withhold sequence 2 before applying sequence 3 to a separate subscriber† view.
     for update in (updates[2], updates[3], updates[1]):
         try:
             missing.apply(update)

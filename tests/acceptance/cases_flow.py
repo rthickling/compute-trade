@@ -1,6 +1,6 @@
 ## @file
 # @brief Live scenarios using [diagnostic barriers](README.md#test-controls) to make flow and recovery states observable.
-"""Ordering, reservation and recovery scenarios over the real order-entry socket."""
+"""Ordering, reservation and recovery scenarios over the real order-entry† socket."""
 
 import time
 
@@ -27,14 +27,14 @@ def _scope(access, partition=1):
     return {"logical_access_id": access, "partition_id": partition}
 
 
-## @brief Waits for one request to be admitted and returns its global sequence.
+## @brief Waits for one request to be admitted and returns its global sequence†.
 def _sequenced(exchange, access, client_order_id):
     return exchange.wait_for(
         "command_sequenced", client_order_id=client_order_id, **_scope(access)
     )["command_sequence"]
 
 
-## @brief Resets the socket and waits until its cancellation command is sequenced.
+## @brief Resets the socket and waits until its cancellation command is sequenced†.
 def _stage_disconnect(exchange, session, access, partition=1):
     session.close(reset=True)
     return exchange.wait_for(
@@ -42,12 +42,12 @@ def _stage_disconnect(exchange, session, access, partition=1):
     )["command_sequence"]
 
 
-## @brief Waits for the completion event of a known global sequence.
+## @brief Waits for the completion event of a known global sequence†.
 def _completed(exchange, command_sequence):
     return exchange.wait_for("command_complete", command_sequence=command_sequence)
 
 
-## @brief Reads the next correlated reply and requires a successful Ack.
+## @brief Reads the next correlated reply and requires a successful Ack†.
 def _ack(session, client_order_id):
     reply = session.reply(client_order_id)
     _equal(reply.template_id, wire.ACK, "private reply template")
@@ -55,13 +55,13 @@ def _ack(session, client_order_id):
     return reply.fields
 
 
-## @brief Enters an instrument-one order and returns the Ack fields.
+## @brief Enters an instrument†-one order and returns the Ack† fields.
 def _add(session, client_order_id, side, price, quantity, *, firm="FIRM1"):
     session.new_order(client_order_id, 1, side, price, quantity, firm=firm)
     return _ack(session, client_order_id)
 
 
-## @brief Projects completion telemetry to ordered maker, taker, price and quantity tuples.
+## @brief Projects completion telemetry to ordered maker†, taker†, price and quantity tuples.
 def _fills(command):
     return [
         (fill["maker_order_id"], fill["taker_order_id"], fill["price"], fill["quantity"])
@@ -69,7 +69,7 @@ def _fills(command):
     ]
 
 
-## @brief Consumes a command's declared updates and verifies their global sequence attribution.
+## @brief Consumes a command's declared updates and verifies their global sequence† attribution.
 def _read_updates(subscriber, command):
     updates = subscriber.consume(command["market_update_count"])
     _equal(
@@ -85,7 +85,7 @@ def _changes(updates):
     return [(update["action"], update["order_id"]) for update in updates]
 
 
-## @brief Checks live IDs are unique and compares each order's instrument, side, price and leaves.
+## @brief Checks live IDs are unique and compares each order's instrument†, side, price and leaves†.
 def _assert_live(exchange, expected):
     orders = exchange.snapshot()["orders"]
     actual = {
@@ -98,7 +98,7 @@ def _assert_live(exchange, expected):
     _equal(actual, expected, "matcher book")
 
 
-## @brief Checks replayed Kill reason, null client ID and the exact affected exchange IDs.
+## @brief Checks replayed† Kill† reason, null client ID† and the exact affected exchange IDs†.
 def _kill_notices(messages, expected_order_ids):
     notices = [message.fields for message in messages if message.template_id == wire.KILL]
     _equal(
@@ -115,7 +115,7 @@ def _kill_notices(messages, expected_order_ids):
     return notices
 
 
-## @brief Checks that all replayed application message sequences are ordered and unique.
+## @brief Checks that all replayed† application message sequences are ordered and unique.
 def _assert_increasing_private_sequences(messages):
     sequences = [
         message.fields["sequence"]
@@ -125,7 +125,7 @@ def _assert_increasing_private_sequences(messages):
     _equal(sequences, sorted(set(sequences)), "replayed private sequence order")
 
 
-## @brief B completes first at ingress, although the order transport services A first.
+## @brief B completes first at ingress†, although the order transport services A first.
 def frame_completion_priority(exchange):
     market = exchange.subscribe()
     seller = exchange.connect(access=4)
@@ -134,7 +134,7 @@ def frame_completion_priority(exchange):
     maker = _add(seller, 1, wire.SELL, 100, 1, firm="FIRM3")["order_id"]
     _equal(_changes(market.consume(1)), [("add", maker)], "one resting unit")
 
-    # A is one byte short. Observe B's whole frame in the exchange socket
+    # A is one byte short. Observe B's whole frame† in the exchange socket
     # before sending that byte. Both buyers are logged on and eligible.
     a_frame = a.encode_new_order(101, 1, wire.BUY, 100, 1)
     b_frame = b.encode_new_order(102, 1, wire.BUY, 100, 1)
@@ -142,7 +142,7 @@ def frame_completion_priority(exchange):
     exchange.wait_for("input_buffered", buffered_bytes=len(a_frame) - 1, **_scope(1))
     with hold_complete_frame(exchange.pid, b, b_frame):
         a.send(a_frame[-1:])
-        # Release B as soon as transport frames A, independently of matcher progress.
+        # Release B as soon as transport frames A, independently of matcher† progress.
         a_batch = exchange.wait_for("input_batch", first_frame=2, count=1, **_scope(1))
     b_batch = exchange.wait_for("input_batch", first_frame=2, count=1, **_scope(2))
     _require(a_batch["event_index"] < b_batch["event_index"], "setup requires A serviced before B")
@@ -159,14 +159,14 @@ def frame_completion_priority(exchange):
     _equal(winners, ["B"], "fill winner (B completed first at ingress, A serviced first)")
 
 
-## @brief A partial SBE request on an unread socket cannot reserve a place in the sequence.
+## @brief A partial SBE† request on an unread socket cannot reserve a place in the sequence.
 def incomplete_input(exchange):
     market = exchange.subscribe()
     a = exchange.connect(access=1)
     b = exchange.connect(access=2)
     frame = a.encode_new_order(101, 1, wire.BUY, 100, 1)
     # The fixture peeks the specified bytes. Here we deliberately supply only
-    # the prefix. B must receive its Ack while A is still unread and incomplete.
+    # the prefix. B must receive its Ack† while A is still unread and incomplete.
     with hold_complete_frame(exchange.pid, a, frame[:-1]):
         first = _add(b, 102, wire.BUY, 100, 1)["order_id"]
         _equal(_changes(market.consume(1)), [("add", first)], "B while A remains incomplete")
@@ -175,14 +175,14 @@ def incomplete_input(exchange):
     _equal(_changes(market.consume(1)), [("add", second)], "A after receiving its final byte")
 
 
-## @brief Split one socket-service batch around a frame completed on a competing stream.
+## @brief Split one socket-service batch around a frame† completed on a competing stream.
 def interleaved_input_batch(exchange):
     market = exchange.subscribe()
     a = exchange.connect(access=1)
     b = exchange.connect(access=2)
     first = a.encode_new_order(101, 1, wire.BUY, 100, 1)
     last = a.encode_new_order(103, 1, wire.BUY, 100, 1)
-    # Hold A's first frame below readiness. B is serviced while A remains held.
+    # Hold A's first frame† below readiness. B is serviced while A remains held.
     # A's second send crosses the low-water mark and TCP supplies both in one read.
     with hold_complete_frame(exchange.pid, a, first):
         b.new_order(102, 1, wire.BUY, 100, 1)
@@ -196,9 +196,9 @@ def interleaved_input_batch(exchange):
     _equal(commands, sorted(commands), "per-frame rank inside a coalesced TCP read")
 
 
-## @brief Verify that an older crossing completes before the next session is sequenced.
+## @brief Verify that an older crossing† completes before the next session† is sequenced†.
 def publication_order(exchange):
-    """The first buyer gets the only fill and publishes the remainder first."""
+    """The first buyer gets the only fill† and publishes the remainder first."""
     subscriber = exchange.subscribe()
     seller = exchange.connect(access=4)
     first = exchange.connect(access=2)
@@ -206,7 +206,7 @@ def publication_order(exchange):
     maker = _add(seller, 1, wire.SELL, 100, 1, firm="FIRM3")["order_id"]
     _equal(_changes(subscriber.consume(1)), [("add", maker)], "resting maker")
 
-    # Market data publishes one removal for the fill, plus an add if any quantity rests.
+    # Market data† publishes one removal for the fill†, plus an add if any quantity rests.
     first.new_order(2, 1, wire.BUY, 100, 2)
     first_sequence = _sequenced(exchange, 2, 2)
     second.new_order(3, 1, wire.BUY, 100, 1, firm="FIRM2")
@@ -237,7 +237,7 @@ def publication_order(exchange):
     _assert_live(exchange, {first_id: (1, wire.BUY, 100, 1), second_id: (1, wire.BUY, 100, 1)})
 
 
-## @brief A removal and a new remainder need two credits even when a later add would fit.
+## @brief A removal and a new remainder need two credits† even when a later add would fit.
 def publication_failure(exchange):
     market = exchange.subscribe()
     seller, buyer = exchange.connect(), exchange.connect(access=2)
@@ -250,7 +250,7 @@ def publication_failure(exchange):
                             "last_committed=1 last_published=1 market_sent=1")
 
 
-## @brief An ordered close cannot partially cancel a session when publication runs out.
+## @brief An ordered close cannot partially cancel a session† when publication runs out.
 def disconnect_failure(exchange):
     market = exchange.subscribe()
     seller = exchange.connect()
@@ -265,7 +265,7 @@ def disconnect_failure(exchange):
 
 ## @brief Exercise requests before and after a disconnect and compare private and market changes.
 def disconnect_command_order(exchange):
-    """The disconnect removes precisely the orders entered on its session."""
+    """The disconnect removes precisely the orders entered on its session†."""
     subscriber = exchange.subscribe()
     departing = exchange.connect(access=1)
     same_firm = exchange.connect(access=2)
@@ -355,9 +355,9 @@ def disconnect_command_order(exchange):
         _require(fill["sequence"] < notices[0]["sequence"], "earlier Fill follows the disconnect")
 
 
-## @brief Polls the snapshot until the delayed reader has saturated the offered notice lanes.
+## @brief Polls the snapshot until the delayed reader has saturated the offered notice lanes†.
 def _stalled_handoff(exchange, waiting):
-    # The matcher may complete the disconnect just before it gets a chance to offer a batch.
+    # The matcher† may complete the disconnect just before it gets a chance to offer a batch.
     deadline = time.monotonic() + 3
     while True:
         snapshot = exchange.snapshot()
@@ -373,7 +373,7 @@ def _stalled_handoff(exchange, waiting):
 
 ## @brief Holds copying and confirmations to exercise both notice limits, then verifies released capacity can be reused.
 def notice_capacity(exchange):
-    """Reservations bound live orders plus every unconfirmed disconnect record."""
+    """Reservations bound live orders† plus every unconfirmed disconnect record."""
     exchange.subscribe()
     old = exchange.connect(access=1, partition=2)
     old_order = _add(old, 20, wire.SELL, 100, 1)
@@ -452,9 +452,9 @@ def notice_capacity(exchange):
     _equal(exchange.snapshot()["notice_slots_occupied"], 5, "retry reserves exactly one slot")
 
 
-## @brief Uses the capacity freed by a full fill and client cancel for later entries.
+## @brief Uses the capacity freed by a full fill† and client cancel for later entries.
 def notice_reservation_release(exchange):
-    """A full fill and a requested cancel each release a live order's slot."""
+    """A full fill† and a requested cancel each release a live order's† slot."""
     exchange.subscribe()
     maker = exchange.connect(access=1)
     taker = exchange.connect(access=3)
@@ -477,7 +477,7 @@ def notice_reservation_release(exchange):
     _assert_live(exchange, {})
 
 
-## @brief Commits a resting order while its Ack is withheld, then resets the connection to create a retained notice.
+## @brief Commits a resting order† while its Ack† is withheld, then resets the connection to create a retained notice.
 def _withhold_ack_then_disconnect(exchange, *, hold_notice_copy):
     exchange.subscribe()
     session = exchange.connect(access=1)
@@ -493,7 +493,7 @@ def _withhold_ack_then_disconnect(exchange, *, hold_notice_copy):
     return prepared
 
 
-## @brief Checks that a missed Ack precedes the later Kill with preserved order identity and consecutive sequences.
+## @brief Checks that a missed Ack† precedes the later Kill† with preserved order identity and consecutive sequences.
 def _replayed_ack_and_notice(messages, prepared):
     _equal(
         [message.template_id for message in messages],
@@ -509,7 +509,7 @@ def _replayed_ack_and_notice(messages, prepared):
     return notice["sequence"]
 
 
-## @brief Verifies replay cannot skip an in-flight notice or process a pipelined order before completion.
+## @brief Verifies replay† cannot skip an in-flight notice or process a pipelined order before completion.
 def pending_notice_replay(exchange):
     """Reconnect while the notice is in flight and pipeline a fresh order."""
     prepared = _withhold_ack_then_disconnect(exchange, hold_notice_copy=True)
@@ -537,7 +537,7 @@ def pending_notice_replay(exchange):
     _assert_live(exchange, {new_order["order_id"]: (1, wire.SELL, 101, 1)})
 
 
-## @brief Interrupts replay at a controlled frontier, resumes and checks remaining sequenced output.
+## @brief Interrupts replay† at a controlled frontier, resumes and checks remaining sequenced† output.
 def interrupted_replay(exchange):
     """The client resumes from its last fully processed private message."""
     prepared = _withhold_ack_then_disconnect(exchange, hold_notice_copy=False)
@@ -570,9 +570,9 @@ def interrupted_replay(exchange):
     _equal(exchange.snapshot()["notice_slots_occupied"], 0, "confirmation frees notice slot")
 
 
-## @brief Exceeds ordinary replay history and checks the gap, remaining notices and confirmation accounting.
+## @brief Exceeds ordinary replay† history and checks the gap, remaining notices and confirmation accounting.
 def ordinary_reply_gap(exchange):
-    """Eviction reports the exact missing sequence and keeps disconnect notices."""
+    """Eviction reports the exact missing sequence and keeps disconnect notices†."""
     exchange.subscribe()
     session = exchange.connect(access=1)
     exchange.control("gate", name="private_send", value=False, **_scope(1))
@@ -610,7 +610,7 @@ def ordinary_reply_gap(exchange):
                                     sequence=sequence, **_scope(1))
         _equal(encoded["thread_id"], blue["thread_id"], "BlueZone encoded the replay frame")
 
-    # Account for the gap and acknowledge the watermark up to the notices that arrived.
+    # Account for the gap and acknowledge the watermark† up to the notices that arrived.
     last = notices[-1].fields["sequence"]
     _equal(returning.replay_complete.fields["sequence"], last, "gap recovery frontier")
     complete = exchange.wait_for(

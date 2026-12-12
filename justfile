@@ -21,11 +21,11 @@ configure mode="debug":
 build mode="debug": (configure mode)
     cmake --build --preset "{{ mode }}" --parallel
 
-# Run the named test preset and grant FIFO priority separately on a RedZone boot.
+# Run the named test preset and grant SCHED_FIFO† priority separately on a RedZone† boot.
 test mode="debug": (build mode)
     #!/usr/bin/env bash
     set -euo pipefail
-    # The isolation test needs SCHED_FIFO. Ask for that permission here, in the
+    # The isolation test needs SCHED_FIFO†. Ask for that permission here, in the
     # terminal, instead of letting ctest skip the test inside a captured process.
     if [[ -s /sys/devices/system/cpu/isolated ]]; then
         ctest --preset "{{ mode }}" -E '^redzone_isolation$'
@@ -39,7 +39,7 @@ test mode="debug": (build mode)
 # Run both standard build types through the local tests.
 check: (test "debug") (test "release")
 
-# Run the sample exchange with an optional explicit matcher CPU.
+# Run the sample exchange with an optional explicit matcher† CPU.
 [positional-arguments]
 exchange core="" mode="release" config="config/local.json": (build mode)
     #!/usr/bin/env bash
@@ -50,7 +50,7 @@ exchange core="" mode="release" config="config/local.json": (build mode)
     fi
     exec "./build/$2/bin/ct_exchange" "${args[@]}"
 
-# Run a batch of injector orders using the selected configured identity.
+# Run a batch of injector† orders using the selected configured identity.
 [positional-arguments]
 inject count="1000" window="1" price="10000" mode="release" logical_access="1" partition="1" firm="FIRM1": (build mode)
     #!/usr/bin/env bash

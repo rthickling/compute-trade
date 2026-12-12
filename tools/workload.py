@@ -49,7 +49,7 @@ def csv_member(archive, suffix):
     return io.TextIOWrapper(archive.open(names[0]), encoding="ascii", newline="")
 
 
-## @brief Pairs LOBSTER event and depth rows in the calibration window and reports flow and liquidity distributions.
+## @brief Pairs LOBSTER event and depth rows in the calibration window and reports flow and liquidity† distributions.
 # @details Counts adds, partial cancels and deletes in fixed time buckets, including empty buckets. Encodes nonzero midpoint moves in twice the source price units.
 def summarize(path):
     event_count = Counter()
@@ -175,7 +175,7 @@ class Trace:
                         "price": price, "quantity": quantity,
                     })
 
-    ## @brief Schedules a command, runs it through the oracle and records resulting fills and near-best depth.
+    ## @brief Schedules a command, runs it through the oracle and records resulting fills† and near-best depth.
     # @return The oracle's ID for the order addressed or created by the command.
     def command(self, phase, operation, side, price=None, quantity=None, target=None):
         index = len(self.commands)
@@ -231,17 +231,17 @@ class Trace:
             self.command(phase, "replace", side, price, quantity - 1, identity)
             self.command(phase, "cancel", side, target=identity)
             if index % 4 == 0:
-                # Cross one unit and add that unit back at the former maker price.
+                # Cross one unit and add that unit back at the former maker† price.
                 maker = next(order for order in self.book.book() if order.side != side)
                 self.command(phase, "new", side, maker.price, 1)
                 if stable_orders and maker.remaining > 1:
-                    # Keep the number of makers stable over a long trace.
+                    # Keep the number of makers† stable over a long trace.
                     self.command(phase, "replace", maker.side, maker.price,
                                  maker.executed + maker.remaining + 1, maker.id)
                 else:
                     self.command(phase, "new", maker.side, maker.price, 1)
 
-    ## @brief Returns the frozen starting book, ordered requests and corresponding oracle observations.
+    ## @brief Returns the frozen starting book†, ordered requests and corresponding oracle observations.
     def result(self):
         return {
             "seed": self.seed, "instrument": 1, "initial_book": self.starting,

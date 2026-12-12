@@ -1,5 +1,5 @@
 /// @file
-/// @brief Positive control for the fresh Simplx Event backing allocation probe.
+/// @brief Positive control for the fresh Simplx† Event† backing allocation probe.
 
 #include <simplx.h>
 
@@ -15,24 +15,24 @@
 namespace {
 using tredzone::Actor;
 using tredzone::Engine;
-/// @brief Burst size used to force fresh Event backing pages.
+/// @brief Burst size used to force fresh Event backing pages†.
 constexpr unsigned records = 4096;
 
-/// @brief Fixed-size body that quickly fills the deliberately small Event allocator page.
+/// @brief Fixed-size body that quickly fills the deliberately small Event allocator page†.
 struct Payload : Actor::Event {
   std::array<std::byte, 128> payload{};
 };
 
-/// @brief Queues all Events before yielding so receipt cannot recycle pages during the burst.
+/// @brief Queues all Events† before yielding so receipt cannot recycle pages during the burst.
 class Burst : public Actor, public Actor::Callback {
 public:
-  /// @brief Registers its own Event handler and arms the one-shot producer callback.
+  /// @brief Registers its own Event† handler and arms the one-shot producer callback.
   explicit Burst(std::atomic<unsigned> *received) : received_(*received) {
     registerEventHandler<Payload>(*this);
     registerCallback(*this);
   }
 
-  /// @brief Sends the full payload burst to this actor's own Event pipe.
+  /// @brief Sends the full payload burst to this actor's† own Event† pipe.
   void onCallback() {
     Event::Pipe pipe(*this, getActorId());
     for (unsigned index = 0; index < records; ++index)
@@ -50,7 +50,7 @@ private:
 
 } // namespace
 
-/// @brief Runs the burst on an allowed CPU and verifies every Event is delivered before timeout.
+/// @brief Runs the burst on an allowed CPU and verifies every Event† is delivered before timeout.
 int main() {
   cpu_set_t allowed;
   if (::sched_getaffinity(0, sizeof(allowed), &allowed) < 0)

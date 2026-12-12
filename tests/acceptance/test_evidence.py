@@ -1,5 +1,5 @@
 ## @file
-# @brief Self-tests for the workload and paired matcher artifact validators.
+# @brief Self-tests for the workload and paired matcher† artifact validators.
 import copy
 import unittest
 

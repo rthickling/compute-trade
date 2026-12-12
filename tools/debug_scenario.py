@@ -1,7 +1,7 @@
 ## @file
 # @brief Loads a live exchange scenario and handles probe and stop commands.
 # @see [Debug scenarios](../docs/debug-scenarios.md) for the scenario format and attach workflow.
-"""Prepare a resting book for a debugger, inject one order, and stop the exchange."""
+"""Prepare a resting book† for a debugger, inject one order, and stop the exchange."""
 
 import argparse
 import hashlib
@@ -54,7 +54,7 @@ def load_scenario(name):
                 raise ValueError(f"{field} must be an integer from 1 to {maximum} in {order!r}")
         if not isinstance(order["firm"], str):
             raise TypeError(f"firm must be a string in {order!r}")
-    # A row count repeats adjacent submissions, preserving same-price FIFO order.
+    # A row count repeats adjacent submissions, preserving same-price FIFO† order.
     orders = []
     for row in scenario["book"]:
         order = row.copy()
@@ -73,7 +73,7 @@ def send_order(session, cid, order):
 
 
 ## @brief Posts an order and verifies that its full quantity rested.
-# @return The exchange ID used for later cancels and fill checks.
+# @return The exchange ID† used for later cancels and fill† checks.
 def rest_order(session, subscriber, book, cid, order):
     send_order(session, cid, order)
     ack = session.expect(wire.ACK, client_order_id=cid).fields
@@ -90,8 +90,8 @@ def rest_order(session, subscriber, book, cid, order):
     return int(ack["order_id"])
 
 
-## @brief Seeds the book over TCP and verifies each input against its Ack and its market Add.
-# @details Any crossing during setup invalidates the requested starting state.
+## @brief Seeds the book† over TCP and verifies each input against its Ack† and its market Add.
+# @details Any crossing† during setup invalidates the requested starting state.
 def seed_book(orders, sessions, subscriber, book):
     for cid, order in enumerate(orders, 1):
         try:
@@ -184,7 +184,7 @@ def stop_exchange(process):
             raise RuntimeError(f"exchange PID {process.pid} did not exit after SIGKILL") from error
 
 
-## @brief Starts an isolated loopback exchange, verifies the seed, and prints the attach PID.
+## @brief Starts an isolated loopback† exchange, verifies the seed, and prints the attach PID.
 def start(name, executable):
     scenario, config = load_scenario(name)
     with ExitStack() as stop_requests:

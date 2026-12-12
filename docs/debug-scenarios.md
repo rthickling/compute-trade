@@ -1,40 +1,40 @@
-# Debugging order entry with a prepared book
+# Debugging [order entry] with a prepared [book]
 
-Each scenario starts a fresh debug exchange on temporary loopback ports. The
-runner logs on the clients, subscribes to market data, submits the seed orders
+Each scenario starts a fresh debug exchange on temporary [loopback] ports. The
+runner logs on the clients, subscribes to [market data], submits the seed orders
 in file order, and verifies that each one rests. It prints the starting book
 and leaves all the connections open. This keeps the seed orders live and gives
-the exchange publication credits while you step.
+the exchange publication [credits] while you step.
 
 ## Choose a starting book
 
 - [`passive`](../config/scenarios/passive.json) sends a buy for 3 at 99.
-  The best ask is 100, so the buy joins the tail of the existing 99 bid
-  level. Watch the price check break out of the sweep and the FIFO append.
+  The best [ask] is 100, so the buy joins the tail of the existing 99 [bid]
+  level. Watch the price check break out of the [sweep] and the [FIFO] append.
   The feed shows one Add.
 - [`sweep`](../config/scenarios/sweep.json) sends a buy for 5 at 105.
   It takes 1 and 2 from the two 100 asks in FIFO order, then takes 2
   from the older 101 ask. Watch price priority take precedence over arrival
-  across levels. The feed shows Remove, Remove, Modify. The 101 maker
+  across levels. The feed shows Remove, Remove, Modify. The 101 [maker]
   retains its priority and has 2 left.
 - [`fill-and-rest`](../config/scenarios/fill-and-rest.json) sends a sell for
   5 at 102. It trades 1 at 103 and 2 at 102, then rests 2 at 102.
   The 101 bid stays live. In commit, the new ask is inserted before the
   matched bids are removed. The feed shows Remove, Remove, Add.
 - [`sweep-reject`](../config/scenarios/sweep-reject.json) sends a buy for 3
-  at 100 with a one-fill limit. The second maker would be needed, so
+  at 100 with a one-[fill] limit. The second maker would be needed, so
   preparation discards the first planned fill and rejects with
-  `sweep_capacity`. Inspect the plan before and after the limit check.
-  The client receives a Reject and the two asks stay live.
+  `sweep_capacity`. Inspect the [plan] before and after the limit check.
+  The client receives a [Reject] and the two asks stay live.
 - [`sweep-churn`](../config/scenarios/sweep-churn.json) loads a deep ask book
   at two prices and fills the oldest 16 orders at the best ask. See the
-  [RedZone sweep benchmark](matcher-benchmark.md#redzone-sweep-scenario) for repeated sweeps.
+  [RedZone] [sweep benchmark](matcher-benchmark.md#redzone-sweep-scenario) for repeated sweeps.
 
 ## Start, attach, and inject
 
 1. In a terminal at the repository root, run `just scenario-start sweep`
    and wait for `SCENARIO READY`. Keep the terminal running. It shows the
-   exchange PID and the probe's client order ID.
+   exchange PID and the probe's [client order ID].
 2. In the Cursor editor opened by `grok-build .`, select
    **Attach to exchange (GDB)** in Run and Debug, press F5, and choose the
    printed `ct_exchange` PID. If the picker does not open, start
@@ -48,8 +48,8 @@ the exchange publication credits while you step.
 3. Set breakpoints and continue the inferior if it is paused after attach.
    In a second terminal, run the exact `just scenario-inject /tmp/…/inject.sock`
    command printed by the first terminal. The command sends one NewOrder
-   on an already logged-on session and returns after the socket accepts the
-   bytes. The first terminal prints private Ack, Fill, and Reject messages
+   on an already logged-on [session] and returns after the socket accepts the
+   bytes. The first terminal prints private [Ack], Fill, and Reject messages
    and market updates as they arrive.
 4. To repeat, stop the scenario with the printed `just scenario-stop` command
    or press Ctrl+C in the first terminal. Detach GDB if it is still attached,
@@ -70,7 +70,7 @@ ID printed for your scenario. Then step into
 At the end of preparation, inspect `plan.result`, `plan.fills`, and
 `plan.changes`. For the earliest byte-handling path, break in
 [`TcpWorker::read_frames`](../src/order_transport.cpp) and follow the
-handoff to the gateway on the matcher thread.
+handoff to the [gateway] on the [matcher] thread.
 
 ## Make a variation
 
@@ -85,9 +85,33 @@ NewOrders used to populate the starting book. They
 must all rest. Their order in the file determines FIFO position at a shared
 price. A book row may specify `count` to repeat that order consecutively.
 `probe` is the separate NewOrder sent when you trigger injection.
-Use the instruments, logical access IDs (`session`), and authorized firms
+Use the [instruments], [logical access IDs] (`session`), and authorized [firms]
 from [the local config](../config/local.json). The runner uses partition 1.
-Prices are integer ticks, and quantities are positive whole units. Optional
+Prices are integer [ticks], and quantities are positive whole units. Optional
 `limits` entries override the local exchange defaults for this run. Update
 `description` as you change the example so the printed description matches
 your intended outcome.
+
+[order entry]: ../doc/glossary.md#order-entry
+[book]: ../doc/glossary.md#book
+[loopback]: ../doc/glossary.md#loopback
+[market data]: ../doc/glossary.md#market-data
+[credits]: ../doc/glossary.md#credit
+[ask]: ../doc/glossary.md#ask
+[bid]: ../doc/glossary.md#bid
+[sweep]: ../doc/glossary.md#sweep
+[FIFO]: ../doc/glossary.md#fifo
+[maker]: ../doc/glossary.md#maker
+[fill]: ../doc/glossary.md#fill
+[plan]: ../doc/glossary.md#match-plan
+[Reject]: ../doc/glossary.md#reject
+[RedZone]: ../doc/glossary.md#redzone
+[client order ID]: ../doc/glossary.md#client-order-id
+[session]: ../doc/glossary.md#session
+[Ack]: ../doc/glossary.md#ack
+[gateway]: ../doc/glossary.md#gateway
+[matcher]: ../doc/glossary.md#matcher
+[instruments]: ../doc/glossary.md#instrument
+[logical access IDs]: ../doc/glossary.md#logical-access-id
+[firms]: ../doc/glossary.md#firm
+[ticks]: ../doc/glossary.md#tick

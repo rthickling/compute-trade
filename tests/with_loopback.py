@@ -1,4 +1,4 @@
-"""Run a live test with a private loopback interface when it needs packet-socket permission."""
+"""Run a live test with a private loopback† interface when it needs packet-socket permission."""
 
 import os
 import socket

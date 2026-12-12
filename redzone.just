@@ -1,5 +1,5 @@
 ## @file
-# @brief Imported operations for planning, running and rolling back a RedZone boot.
+# @brief Imported operations for planning, running and rolling back a RedZone† boot.
 # @see docs/redzone.md for topology, argument overrides and evidence collection.
 
 # Print the selected worker layout and proposed boot parameters.
@@ -30,7 +30,7 @@ redzone-preflight matcher="" publisher="" blue="":
     python3 tools/redzone_status.py --matcher "$matcher_cpu" --publisher "$publisher_cpu" \
         --blue "$blue_cpu" | tee build/redzone/preflight.json
 
-# Run the unprivileged exchange with FIFO priority through a transient systemd unit.
+# Run the unprivileged exchange with SCHED_FIFO† priority through a transient systemd unit.
 redzone-exchange matcher="" publisher="" blue="" config="config/local.json" mode="release" port="9000" market_port="9001":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -53,7 +53,7 @@ redzone-exchange matcher="" publisher="" blue="" config="config/local.json" mode
         --core "$matcher_cpu" --publisher-core "$publisher_cpu" \
         --blue-core "$blue_cpu" --redzone --placement-file "$workers"
 
-# Start the market reader on housekeeping and save its PID for placement and cleanup.
+# Start the market reader on housekeeping† and save its PID for placement† and cleanup.
 redzone-subscribe housekeeping="" port="9001":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -73,7 +73,7 @@ redzone-subscribe housekeeping="" port="9001":
     taskset -c "$hk" python3 tools/market_subscriber.py --port "{{ port }}" --quiet &
     echo $! | tee build/redzone/subscriber.pid
 
-# Check live worker placement and allow explicitly supplied residual IRQs.
+# Check live worker placement† and allow explicitly supplied residual IRQs.
 redzone-placement matcher="" publisher="" blue="" workers="build/redzone/workers.json" residual="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -109,7 +109,7 @@ redzone-placement matcher="" publisher="" blue="" workers="build/redzone/workers
         --placement "{{ workers }}" "${sub_args[@]}" "${residual_args[@]}" \
         | tee build/redzone/placement.json
 
-# Stop the saved subscriber and transient exchange and restore any saved runtime masks.
+# Stop the saved subscriber† and transient exchange and restore any saved runtime masks.
 redzone-stop:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -157,7 +157,7 @@ redzone-reboot: redzone-stop
     echo "Rebooting to the default (non-RedZone) GRUB entry…" >&2
     exec sudo reboot
 
-# Run the scheduling and affinity test with FIFO priority available.
+# Run the scheduling and affinity† test with SCHED_FIFO† priority available.
 test-isolation mode="debug":
     #!/usr/bin/env bash
     set -euo pipefail

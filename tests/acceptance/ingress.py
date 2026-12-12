@@ -1,4 +1,4 @@
-"""Linux loopback fixture for separating TCP frame completion from socket service."""
+"""Linux loopback† fixture for separating TCP frame† completion from socket service."""
 
 import ctypes
 import os

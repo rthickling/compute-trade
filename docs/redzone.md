@@ -1,25 +1,25 @@
-# RedZone operation on Linux
+# [RedZone] operation on Linux
 
-RedZone reserves two physical cores. Simplx runs the matcher and market
-publisher on those cores with `SCHED_FIFO` priority 10. The BlueZone
-worker runs under ordinary Linux scheduling on a separate housekeeping
-core, where it handles both TCP streams, disconnect notice copying and
+RedZone reserves two [physical cores]. [Simplx] runs the [matcher] and market
+[publisher] on those cores with [`SCHED_FIFO`](../doc/glossary.md#sched_fifo) priority 10. The [BlueZone]
+worker runs under ordinary Linux scheduling on a separate [housekeeping]
+core, where it handles both TCP streams, [disconnect notice] copying and
 statistics. See [exchange architecture](architecture.md#sequencing-publication-and-memory)
 for the data path and [TCP contract](architecture.md#tcp-contract) for
 timestamp semantics.
 
 ## Choose CPUs
 
-Inspect the host with `lscpu -e=CPU,CORE,SOCKET,ONLINE`. Use logical CPU
+Inspect the host with `lscpu -e=CPU,CORE,SOCKET,ONLINE`. Use [logical CPU]
 numbers everywhere. The exchange checks that RedZone workers sit on different
 physical cores (including socket identity).
 
 `isolcpus=domain` keeps CPUs out of load balancing. A process launched on
 housekeeping CPUs can still explicitly pin its workers to isolated CPUs
 that are online and available in its effective cgroup cpuset. The exchange
-requests that placement itself. When RedZone CPUs are omitted on the
+requests that [placement] itself. When RedZone CPUs are omitted on the
 exchange command line, it looks for isolated online candidates and checks
-their effective affinity at startup. [Linux CPU isolation guide](https://docs.kernel.org/admin-guide/cpu-isolation.html#scheduler-domain-isolation)
+their effective [affinity] at startup. [Linux CPU isolation guide](https://docs.kernel.org/admin-guide/cpu-isolation.html#scheduler-domain-isolation)
 
 The [layout tool](../tools/redzone_layout.py) uses the two existing online
 isolated CPUs when auto-selecting both RedZone workers and exactly two such
@@ -48,7 +48,7 @@ the root justfile. From the repository root:
 | `just redzone-grub` | Install a GRUB menu entry for that layout |
 | `just redzone-preflight` | Write layout + status under `build/redzone/` |
 | `just redzone-exchange` | Build release and launch with `--redzone` |
-| `just redzone-subscribe` | Pin the market subscriber to housekeeping |
+| `just redzone-subscribe` | Pin the market [subscriber] to housekeeping |
 | `just redzone-placement` | Verify the running exchange against its startup placement file |
 | `just redzone-stop` | Stop exchange/subscriber and restore saved IRQ/workqueue files |
 | `just redzone-reboot` | `redzone-stop`, then reboot to the default GRUB entry |
@@ -122,9 +122,9 @@ for the kernel controls.
 
 ## Launch and record
 
-The loopback recipes use software RX timestamps. The transient exchange
+The [loopback] recipes use software [RX timestamps]. The transient exchange
 service grants packet-socket access to the exchange process. Physical NIC
-qualification uses the [order-entry ingress settings](architecture.md#order-entry-ingress).
+qualification uses the [order-entry] [ingress] [settings](architecture.md#order-entry-ingress).
 
 The equivalent manual launch follows.
 
@@ -148,11 +148,11 @@ The supervisor remains on BlueZone. Use ordinary scheduling with
 `--acceptance-control` for snapshots, gates or command traces. See the
 [launch implementation](../src/app.cpp).
 
-For `scenario-bench`, follow the [RedZone sweep procedure](matcher-benchmark.md#redzone-sweep-scenario).
+For `scenario-bench`, follow the RedZone [sweep] [procedure](matcher-benchmark.md#redzone-sweep-scenario).
 That runner handles the market subscription. The separate subscriber command
 below is for runs where the order-entry client leaves the feed to another process.
 
-Start the market-data subscriber on housekeeping CPUs and wait for its
+Start the [market-data] subscriber on housekeeping CPUs and wait for its
 ready message before sending the first order. A stream is qualified to
 reconstruct from the beginning of one run. Start a new exchange and
 subscriber together after a gap or disconnect.
@@ -207,7 +207,7 @@ so collect timing separately under equivalent placement. Shared last-level
 cache, memory bandwidth, power management, firmware and kernel work can
 still affect timing. Keep the evidence with the run and build IDs.
 
-## Backpressure observations
+## [Backpressure] [observations]
 
 Backpressure telemetry is compiled out by default. Build an instrumented
 exchange separately and use its executable in the
@@ -219,8 +219,8 @@ CXX=g++-16 cmake --preset release -B build/backpressure \
 cmake --build build/backpressure --target ct_exchange
 ```
 
-The instrumented build records peak outstanding publication credits and
-private replies per session. At shutdown the supervisor writes a single
+The instrumented build records peak outstanding publication [credits] and
+[private replies] per [session]. At shutdown the supervisor writes a single
 `backpressure_summary` JSON record to standard error. To use a file, set
 `backpressure_log` at the top level of the exchange configuration. The
 supervisor replaces the file at startup. The default build rejects a
@@ -229,12 +229,12 @@ supervisor replaces the file at startup. The default build rejects a
 The matcher never waits for output space. Both builds report fatal
 capacity failures on standard error, including the stage and available
 credits. Use the [configuration reference](architecture.md#configured-limits)
-to size for bursts and the [sequencing notes](architecture.md#sequencing-publication-and-memory)
+to size for bursts and the [notes](architecture.md#sequencing-publication-and-memory) on [sequencing]
 to interpret the last committed, published and sent positions.
 
-## Fresh Event pages during a stalled notice burst
+## Fresh [Event pages] during a stalled notice burst
 
-Use a dedicated GCC build to measure fresh Event backing allocations during
+Use a dedicated GCC build to measure fresh [Event] backing allocations during
 a stalled notice burst. The tool verifies the probe with a
 [positive control](../tools/event_page_positive_control.cpp) before running
 the exchange. It attributes allocations to Simplx's fresh-page branch using
@@ -250,10 +250,10 @@ python3 tools/measure_event_pages.py --build build/event-pages \
 ```
 
 The probe launches the exchange on loopback under ordinary scheduling. It
-fills 1,024 live order reservations across 16 sessions while retaining
+fills 1,024 [live order] reservations across 16 sessions while retaining
 one older unconfirmed notice. With BlueZone copying paused it disconnects
 all 16 sessions, observes four full handoff batches and 896 notices
-waiting in reserved storage, and then checks all removals, replay and
+waiting in reserved storage, and then checks all removals, [replay] and
 confirmations. The timestamps delimit the burst after prefill. The report
 records both RedZone CPUs and the BlueZone ingress CPU separately, capture losses,
 binary hashes, inline call stacks and the pinned Simplx source revision.
@@ -274,3 +274,32 @@ just redzone-reboot    # also reboot into the default (non-RedZone) GRUB entry
 `nosmt` / `isolcpus` / `nohz_full` only clear after a normal reboot. The
 default GRUB entry is ordinary Ubuntu; the RedZone entry is opt-in.
 After reboot, verify with `lscpu`, `/proc/cmdline` and the workqueue mask.
+
+[RedZone]: ../doc/glossary.md#redzone
+[physical cores]: ../doc/glossary.md#physical-core
+[Simplx]: ../doc/glossary.md#simplx
+[matcher]: ../doc/glossary.md#matcher
+[publisher]: ../doc/glossary.md#publisher
+[BlueZone]: ../doc/glossary.md#bluezone
+[housekeeping]: ../doc/glossary.md#housekeeping
+[disconnect notice]: ../doc/glossary.md#disconnect-notice
+[logical CPU]: ../doc/glossary.md#logical-cpu
+[placement]: ../doc/glossary.md#cpu-placement
+[affinity]: ../doc/glossary.md#cpu-affinity
+[subscriber]: ../doc/glossary.md#subscriber
+[loopback]: ../doc/glossary.md#loopback
+[RX timestamps]: ../doc/glossary.md#rx-timestamp
+[order-entry]: ../doc/glossary.md#order-entry
+[ingress]: ../doc/glossary.md#ingress
+[sweep]: ../doc/glossary.md#sweep
+[market-data]: ../doc/glossary.md#market-data
+[Backpressure]: ../doc/glossary.md#backpressure
+[observations]: ../doc/glossary.md#observation
+[credits]: ../doc/glossary.md#credit
+[private replies]: ../doc/glossary.md#private-reply
+[session]: ../doc/glossary.md#session
+[sequencing]: ../doc/glossary.md#sequenced
+[Event pages]: ../doc/glossary.md#event-page
+[Event]: ../doc/glossary.md#event
+[live order]: ../doc/glossary.md#resting-order
+[replay]: ../doc/glossary.md#replay

@@ -1,8 +1,8 @@
 ## @file
-# @brief Runs the repeated FIFO sweep scenario against a fresh exchange.
-# @see [RedZone sweep scenario](../docs/matcher-benchmark.md#redzone-sweep-scenario) for the run procedure and report.
+# @brief Runs the repeated FIFO† sweep† scenario against a fresh exchange.
+# @see [RedZone† sweep† scenario](../docs/matcher-benchmark.md#redzone-sweep-scenario) for the run procedure and report.
 # @see [Latency experiments](../docs/order-entry-latency.md#measurements-to-run) for the cases this runner helps compare.
-"""Measure and verify a clean or churned FIFO sweep over order entry and Level 3 TCP."""
+"""Measure and verify a clean or churned FIFO† sweep† over order entry† and Level 3† TCP."""
 
 import argparse
 import hashlib
@@ -24,26 +24,26 @@ from debug_scenario import load_scenario, rest_order
 from paced_load import housekeeping
 
 
-## @brief Drives one session set and checks the exchange against the expected FIFO.
+## @brief Drives one session† set and checks the exchange against the expected FIFO†.
 # @details The submitted orders determine expected order and ownership. The
-# Level 3 view independently reconstructs the published book from the wire.
+# Level 3† view independently reconstructs the published book† from the wire.
 class SweepRun:
-    ## @brief Opens every session and seeds the book in scenario order.
+    ## @brief Opens every session† and seeds the book† in scenario order.
     def __init__(self, exchange, scenario):
-        # Subscribe before sending orders so the view starts at market sequence one.
+        # Subscribe before sending orders so the view starts at market sequence† one.
         self.subscriber = exchange.subscribe()
         self.probe = scenario["probe"]
         makers = {order["session"] for order in scenario["book"]}
         self.makers = {access: exchange.connect(access) for access in sorted(makers)}
         self.taker = exchange.connect(self.probe["session"])
         self.book = Level3View()
-        # Within a price, dict insertion order is expected FIFO order.
+        # Within a price, dict insertion order is expected FIFO† order.
         self.levels = {}
         self.client_ids = count(1)
         for order in scenario["book"]:
             self.post(order)
 
-    ## @brief Posts a passive order and appends its assigned exchange ID to the expected level.
+    ## @brief Posts a passive order and appends its assigned exchange ID† to the expected level.
     def post(self, order):
         order_id = rest_order(
             self.makers[order["session"]],
@@ -54,9 +54,9 @@ class SweepRun:
         )
         self.levels.setdefault(order["price"], {})[order_id] = order
 
-    ## @brief Validates the published removal before advancing the expected book.
-    # @details Call after a private fill or cancel reply. This step consumes an
-    # existing market update and leaves request sequencing to the caller.
+    ## @brief Validates the published removal before advancing the expected book†.
+    # @details Call after a private fill† or cancel reply. This step consumes an
+    # existing market update and leaves request sequencing† to the caller.
     def remove(self, order_id, order):
         update = self.subscriber.read()
         check_fields(
@@ -73,7 +73,7 @@ class SweepRun:
         self.book.apply(update)
         del self.levels[order["price"]][order_id]
 
-    ## @brief Cancels by exchange ID through the original maker session and drains its removal.
+    ## @brief Cancels by exchange ID† through the original maker† session† and drains its removal.
     def cancel(self, order_id, order):
         maker = self.makers[order["session"]]
         cid = next(self.client_ids)
@@ -86,7 +86,7 @@ class SweepRun:
         )
         self.remove(order_id, order)
 
-    ## @brief Perturbs the FIFO while restoring the same depth and session ownership.
+    ## @brief Perturbs the FIFO† while restoring the same depth and session† ownership.
     def churn(self, rng, per_price):
         # Select from both queues before changing them. Keep the head and tail
         # out of the draw so each cancel unlinks an interior order.
@@ -101,9 +101,9 @@ class SweepRun:
         for _, order in chosen:
             self.post(order)
 
-    ## @brief Times one taker request, validates its fills, and restores the consumed depth.
-    # @return Send-to-ack and send-to-last-fill durations in nanoseconds,
-    # followed by the maker IDs in FIFO order.
+    ## @brief Times one taker† request, validates its fills†, and restores the consumed depth.
+    # @return Send-to-ack† and send-to-last-fill† durations in nanoseconds,
+    # followed by the maker† IDs in FIFO† order.
     def sweep(self, fills):
         probe = self.probe
         expected = list(islice(self.levels[probe["price"]].items(), fills))
@@ -145,7 +145,7 @@ class SweepRun:
                     "leaves_quantity": fills - index - 1,
                 },
             )
-            # The shared execution ID pairs the taker fill with the exact maker.
+            # The shared execution ID† pairs the taker† fill† with the exact maker†.
             maker = self.makers[order["session"]]
             maker.expect(
                 wire.FILL,
@@ -164,7 +164,7 @@ class SweepRun:
             [order_id for order_id, _ in expected],
         )
 
-    ## @brief Captures the verified public book in price-time order before teardown.
+    ## @brief Captures the verified public book† in price-time† order before teardown.
     def final_book(self):
         book = self.book.book
         expected = [
@@ -176,9 +176,9 @@ class SweepRun:
             )
         return book
 
-    ## @brief Drains the final cancels while the market subscriber is still connected.
-    # @details Closing maker sockets with live orders can queue disconnect
-    # removals that reach the publisher after the subscriber closes.
+    ## @brief Drains the final cancels while the market subscriber† is still connected.
+    # @details Closing maker† sockets with live orders† can queue disconnect
+    # removals that reach the publisher† after the subscriber† closes.
     def clear(self):
         for level in self.levels.values():
             for order_id, order in list(level.items()):
@@ -205,7 +205,7 @@ def run(args):
             f"fills must be one of {profile['fills']}, with a positive sample count and nonnegative churn"
         )
 
-    # The FIFO check assumes each maker fills one unit at the probe price.
+    # The FIFO† check assumes each maker† fills† one unit at the probe price.
     probe = scenario["probe"]
     depth = {}
     for order in scenario["book"]:
@@ -229,11 +229,11 @@ def run(args):
         raise ValueError(
             "the book must hold enough asks for the buy sweep and interior cancels"
         )
-    # Remove at least the original best-level depth through sweeps before sampling.
+    # Remove at least the original best-level depth through sweeps† before sampling.
     warmup = (best_depth + fills - 1) // fills
     rng = random.Random(profile["seed"])
 
-    # Share the paced client's physical-core exclusion when a placement file is supplied.
+    # Share the paced client's physical-core† exclusion when a placement† file is supplied.
     placement = (
         json.loads(args.placement_file.read_text()) if args.placement_file else None
     )
@@ -255,7 +255,7 @@ def run(args):
                 if iteration >= warmup:
                     ack_samples.append(ack_ns)
                     fill_samples.append(fill_ns)
-                    # Keep each measured sweep's fill order in the digest, independent of timing.
+                    # Keep each measured sweep's† fill† order in the digest, independent of timing.
                     maker_order.update(json_line(maker_ids))
             final_book = workload.final_book()
             workload.clear()

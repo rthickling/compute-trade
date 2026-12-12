@@ -17,7 +17,7 @@ scenario-start scenario: (configure "debug")
     cmake --build --preset debug --target ct_exchange --parallel
     python3 tools/debug_scenario.py start "$1" build/debug/bin/ct_exchange
 
-# Run repeated sweeps using the active exchange's placement file to pin the client.
+# Run repeated sweeps† using the active exchange's placement† file to pin the client.
 [positional-arguments]
 scenario-bench scenario fills="16" mode="churn" samples="10000":
     python3 tools/sweep_scenario.py "$1" --fills "$2" --mode "$3" --samples "$4" --placement-file build/redzone/workers.json

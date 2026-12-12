@@ -1,6 +1,6 @@
 ## @file
-# @brief Observation and strict preflight for the [RedZone placement procedure](../docs/redzone.md#launch-and-record).
-"""Read Linux isolation state and qualify a Compute Trade worker placement."""
+# @brief Observation† and strict preflight for the [RedZone† placement† procedure](../docs/redzone.md#launch-and-record).
+"""Read Linux isolation state and qualify a Compute Trade worker placement†."""
 
 import argparse
 import json
@@ -33,7 +33,7 @@ def cpu_set(value):
     return cpus
 
 
-## @brief Converts a comma-grouped hexadecimal CPU mask to logical CPU IDs.
+## @brief Converts a comma-grouped hexadecimal CPU mask to logical CPU† IDs.
 def hex_cpus(value):
     if value is None:
         return None
@@ -62,8 +62,8 @@ def job_cgroup(thread_id):
     return ""
 
 
-## @brief Normalizes shared BlueZone roles and validates unique role and thread assignments.
-# @details Accepts older and current placement records and checks that current transport aliases describe the same thread and CPU.
+## @brief Normalizes shared BlueZone† roles and validates unique role and thread assignments.
+# @details Accepts older and current placement† records and checks that current transport aliases describe the same thread and CPU.
 def workers_by_role(workers):
     rows = {}
     for worker in workers:
@@ -111,8 +111,8 @@ def workers_by_role(workers):
     return rows
 
 
-## @brief Reads placement from a file or control socket and observes live kernel scheduling and affinity.
-# @details A placement file with a process ID must name live worker tasks and an exited startup thread when one is recorded.
+## @brief Reads placement† from a file or control socket and observes live kernel scheduling and affinity†.
+# @details A placement† file with a process ID must name live worker tasks and an exited startup thread when one is recorded.
 def observed_workers(args):
     if not (args.placement or args.control):
         return {}, {"process_id": None}
@@ -179,7 +179,7 @@ def observed_workers(args):
     return records, identity
 
 
-## @brief Checks selected CPUs, SMT siblings, worker policies, workqueues and IRQ affinities and builds a placement report.
+## @brief Checks selected CPUs, SMT siblings†, worker policies, workqueues and IRQ affinities and builds a placement† report.
 def report(args):
     selected = {"gateway_matcher": args.matcher, "publisher": args.publisher}
     red = set(selected.values())
@@ -317,7 +317,7 @@ def report(args):
     }
 
 
-## @brief Prints preflight or placement evidence and makes strict mode fail when issues remain.
+## @brief Prints preflight or placement† evidence and makes strict mode fail when issues remain.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matcher", type=int, required=True)

@@ -9,7 +9,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "This initial Simplx/TCP implementation targets Linux")
 endif()
 
-## @brief Probe for a compiler spelling of C++26 before configuring Simplx.
+## @brief Probe for a compiler spelling of C++26 before configuring Simplx†.
 # CMake 3.28 may lack that mapping even when the compiler supports the mode.
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,7 +47,7 @@ set(SIMPLX_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../simplx" CACHE PATH
 if(NOT EXISTS "${SIMPLX_SOURCE_DIR}/include/simplx.h" OR NOT EXISTS "${SIMPLX_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "Simplx checkout missing. Clone github.com/rthickling/simplx beside this project, or set SIMPLX_SOURCE_DIR.")
 endif()
-## @brief Add the local Simplx engine without configuring its standalone tests and tutorials.
+## @brief Add the local Simplx† engine without configuring its standalone tests and tutorials.
 set(compute_trade_testing ${BUILD_TESTING})
 set(BUILD_TESTING OFF)
 set(SIMPLX_BUILD_TUTORIALS OFF CACHE BOOL "Build Simplx tutorials" FORCE)
@@ -62,7 +62,7 @@ target_compile_options(compute_trade_headers INTERFACE -Wall -Wextra -Wpedantic 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(JSON_C REQUIRED IMPORTED_TARGET json-c)
 
-## @brief Link the exchange CLI to the actor implementation and its internal dependencies.
+## @brief Link the exchange CLI to the actor† implementation and its internal dependencies.
 add_library(compute_trade_exchange STATIC src/app.cpp src/ingress_order.cpp src/order_transport.cpp src/workers.cpp)
 target_link_libraries(compute_trade_exchange PUBLIC compute_trade_headers PRIVATE engine PkgConfig::JSON_C)
 option(COMPUTE_TRADE_BACKPRESSURE_TELEMETRY "Compile matcher backpressure telemetry" OFF)
@@ -72,7 +72,7 @@ target_include_directories(compute_trade_exchange PRIVATE "${CMAKE_CURRENT_BINAR
 add_executable(ct_exchange src/main.cpp)
 target_link_libraries(ct_exchange PRIVATE compute_trade_exchange)
 
-## @brief Build the positive control used to verify fresh Event backing allocation measurements.
+## @brief Build the positive control used to verify fresh Event† backing allocation measurements.
 add_executable(ct_event_page_probe tools/event_page_positive_control.cpp)
 target_link_libraries(ct_event_page_probe PRIVATE compute_trade_headers engine)
 
@@ -89,7 +89,7 @@ if(COMPUTE_TRADE_EVENT_PAGE_PROBE)
     endforeach()
 endif()
 
-## @brief Build the TCP injector and the separate in-process matcher benchmark.
+## @brief Build the TCP injector† and the separate in-process matcher† benchmark.
 add_executable(ct_injector src/injector.cpp)
 target_link_libraries(ct_injector PRIVATE compute_trade_headers PkgConfig::JSON_C)
 

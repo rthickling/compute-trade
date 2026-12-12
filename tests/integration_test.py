@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 ## @file
-# @brief Portable smoke tests for the built exchange and injector binaries.
-"""Exercise Optiq startup, placement, and both command-line programs."""
+# @brief Portable smoke tests for the built exchange and injector† binaries.
+"""Exercise Optiq† startup, placement†, and both command-line programs."""
 
 import json
 import os
@@ -94,7 +94,7 @@ def _cpu_list(text):
     return cpus
 
 
-## @brief Requires RedZone startup to fail when isolation is unavailable or a housekeeping CPU is requested as matcher.
+## @brief Requires RedZone† startup to fail when isolation is unavailable or a housekeeping† CPU is requested as matcher†.
 def redzone_rejects_cores_outside_the_isolated_set(executable):
     isolated_text = Path("/sys/devices/system/cpu/isolated").read_text().strip()
     online = _cpu_list(Path("/sys/devices/system/cpu/online").read_text())
@@ -118,7 +118,7 @@ def redzone_rejects_cores_outside_the_isolated_set(executable):
         assert "must be online and isolated" in result.stderr, result
 
 
-## @brief Runs CLI validation, ordinary startup and the negative RedZone placement case.
+## @brief Runs CLI validation, ordinary startup and the negative RedZone† placement† case.
 def main():
     if len(sys.argv) != 3:
         raise SystemExit("Usage: integration_test.py EXCHANGE_EXECUTABLE INJECTOR_EXECUTABLE")

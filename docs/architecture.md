@@ -1,60 +1,59 @@
 # Exchange architecture and limits
 
-The [README](../README.md) covers startup and the sample client. The source
-comments describe function contracts in the [gateway](../src/app.cpp),
-[matcher](../include/compute_trade/matcher.hpp),
-[order transport](../src/order_transport.cpp) and [worker actors](../src/workers.cpp).
+The [README](../README.md) covers startup and the sample client. Source comments document the [gateway] in
+[app.cpp](../src/app.cpp), the [matcher] in [matcher.hpp](../include/compute_trade/matcher.hpp),
+the [order transport](../src/order_transport.cpp) and the worker [actors] in [workers.cpp](../src/workers.cpp).
 
-## Order entry and ownership
+## [Order entry] and ownership
 
-An Optiq session is identified by the Logical Access ID and OE Partition ID
-in Logon. The access has an allowlist of executing firms. A firm owns the
+An [Optiq] [session] is identified by the [Logical Access ID] and [OE Partition ID]
+in [Logon]. The access has an allowlist of [executing firms]. A firm owns the
 orders it enters and may cancel or amend via any session on which it is
 authorised. Each order retains its original session for disconnect handling.
-An exchange Order ID is unique during the run and is stable across a
-successful amendment. Cancel and amend look it up by instrument, side and
+An [exchange Order ID] is unique during the run and is stable across a
+successful [amendment]. Cancel and amend look it up by [instrument], side and
 firm. When both IDs are present the exchange Order ID takes precedence.
-Requests addressed only by Original Client Order ID are rejected.
+Requests addressed only by Original [Client Order ID] are rejected.
 
-Each resting order records its instrument, side, maker price, remaining
-quantity, executed quantity, priority, firm and original session. A limit
-order executes at the best eligible resting price, oldest first at that
+Each [resting order] records its instrument, side, [maker] price, remaining
+quantity, executed quantity, priority, firm and original session. A [limit
+order] executes at the best eligible resting price, oldest first at that
 price. It may consume multiple makers and leave a resting remainder.
 An amendment supplies the new total quantity including earlier executions.
 An unchanged price and no increase in total quantity preserve priority. A
 price change or size increase gets fresh priority and executes immediately
-when crossing.
+when [crossing].
 The new total must exceed executed quantity. Rejected changes leave the
 original live order intact. Side and order type are fixed.
 
 ## TCP contract
 
-The supported Optiq envelope contains an inclusive frame length followed by
+The supported Optiq [SBE] envelope contains an inclusive [frame] length followed by
 the fixed block length, template ID, schema ID and version. Each is a
 little-endian 16-bit value. Encoding and decoding share the
 [field offsets](../include/compute_trade/optiq_offsets.hpp). The Optiq subset uses schema 0 and version 354.
-BlueZone assembles fragmented frames and delimits coalesced frames.
+[BlueZone] assembles fragmented frames and delimits coalesced frames.
 A frame with invalid length, layout, or a template unexpected in the
 connection's current state closes that connection. Supported layouts include
-NewOrder (01), Ack (03), Fill (04), Kill (05), CancelReplace (06), Reject (07),
+NewOrder (01), [Ack] (03), [Fill] (04), [Kill] (05), CancelReplace (06), [Reject] (07),
 CancelRequest (12) and Logon
 (100 through 102). Optional groups carry their v354 headers and are empty
 in the supported workflow. The selected segment is continuous lit limit
 trading. Use instrument IDs configured for this run and prices in integer
-ticks. [Optiq OEG SBE specification](https://connect.euronext.com/sites/default/files/it-documentation/Optiq%20OEG%20SBE%20Messages%20-%20Interface%20Specification%20-%20Euronext%20Cash%20and%20Derivatives%20Markets%20-%20External%20-%20v5.354.0.pdf)
+[ticks]. [Optiq OEG SBE specification](https://connect.euronext.com/sites/default/files/it-documentation/Optiq%20OEG%20SBE%20Messages%20-%20Interface%20Specification%20-%20Euronext%20Cash%20and%20Derivatives%20Markets%20-%20External%20-%20v5.354.0.pdf)
 
 Each completed application request produces one Ack, Kill
 or Reject carrying its Client Order ID. Ack Type identifies entry or replace.
 The Ack includes the exchange ID, submitted total quantity, symbol, side, limit price,
 priority and the executed-on-entry flags. Fill (04) identifies each side's
-order and execution, maker price, execution quantity and leaves after that
-fill. Private fills and disconnect Kill notices carry the signed numeric
+order and execution, maker price, execution quantity and [leaves] after that
+fill. Private fills and [disconnect Kill notices] carry the signed numeric
 null Client Order ID. Kill reason 1 identifies requested cancellation and
 11 identifies automatic cancellation on disconnect. Sequence numbers describe
 the private stream, including unsolicited messages. The request response
 precedes any fills routed to the same session for that command.
 
-Book IN and Trade Time are UTC epoch times in nanoseconds drawn from clock
+[Book IN] and [Trade Time] are UTC epoch times in nanoseconds drawn from clock
 samples published by BlueZone. A successful live request keeps the Book IN
 sample observed at decode. A disconnect takes
 its sample before committing its removals. A trading command uses one
@@ -66,37 +65,37 @@ Use sequence numbers for stream ordering.
 Reject Error Code is local to this exchange. Values 1 through 7 indicate
 invalid or unsupported request, unauthorised firm, unknown instrument,
 unknown or inaccessible exchange ID, incompatible or invalid amendment,
-capacity limit, and invalid inbound sequence, respectively. Reject carries
+capacity limit, and invalid [inbound sequence], respectively. Reject carries
 the request template and its supplied Order ID field. Transport errors may
 close the stream without a reply.
 
-## Sequencing, publication and memory
+## [Sequencing], publication and memory
 
 See [order-entry latency notes](order-entry-latency.md) for the hot-path review
 and the layout and specialization experiments.
 
 The [redesign decisions](https://docs.google.com/document/d/16YkcHgexLb4-eBLsT93cQI0PLOQ6L3OCbQpH6GUTkQ8/edit)
-describe the trade-offs. The current TCP implementation has one ingress actor,
-one writer for all configured books and a separate market encoder.
+describe the trade-offs. The current TCP implementation has one [ingress] actor,
+one writer for all configured [books] and a separate market encoder.
 
-1. BlueZone frames TCP input and places eligible requests in frame-completion
-   order on one Simplx pipe. A batch contains consecutive frames from one
+1. BlueZone frames TCP input and places eligible requests in [frame-completion
+   order] on one [Simplx] pipe. A batch contains consecutive frames from one
    connection and ends before an earlier-ranked frame from another connection.
-   A socket slot becomes reusable when a return `Retired` Event follows all its
+   A [socket slot] becomes reusable when a return `Retired` [Event] follows all its
    private output. See [order-entry ingress](#order-entry-ingress).
 2. The gateway decodes one frame, checks its session and assigns a
-   global command number to each order request or disconnect. It prepares
-   the full change and counts every private reply by destination, including
+   [global command number] to each order request or disconnect. It prepares
+   the full change and counts every [private reply] by destination, including
    the Ack and both sides of a self-match. It checks sequence space,
-   disconnect reservations and the number of market updates.
+   [disconnect reservations] and the number of market updates.
 3. Before mutation the gateway stages both output chains in Simplx
-   `Event::BufferedPipe` storage. It commits the plan once, encodes private
-   replies in replay history, copies them into the reserved Events and
+   `Event::BufferedPipe` storage. It commits the [plan] once, encodes private
+   replies in [replay] history, copies them into the reserved Events and
    flushes the chains before decoding another frame. A business rejection
-   uses one private credit and leaves the book unchanged. There is no
-   decoded-command FIFO or retry of a blocked plan.
-4. The publisher consumes each `MarketEvent` inside its handler. It assigns
-   feed sequences and encodes directly into the final TCP frame storage.
+   uses one private [credit] and leaves the book unchanged. There is no
+   decoded-command [FIFO] or retry of a blocked plan.
+4. The [publisher] consumes each `MarketEvent` inside its handler. It assigns
+   [feed sequences] and encodes directly into the final TCP frame storage.
    An `EncodedEvent` releases that range to BlueZone. BlueZone also copies
    private Event bytes to its own socket storage. Both paths return credits
    only after a complete frame is sent, including any short-write retries.
@@ -105,7 +104,7 @@ Event arrays use the same batch as their envelope. Each output chunk holds
 at most 128 records. Ordinary private Events reserve space for the largest
 encoded reply (145 bytes) plus routing metadata. Receivers discard all
 references before their handlers return. Credits bound in-flight frames,
-including unsent bytes, but Simplx can still allocate additional Event pages.
+including unsent bytes, but Simplx can still allocate additional [Event pages].
 Flush makes work eligible for transfer at the batch boundary. It does not guarantee delivery in that turn.
 See [private reply reservation and filling](../src/order_transport.hpp),
 [market update staging and publication](../src/workers.cpp),
@@ -115,7 +114,7 @@ See [private reply reservation and filling](../src/order_transport.hpp),
 **Overload during qualification.** If a selected input batch, a private
 destination or the publisher lacks credits, the exchange stops with a
 diagnostic on standard error. A request that needs market output before
-the subscriber is ready also hits this condition. The failing command
+the [subscriber] is ready also hits this condition. The failing command
 cannot mutate the book. A later failure in delivery cannot undo an
 execution. The diagnostic reports `last_committed` (command committed),
 `last_published` (command flushed for publication) and `market_sent`
@@ -126,7 +125,7 @@ Event it sends. A return identifies the Event and sender in the fatal diagnostic
 and halts the exchange. For a returned market batch the diagnostic also names
 its original command, first feed sequence and update count. Other commands can
 commit before the sender observes the return. The supervisor reports the final
-watermarks after the worker threads join. Successful delivery needs no extra
+[watermarks] after the worker threads join. Successful delivery needs no extra
 acknowledgement or per-command delivery check.
 
 A private connection that stalls for 30 seconds closes and uses normal
@@ -148,7 +147,7 @@ starts at one, and its command number links related changes. A Remove
 carries zero remaining units. A Modify may carry a new price and priority
 for the same order ID. The subscriber reconstructs the book from an empty
 state and must discard it after a sequence gap or loss of the stream.
-See the [market data schema](../schema/market-data.xml) for field order and
+See the [market data] [schema](../schema/market-data.xml) for field order and
 types and the [subscriber](../tools/market_subscriber.py) for a reader.
 
 The Actor allocator holds book records and price and ID indexes across
@@ -165,7 +164,7 @@ the disconnect command's place in the global sequence. Other sessions'
 orders and completed executions stand. Each live order reserves future
 notice capacity. Full fills and requested cancels release the reservation.
 Disconnect transfers the reservation to a compact Kill record. The matcher
-assigns its private sequence and hands records to the BlueZone actor in
+assigns its [private sequence] and hands records to the BlueZone actor in
 bounded batches. If the handoff is full, ready records remain in reserved
 storage. The BlueZone copy remains until client confirmation.
 
@@ -186,7 +185,7 @@ order entry and these fixed bodies, with no repeating groups.
 | Template | Body fields in wire order | Meaning |
 | --- | --- | --- |
 | 200 Confirm | `sequence` (uint32) | Client has accounted for private messages through this sequence, including recorded gaps |
-| 201 ReplayGap | `first_sequence`, `last_sequence` (uint32 each) | Inclusive missing sequence range in replay order |
+| 201 [ReplayGap] | `first_sequence`, `last_sequence` (uint32 each) | Inclusive missing sequence range in replay order |
 | 202 ReplayComplete | `sequence` (uint32) | End of replay at the private frontier, including when replay is empty |
 
 The inbound application sequence starts at one and resumes immediately
@@ -195,7 +194,7 @@ the largest accounted-for private sequence once it has recorded gaps and
 processed replay.
 Confirmations free retained notice capacity. After an interrupted replay,
 reconnect with the largest processed sequence and use the sequence numbers
-to identify duplicates. The injector emits a JSON report for incomplete
+to identify duplicates. The [injector] emits a JSON report for incomplete
 recovery. An exchange restart starts new session state and private history.
 See the [injector's recovery client](../src/injector.cpp) and
 [independent test codec](../tests/acceptance/extensions.py).
@@ -203,9 +202,9 @@ See the [injector's recovery client](../src/injector.cpp) and
 ## Order-entry ingress
 
 **Priority rule.** For an eligible order-entry session, the priority of a
-complete SBE request is the RX timestamp of the packet that first makes every
+complete SBE request is the [RX timestamp] of the packet that first makes every
 TCP byte through the end of that frame contiguous at the named exchange ingress.
-Equal timestamps use packet order on that interface's single receive queue.
+Equal timestamps use packet order on that interface's single [receive queue].
 Frames completed by the same packet on one stream use TCP byte order.
 For example, if A sends all but its last byte, B completes an order, and A then
 finishes, B has priority. A packet that fills a TCP gap can complete several
@@ -215,7 +214,7 @@ is a lifecycle event sequenced behind its staged frames and the observed
 ingress boundary when BlueZone handles it.
 
 **Implementation.** The BlueZone transport installs a filtered Linux packet
-socket before opening the order listener. It records TCP byte ranges from SYN,
+socket before opening the order [listener]. It records TCP byte ranges from SYN,
 checks retransmitted overlaps, and retains the packet rank of each advance of
 the contiguous prefix. This lets it see a competing complete frame even while
 that session is below its socket-readiness threshold. The rotating TCP service
@@ -224,7 +223,7 @@ them against the observed bytes and releases only the next eligible prefix.
 The gateway receives ordinary `InputEvent` batches and remains the sole
 book writer. The packet timestamp serves arbitration. The existing SBE
 `BookInTime` field still uses the gateway clock sample.
-[Packet observation](../src/ingress_order.cpp) · [Dispatch](../src/order_transport.cpp)
+[Packet observation] and dispatch are implemented in [ingress_order.cpp](../src/ingress_order.cpp) and [order_transport.cpp](../src/order_transport.cpp).
 
 **Physical ingress.** Select a dedicated local IPv4 address with `--bind` and
 its NIC with `--ingress-interface`. The exchange needs `CAP_NET_RAW` in the
@@ -267,7 +266,7 @@ the hard maximum accepted for each override.
 | --- | --- | --- |
 | `live_orders_total` | 1024 | Global live index and book limit |
 | `live_orders_per_session` | 64 | Live orders and maximum disconnect removal work per session |
-| `active_prices` | 512 | Active price levels across instruments and sides |
+| `active_prices` | 512 | Active [price levels] across instruments and sides |
 | `matching_max_fills` | 16 | Maximum maker fills per order or amendment |
 | `reply_slots_per_session` | 64 | Private frames in flight or pending TCP delivery per connection |
 | `ordinary_replay_capacity` | 128 | Newest ordinary messages retained per session |
@@ -296,10 +295,71 @@ Simplx can deliver multiple batches in one matcher iteration, so these
 settings do not cap work per receiving iteration.
 
 The publication capacity must accommodate the maximum single-command batch.
-For a session trading with its own resting orders, a sweep of `N` makers
+For a session trading with its own resting orders, a [sweep] of `N` makers
 needs `1 + 2N` free private credits. Allow for earlier unsent replies too.
 An order that exceeds a business limit on live orders, prices, sweep depth
 or notice reservations receives a Reject if its reply fits. An internal
 output shortage halts the run. See the
 [optional occupancy log](redzone.md#backpressure-observations) and
 [paced workload guide](workloads.md) for sizing evidence.
+
+[gateway]: ../doc/glossary.md#gateway
+[matcher]: ../doc/glossary.md#matcher
+[actors]: ../doc/glossary.md#actor
+[Order entry]: ../doc/glossary.md#order-entry
+[Optiq]: ../doc/glossary.md#optiq
+[session]: ../doc/glossary.md#session
+[Logical Access ID]: ../doc/glossary.md#logical-access-id
+[OE Partition ID]: ../doc/glossary.md#partition-id
+[Logon]: ../doc/glossary.md#logon
+[executing firms]: ../doc/glossary.md#firm
+[exchange Order ID]: ../doc/glossary.md#exchange-order-id
+[amendment]: ../doc/glossary.md#cancel-replace
+[instrument]: ../doc/glossary.md#instrument
+[Client Order ID]: ../doc/glossary.md#client-order-id
+[resting order]: ../doc/glossary.md#resting-order
+[maker]: ../doc/glossary.md#maker
+[limit order]: ../doc/glossary.md#limit-order
+[crossing]: ../doc/glossary.md#crossing
+[SBE]: ../doc/glossary.md#sbe
+[frame]: ../doc/glossary.md#frame
+[BlueZone]: ../doc/glossary.md#bluezone
+[Ack]: ../doc/glossary.md#ack
+[Fill]: ../doc/glossary.md#fill
+[Kill]: ../doc/glossary.md#kill
+[Reject]: ../doc/glossary.md#reject
+[ticks]: ../doc/glossary.md#tick
+[leaves]: ../doc/glossary.md#leaves
+[disconnect Kill notices]: ../doc/glossary.md#disconnect-notice
+[Book IN]: ../doc/glossary.md#book-in-time
+[Trade Time]: ../doc/glossary.md#trade-time
+[inbound sequence]: ../doc/glossary.md#inbound-sequence
+[Sequencing]: ../doc/glossary.md#sequenced
+[ingress]: ../doc/glossary.md#ingress
+[books]: ../doc/glossary.md#book
+[frame-completion order]: ../doc/glossary.md#frame-completion-priority
+[Simplx]: ../doc/glossary.md#simplx
+[socket slot]: ../doc/glossary.md#socket-slot
+[Event]: ../doc/glossary.md#event
+[global command number]: ../doc/glossary.md#command-sequence
+[private reply]: ../doc/glossary.md#private-reply
+[disconnect reservations]: ../doc/glossary.md#notice-reservation
+[plan]: ../doc/glossary.md#match-plan
+[replay]: ../doc/glossary.md#replay
+[credit]: ../doc/glossary.md#credit
+[FIFO]: ../doc/glossary.md#fifo
+[publisher]: ../doc/glossary.md#publisher
+[feed sequences]: ../doc/glossary.md#market-sequence
+[Event pages]: ../doc/glossary.md#event-page
+[subscriber]: ../doc/glossary.md#subscriber
+[watermarks]: ../doc/glossary.md#watermark
+[market data]: ../doc/glossary.md#market-data
+[private sequence]: ../doc/glossary.md#private-sequence
+[ReplayGap]: ../doc/glossary.md#replay-gap
+[injector]: ../doc/glossary.md#injector
+[RX timestamp]: ../doc/glossary.md#rx-timestamp
+[receive queue]: ../doc/glossary.md#rx-queue
+[listener]: ../doc/glossary.md#listener
+[Packet observation]: ../doc/glossary.md#packet-observation
+[price levels]: ../doc/glossary.md#price-level
+[sweep]: ../doc/glossary.md#sweep

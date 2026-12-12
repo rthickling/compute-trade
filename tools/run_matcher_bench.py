@@ -1,6 +1,6 @@
 ## @file
-# @brief Paired-run evidence for the [matcher benchmark](../docs/matcher-benchmark.md).
-"""Run paired matcher-only allocator trials and write reproducible evidence."""
+# @brief Paired-run evidence for the [matcher† benchmark](../docs/matcher-benchmark.md).
+"""Run paired matcher†-only allocator trials and write reproducible evidence."""
 
 import argparse
 import gzip
@@ -28,7 +28,7 @@ def digest(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
-## @brief Recovers the compiler command, build type and Simplx revision from the executable's build tree when available.
+## @brief Recovers the compiler command, build type and Simplx† revision from the executable's build tree when available.
 def build_configuration(executable):
     build_directory = executable.resolve().parent.parent
     result = {}
@@ -84,7 +84,7 @@ MODES = {
 }
 
 
-## @brief Describes the ordered benchmark operations and initial book for the selected mode and size.
+## @brief Describes the ordered benchmark operations and initial book† for the selected mode and size.
 def case_trace(args, orders, samples):
     sweeps = args.sweeps_per_sample * samples
     initial_book = {"ask_price": 100, "quantity_per_order": 1, "order_count": orders}
@@ -129,7 +129,7 @@ def case_trace(args, orders, samples):
     }
 
 
-## @brief Runs paired actor and system allocator trials with rotating order and records raw samples and work identity.
+## @brief Runs paired actor† and system allocator trials with rotating order and records raw samples and work identity.
 def evidence(args):
     digest_binary = hashlib.sha256()
     with args.executable.open("rb") as binary:

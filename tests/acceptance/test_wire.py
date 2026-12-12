@@ -1,5 +1,5 @@
 ## @file
-# @brief Checks the independent Optiq fixture codec against golden v354 vectors.
+# @brief Checks the independent Optiq† fixture codec against golden v354 vectors.
 """Check the test client against fixed vectors derived from the v354 OEG XML.
 
 These examples were serialized field by field using the published schema
@@ -109,7 +109,7 @@ QUANTITY = 0x6789
 
 ## @brief Asserts fixed request and reply bytes and framing rejection behavior.
 class WireTest(unittest.TestCase):
-    ## @brief Compares each supported application request and Logon to independently fixed vectors.
+    ## @brief Compares each supported application request and Logon† to independently fixed vectors.
     def test_request_encoders_match_reference_bytes(self):
         target = CLIENT_ID, "FIRM1", INSTRUMENT, wire.SELL, ORDER_ID
         encoders = (
@@ -150,7 +150,7 @@ class WireTest(unittest.TestCase):
             "last_sequence": 0x0708090A, "logon_reject_code": 2,
         })
 
-    ## @brief Checks Ack, Fill, Kill and Reject fields at their fixed offsets.
+    ## @brief Checks Ack†, Fill†, Kill† and Reject† fields at their fixed offsets.
     def test_application_replies(self):
         cases = (
             (ACK_FRAME, wire.ACK, PRIVATE_SEQUENCE, {

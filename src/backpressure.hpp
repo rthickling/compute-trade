@@ -1,6 +1,6 @@
 /// @file
-/// @brief Optional peak occupancy of outstanding private and market data.
-/// @see [RedZone backpressure observations](../docs/redzone.md#backpressure-observations).
+/// @brief Optional peak occupancy of outstanding private and market data†.
+/// @see [RedZone† backpressure† observations†](../docs/redzone.md#backpressure-observations).
 
 #pragma once
 
@@ -15,7 +15,7 @@
 
 namespace compute_trade {
 
-/// @brief The matcher alone updates these counters. The supervisor consumes
+/// @brief The matcher† alone updates these counters. The supervisor consumes
 /// them after the engine joins. Fatal errors always use the first-failure sink.
 class BackpressureLog {
   const Config &config_;
@@ -31,7 +31,7 @@ class BackpressureLog {
   }
 
 public:
-  /// @brief Opens the log and allocates all matcher-side storage before worker startup.
+  /// @brief Opens the log and allocates all matcher†-side storage before worker startup.
   explicit BackpressureLog(const Config &config)
       : config_(config), output_(config.backpressure_log.empty() ? std::clog : file_),
         reply_peaks_(config.sessions.size()) {
@@ -42,7 +42,7 @@ public:
     }
   }
 
-  /// @brief Evaluates the observation only in the build that selects this logger.
+  /// @brief Evaluates the observation† only in the build that selects this logger.
   template <class Observe> void record(Observe &&observe) {
     std::forward<Observe>(observe)(*this);
   }
@@ -52,7 +52,7 @@ public:
     reply_peaks_[session] = std::max(reply_peaks_[session], depth);
   }
 
-  /// @brief Write high-water marks only after the matcher has stopped.
+  /// @brief Write high-water marks only after the matcher† has stopped.
   void finish() {
     auto replies = Json::array();
     for (std::size_t i = 0; i < reply_peaks_.size(); ++i) {
@@ -73,7 +73,7 @@ public:
   }
 };
 
-/// @brief Discards observations without evaluating their arguments or allocating log storage.
+/// @brief Discards observations† without evaluating their arguments or allocating log storage.
 struct DisabledBackpressureLog {
   explicit DisabledBackpressureLog(const Config &) noexcept {}
 

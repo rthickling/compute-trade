@@ -19,7 +19,7 @@
 
 namespace compute_trade {
 
-/// @brief Configured Optiq logical access and order-entry partition pair.
+/// @brief Configured Optiq† logical access and order-entry† partition pair.
 struct SessionKey {
   std::uint32_t access;
   std::uint16_t partition;
@@ -27,19 +27,19 @@ struct SessionKey {
   auto operator<=>(const SessionKey &) const = default;
 };
 
-/// @brief One entry in a session's allowlist. Authorisation also yields the matcher ID.
+/// @brief One entry in a session's† allowlist. Authorisation also yields the matcher† ID.
 struct AuthorizedFirm {
   optiq::Firm name;
   FirmID id;
 };
 
-/// @brief Identity and permitted executing firms.
+/// @brief Identity and permitted executing firms†.
 struct SessionRule {
   SessionKey key;
   std::vector<AuthorizedFirm> firms;
 };
 
-/// @brief Exchange-level capacities for matching, output and replay.
+/// @brief Exchange-level capacities for matching, output and replay†.
 /// @see The [configuration reference](../docs/architecture.md#configured-limits) maps JSON keys to defaults.
 struct Limits {
   MatchLimits book{1024, 64, 512, 16};
@@ -51,25 +51,25 @@ struct Limits {
   std::size_t publication{1024};
   std::size_t ingress_window_bytes{256 * 1024}; ///< Verified TCP sequence space retained per active flow.
   std::size_t ingress_packet_slots{4096}; ///< Per-flow unretired packet marks and disjoint byte ranges.
-  std::size_t inbound_slots{64}; ///< Maximum outstanding frames per connection, including in-flight Events.
-  std::size_t receive_frames_per_connection_turn{4}; ///< BlueZone frame handoff budget.
+  std::size_t inbound_slots{64}; ///< Maximum outstanding frames† per connection, including in-flight Events†.
+  std::size_t receive_frames_per_connection_turn{4}; ///< BlueZone† frame† handoff budget.
   std::size_t decode_frames_per_connection_turn{4}; ///< Per-connection input selection budget.
   std::size_t decode_frames_per_turn{32}; ///< Aggregate input selection budget.
-  std::size_t commands_per_turn{32}; ///< Additional aggregate dispatch cap per BlueZone poll.
-  std::size_t replies_per_connection_turn{8}; ///< BlueZone private reply send budget.
+  std::size_t commands_per_turn{32}; ///< Additional aggregate dispatch cap per BlueZone† poll.
+  std::size_t replies_per_connection_turn{8}; ///< BlueZone† private reply† send budget.
 };
 
-/// @brief Immutable startup configuration shared by exchange actors.
+/// @brief Immutable startup configuration shared by exchange actors†.
 struct Config {
   Limits limits;
   std::vector<std::uint32_t> instruments;
   std::vector<SessionRule> sessions;
-  std::vector<optiq::Firm> firm_names; ///< Indexed by FirmID when composing fills and disconnect notices.
+  std::vector<optiq::Firm> firm_names; ///< Indexed by FirmID when composing fills† and disconnect notices†.
   std::string backpressure_log; ///< Optional supervisor JSON Lines output path.
 };
 
-/// @brief Assigns IDs on first appearance in config, including firms shared between sessions.
-/// The table is complete before actors start and its indexes stay valid for the run.
+/// @brief Assigns IDs on first appearance in config, including firms† shared between sessions†.
+/// The table is complete before actors† start and its indexes stay valid for the run.
 inline FirmID intern_firm(std::vector<optiq::Firm> &names, const optiq::Firm &name) {
   const auto found = std::ranges::find(names, name);
   if (found != names.end())
@@ -105,7 +105,7 @@ inline std::size_t bounded(const Json &value, std::size_t maximum, const char *n
 
 /// @brief Validates configuration and applies optional capacity overrides.
 /// @param path Startup JSON path.
-/// @return Settings with unique instruments, identities and firms, and enough publication
+/// @return Settings with unique instruments†, identities and firms†, and enough publication
 /// capacity for any admitted command's full update batch.
 inline Config load_config(const std::string &path) {
   const auto root = Json::parse(read_file(path));
@@ -180,12 +180,12 @@ inline Config load_config(const std::string &path) {
   return result;
 }
 
-/// @brief Linux logical CPU IDs selected for the three Simplx worker threads.
+/// @brief Linux logical CPU† IDs selected for the three Simplx† worker threads.
 struct Cores {
   unsigned matcher, publisher, blue;
 };
 
-/// @return The sysfs package/core ID pair shared by SMT siblings.
+/// @return The sysfs package/core ID pair shared by SMT siblings†.
 inline std::pair<int, int> physical_core(int cpu) {
   const auto path = "/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/topology/";
   int package{}, core{};
@@ -237,9 +237,9 @@ inline cpu_set_t current_affinity() {
   return allowed;
 }
 
-/// @brief Resolves explicit and automatic placements against affinity and topology.
-/// @details Explicit selections reserve their physical cores first. Ordinary auto
-/// placement may fall back to distinct logical CPUs. Reserved RedZone CPUs must
+/// @brief Resolves explicit and automatic placements† against affinity† and topology.
+/// @details Explicit selections reserve their physical cores† first. Ordinary auto
+/// placement† may fall back to distinct logical CPUs†. Reserved RedZone† CPUs must
 /// be online and isolated, with their other SMT threads offline.
 inline Cores choose_cores(const AppOptions &options) {
   const std::string sysfs = "/sys/devices/system/cpu/";
@@ -284,8 +284,8 @@ inline Cores choose_cores(const AppOptions &options) {
         return cpu;
       }
     }
-    // Ordinary runs still place the three workers on different logical CPUs
-    // when the machine has fewer than three physical cores. RedZone does not.
+    // Ordinary runs still place the three workers on different logical CPUs†
+    // when the machine has fewer than three physical cores†. RedZone† does not.
     if (!options.redzone) {
       for (unsigned cpu = 0; cpu <= UINT8_MAX; ++cpu) {
         if (usable(cpu, reserved) && assigned_cpu.insert(cpu).second)
@@ -295,7 +295,7 @@ inline Cores choose_cores(const AppOptions &options) {
     }
     throw std::invalid_argument("RedZone requires two isolated physical cores and one allowed housekeeping core");
   };
-  // Reserve explicit placements first so automatic placement cannot occupy them.
+  // Reserve explicit placements† first so automatic placement† cannot occupy them.
   Cores result{};
   if (options.core >= 0)
     result.matcher = next(options.core, options.redzone);

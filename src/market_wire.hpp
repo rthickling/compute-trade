@@ -1,5 +1,5 @@
 /// @file
-/// @brief Encoder for the [demo market data schema](../schema/market-data.xml).
+/// @brief Encoder for the [demo market data† schema](../schema/market-data.xml).
 
 #pragma once
 
@@ -8,12 +8,12 @@
 
 namespace compute_trade::market_wire {
 
-/// @brief Market data schema ID shared by Subscribe, Ready and Update.
+/// @brief Market data† schema ID shared by Subscribe, Ready and Update.
 constexpr std::uint16_t schema = 2;
 constexpr std::uint16_t version = 1;
 constexpr std::size_t header_size = 10;
 
-/// @brief Writes the inclusive TCP length and little-endian SBE header.
+/// @brief Writes the inclusive TCP length and little-endian SBE† header.
 inline void write_header(std::span<std::byte> bytes, std::uint16_t template_id) noexcept {
     using optiq::detail::store;
     store<std::uint16_t>(bytes, 0, bytes.size());
@@ -23,7 +23,7 @@ inline void write_header(std::span<std::byte> bytes, std::uint16_t template_id) 
     store(bytes, 8, version);
 }
 
-/// @brief Builds a zero-initialized frame with the header for its fixed body size.
+/// @brief Builds a zero-initialized frame† with the header for its fixed body size.
 template <std::size_t Body>
 auto frame(std::uint16_t template_id) noexcept {
     std::array<std::byte, header_size + Body> bytes{};
@@ -31,19 +31,19 @@ auto frame(std::uint16_t template_id) noexcept {
     return bytes;
 }
 
-/// @brief Canonical empty Subscribe frame required by the TCP handshake.
+/// @brief Canonical empty Subscribe frame† required by the TCP handshake.
 inline const auto subscribe = frame<0>(1);
-/// @brief Ready frame advertising initial market sequence zero.
+/// @brief Ready frame† advertising initial market sequence† zero.
 inline const auto ready = frame<8>(2);
 
-/// @brief Cache-line-aligned storage for the 64-byte encoded Update frame.
+/// @brief Cache-line-aligned storage for the 64-byte encoded Update frame†.
 struct alignas(cache_line_bytes) UpdateFrame {
     std::array<std::byte, 64> bytes;
 };
 
-/// @brief Writes one Level 3 change directly into a publication slot.
+/// @brief Writes one Level 3† change directly into a publication slot.
 /// @param[out] frame Destination for the complete message.
-/// @param update Order fields projected from the matcher change.
+/// @param update Order fields projected from the matcher† change.
 /// @param command_sequence Global identifier of the command that produced the change.
 /// @param sequence Consecutive, one-based sequence on the market feed.
 inline void encode(UpdateFrame &frame, const MarketUpdate &update,

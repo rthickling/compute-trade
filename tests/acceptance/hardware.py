@@ -1,6 +1,6 @@
 ## @file
-# @brief Hardware evidence checker for the [RedZone capture workflow](README.md#verify-run-evidence).
-"""Check Linux isolation evidence for a loaded RedZone exchange run."""
+# @brief Hardware evidence checker for the [RedZone† capture workflow](README.md#verify-run-evidence).
+"""Check Linux isolation evidence for a loaded RedZone† exchange run."""
 
 import argparse
 import json
@@ -26,9 +26,9 @@ def cpu_set(value):
     return cpus
 
 
-## @brief Adds effective affinity, scheduler, topology and available governor observations to placement.
+## @brief Adds effective affinity†, scheduler, topology and available governor observations† to placement†.
 def capture(placement):
-    """Read the actual Linux state for the process IDs returned by placement."""
+    """Read the actual Linux state for the process IDs returned by placement†."""
     root = Path("/sys/devices/system/cpu")
     online = cpu_set((root / "online").read_text())
     isolated = cpu_set((root / "isolated").read_text())
@@ -198,7 +198,7 @@ def validate(manifest, events):
     return {"redzone_cpus": sorted(reserved), "irq_trace_cpus": sorted(irq_cpu_seen)}
 
 
-## @brief Captures live placement or validates a saved manifest against a trace-cmd report.
+## @brief Captures live placement† or validates a saved manifest against a trace-cmd report.
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)

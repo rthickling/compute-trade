@@ -1,4 +1,5 @@
-/// @file Linux IPv4 TCP ingress observer. See docs/architecture.md#order-entry-ingress.
+/// @file
+/// @brief Linux IPv4 TCP ingress† observer. See the [ingress† rule](../docs/architecture.md#order-entry-ingress).
 #include "ingress_order.hpp"
 
 #include <linux/ethtool.h>
@@ -37,7 +38,7 @@ constexpr unsigned max_ipv4_size = 65535;
 constexpr unsigned packets_per_turn = 64; // Bound packet work alongside ordinary socket service.
 constexpr std::uint64_t ns_per_second = 1'000'000'000;
 // Exceeds the normal Linux SYN retry period. A live application socket owns
-// its stream until retirement and is never evicted by this housekeeping.
+// its stream until retirement and is never evicted by this cleanup.
 constexpr std::uint64_t pending_lifetime_ns = 300 * ns_per_second;
 
 void option(int fd, int level, int name, const auto &value) {
@@ -106,7 +107,7 @@ void check_aggregation(int fd, ifreq &request) {
   }
 }
 
-/// Verify the observation point without changing interface or host settings.
+/// Verify the packet observation† point without changing interface or host settings.
 void check_interface(int fd, const std::string &name, bool loopback, in_addr local) {
   const auto queues = std::filesystem::path("/sys/class/net") / name / "queues";
   std::size_t rx = 0;
@@ -209,7 +210,7 @@ void Stream::observe(std::uint32_t seq, std::span<const std::byte> data, Arrival
   }
   if (merged.begin == frontier_) {
     // This packet closes the first hole. Bytes already waiting beyond it become contiguous
-    // at this packet's arrival time, including any additional frames they complete.
+    // at this packet's arrival time, including any additional frames† they complete.
     frontier_ = merged.end;
     marks_.push_back({frontier_, arrival});
   } else {
@@ -365,7 +366,7 @@ void PacketObserver::observe(std::span<const unsigned char> data, msghdr &metada
 }
 
 bool PacketObserver::receive() {
-  // Bound each BlueZone turn. A later packet cannot release a frame until
+  // Bound each BlueZone† turn. A later packet cannot release a frame† until
   // all earlier packets on this one queue have contributed their byte ranges.
   std::array<unsigned char, max_ipv4_size> data;
   bool drained = false;
@@ -389,7 +390,7 @@ bool PacketObserver::receive() {
       throw std::runtime_error("truncated ingress packet or timestamp");
     observe({data.data(), static_cast<std::size_t>(n)}, msg);
   }
-  // Check before any marks from this read are allowed to reach the matcher.
+  // Check before any marks from this read are allowed to reach the matcher†.
   tpacket_stats stats{};
   socklen_t len = sizeof(stats);
   if (::getsockopt(fd(), SOL_PACKET, PACKET_STATISTICS, &stats, &len) < 0)

@@ -1,5 +1,5 @@
 /// @file
-/// @brief Gateway-to-worker Events shared by the sender's return handlers and their receivers.
+/// @brief Gateway†-to-worker Events† shared by the sender's return handlers and their receivers.
 
 #pragma once
 
@@ -7,8 +7,8 @@
 
 namespace compute_trade {
 
-/// @brief One command's price-time ordered updates live on the same Simplx
-/// batch as this envelope. The publisher must consume them inside onEvent.
+/// @brief One command's price-time† ordered updates live on the same Simplx†
+/// batch as this envelope. The publisher† must consume them inside onEvent.
 struct MarketPayload {
     std::uint64_t first;
     std::uint64_t command_sequence;
@@ -23,7 +23,7 @@ struct MarketEvent : tredzone::Actor::Event {
     explicit MarketEvent(const MarketPayload &row) : payload(row) {}
 };
 
-/// @brief Identifies a notice lane offered to BlueZone for copying.
+/// @brief Identifies a notice lane† offered to BlueZone† for copying.
 struct NoticeEvent : tredzone::Actor::Event {
     std::size_t lane;
     /// @brief Captures the reserved lane index.

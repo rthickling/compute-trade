@@ -1,12 +1,12 @@
 # Compute Trade acceptance tests
 
-The standard CTest suite runs C++ matcher and Simplx event tests, Optiq startup
+The standard CTest suite runs C++ [matcher] and [Simplx] [event] tests, [Optiq] startup
 checks, and self-tests for the independent acceptance framework.
-A new acceptance case starts a real exchange on ephemeral loopback ports. The
+A new acceptance case starts a real exchange on [loopback] using [ephemeral ports]. The
 Python client reads and writes the published wire format independently of the C++
 codec. The reference model uses a scan and sort for matching and compares
-ordered fills, displayed book state, and reply semantics. A separate subscriber
-reconstructs a Level 3 book from the ordered updates.
+ordered [fills], displayed [book] state, and reply semantics. A separate [subscriber]
+reconstructs a [Level 3] book from the ordered updates.
 
 ## Build and run
 
@@ -33,21 +33,21 @@ Add `-DSIMPLX_SOURCE_DIR=/absolute/path/to/simplx` at configure time for a
 non-sibling dependency checkout. Use the same command with
 `--group book`, `--group flow`, or `--group transport` to rerun a suite.
 The live tests use TCP and a local Unix socket under ordinary scheduling.
-The transport placement case requires three distinct physical cores
+The transport [placement] case requires three distinct [physical cores]
 available to the exchange process.
 
-### Frame-completion priority
+### [Frame-completion priority]
 
 Run `--case flow.frame_completion_priority` to check which of two buyers
 gets the only resting unit. A sends all but its final byte. The
-[loopback fixture](ingress.py) peeks at B's complete SBE frame on the exchange
+[loopback fixture](ingress.py) peeks at B's complete [SBE] [frame] on the exchange
 side of its TCP connection before A sends that final byte. A temporary
 `SO_RCVLOWAT` setting holds B out of socket readiness until the transport
 reports A's input batch. The [case](cases_flow.py) then releases B, verifies
 service order, and checks the matcher outcome against the private Fill.
 
-B receives the only private Fill. The loopback run uses Linux software RX
-timestamps. In acceptance diagnostics, `input_batch` reports which socket
+B receives the only private Fill. The loopback run uses Linux software [RX
+timestamps]. In acceptance diagnostics, `input_batch` reports which socket
 was serviced, and `ingress_release` records the first frame's `rx_ns` and
 `rx_packet` in each ordered handoff. The fixture requires Linux procfs and
 permission for libc `pidfd_getfd` to duplicate a socket from its child process.
@@ -63,17 +63,17 @@ limits with deterministic packet histories.
 
 | Area | Automated check |
 | --- | --- |
-| Wire and framing | Independent golden bytes for supported v354 messages and session-control frames, malformed headers and groups, mandatory logon, fragmented input, coalesced requests, ordered replies, short writes, retry and reconnect after a partial Ack |
-| Matching and ownership | Exact price/time order, partial fills, price sweeps, separate instruments, stale IDs, selected amendment rules, exchange-ID precedence, request reference echo, firm authorisation across sessions, and two fixed-seed tests |
-| Limits and ordering | Price and live-order capacity, atomic refusal above the sweep bound, immediate execution, exact-fit multi-chunk sweep, diagnosed halt on ingress, reply or publication exhaustion |
-| Disconnect and replay | Command-order disconnect, original session provenance across firms, notices and reservations, saturated handoff, ordinary-reply eviction, retained fills, replay-before-new-work, interrupted replay and confirmation |
+| Wire and framing | Independent golden bytes for supported v354 messages and [session]-control frames, malformed headers and groups, mandatory [logon], fragmented input, coalesced requests, ordered replies, short writes, retry and reconnect after a partial [Ack] |
+| Matching and ownership | Exact [price/time] order, partial fills, price [sweeps], separate [instruments], stale IDs, selected [amendment] rules, [exchange-ID] precedence, request reference echo, [firm] authorisation across sessions, and two fixed-seed tests |
+| Limits and ordering | Price and [live-order] capacity, atomic refusal above the sweep bound, immediate execution, exact-fit multi-chunk sweep, diagnosed halt on [ingress], reply or publication exhaustion |
+| Disconnect and [replay] | Command-order disconnect, original session provenance across firms, notices and reservations, saturated handoff, ordinary-reply eviction, retained fills, replay-before-new-work, interrupted replay and confirmation |
 | Level 3 | Reconstruct after normal commands and disconnect, compare with the matcher, and invalidate the view on a missing update |
-| Runtime | Compare the worker and actual Simplx loop counter at decode start, match and encoded Ack. Check BlueZone socket I/O placement and the market-data Simplx Event handoff |
-| Later run evidence | Verify regenerated traces, paced-run accounting, matched experimental work, and RedZone host and trace evidence |
+| Runtime | Compare the worker and actual Simplx loop counter at decode start, match and encoded Ack. Check [BlueZone] socket I/O placement and the [market-data] Simplx Event handoff |
+| Later run evidence | Verify regenerated traces, paced-run accounting, matched experimental work, and [RedZone] host and trace evidence |
 
 The [wire fixtures](test_wire.py) are fixed vectors derived from the
 [published v354 XML](https://connect.euronext.com/sites/default/files/it-documentation/oeg_binary_sbe_input_354.xml).
-The [order-entry codec](wire.py) and [replay extension codec](extensions.py)
+The [order-entry] [codec](wire.py) and [replay extension codec](extensions.py)
 are independent of the production encoder.
 
 ## Interfaces exercised by the suite
@@ -81,7 +81,7 @@ are independent of the production encoder.
 The fixture starts the exchange with ephemeral TCP ports and a temporary
 [sample-format configuration](../../docs/architecture.md#configured-limits).
 It uses two instruments and five session identities, including two
-partitions under the same Logical Access ID. Each case can override limits
+partitions under the same [Logical Access ID]. Each case can override limits
 to exercise a specific capacity or pressure condition.
 
 ```text
@@ -103,24 +103,24 @@ JSON. Each request has an `operation`. A successful response is
 `{"ok":true,"result":...}`. An operation that cannot complete within its
 deadline returns an error. Use bounded recording and keep diagnostics out of
 performance runs. Tests use control barriers to trigger states while sending
-real requests through the TCP gateway.
+real requests through the TCP [gateway].
 
 - `gate` sets a named gate, with `value` and optional `logical_access_id`
   and `partition_id`. `publication_credits` limits available update slots.
   `fail_staging` injects a pre-commit failure after both output chains are ready.
   `misroute_market_event=true` routes subsequent committed market batches to
-  the order TCP actor, which has no market handler. The
+  the order TCP [actor], which has no market handler. The
   [undelivered Event case](cases_transport.py) checks the exchange exits on
-  the Simplx return and reports the [delivery watermarks](../../docs/architecture.md#sequencing-publication-and-memory).
+  the Simplx return and reports the delivery [watermarks] described in the [architecture guide](../../docs/architecture.md#sequencing-publication-and-memory).
   `private_send_bytes` gives the selected session a byte budget, preserving
-  offsets and producing retryable backpressure after the budget is consumed.
+  offsets and producing retryable [backpressure] after the budget is consumed.
   `market_frame_prefix_bytes` caps how many bytes of the current market update
   may reach TCP until the gate is cleared with `null`. The shutdown cases read
   the actual prefix on the client socket before signaling the live exchange.
   They check the exit status and [shutdown diagnostic](../../docs/architecture.md#sequencing-publication-and-memory).
   `private_send` and `notice_copy` pause their
   respective work when false. `replay_send_through` permits replay through
-  an inclusive private sequence and holds later replay and its completion.
+  an inclusive [private sequence] and holds later replay and its completion.
   It leaves Logon Ack eligible. A null numeric gate value removes the override.
 - `wait` takes `event`, a `match` map and `timeout_ms`. It checks retained
   test events first and returns the matching event object. Field names match
@@ -133,17 +133,17 @@ real requests through the TCP gateway.
   waiting for a slot and IDs for batches in flight.
 - `placement` returns `workers`. A worker has a `role`, `cpu` and
   `thread_id` as a Linux thread ID. Exchange roles used in the portable
-  test are `gateway_matcher`, `publisher`, `statistics`,
+  test are `gateway_matcher`, [`publisher`](../../doc/glossary.md#publisher), `statistics`,
   `disconnect_replay`, and `order_transport`. The last three roles share
   a single BlueZone thread.
 - `statistics` reports the sampled completed-command count, fully sent market
   updates, copied notices and publisher activity. `publisher_callbacks` counts
   the startup callback and each payload handler when diagnostics are enabled.
 
-The injector recovery case invokes `ct_injector --replay-only` with the
+The [injector] recovery case invokes `ct_injector --replay-only` with the
 session's `--logical-access`, `--partition`, and `--firm` in addition to
 the host and port. Its `--recovery-state` file supplies the last processed
-private sequence and pending Client Order IDs. Its `--report-json` output
+private sequence and pending [Client Order IDs]. Its `--report-json` output
 records gaps, unknown Client Order IDs, received disconnect Order IDs and
 the new processed frontier. This checks the application's own recovery report.
 
@@ -152,11 +152,11 @@ single matching error. They check the last successful command positions
 described in the [architecture](../../docs/architecture.md#sequencing-publication-and-memory).
 
 Command events include `command_sequenced` and `command_complete`. They identify commands by `command_sequence`, session
-and per-request Client Order ID. A sequenced disconnect has
+and per-request Client Order ID. A [sequenced] disconnect has
 `kind="disconnect"`. Completion includes every ordered fill and the number
 of market updates. A reject that leaves the book untouched has an empty
 fill list and zero updates. Background events include notice-batch copy and
-release, private reply readiness, notice confirmation, replay request and
+release, [private reply] readiness, notice confirmation, replay request and
 replay completion. A replay request marks `resuming=true` for a returning
 identity. See the
 [flow cases](cases_flow.py) and [transport cases](cases_transport.py) for field
@@ -182,11 +182,11 @@ From `tests`, validate a RedZone run using a manifest with the recorded
 host state and the text output of `trace-cmd report`. Capture the scheduling
 and IRQ trace from before startup through load to see both dedicated workers
 scheduled. Worker placement includes the test client and subscriber. The
-validator requires actual effective affinity, real-time policy for the two
+validator requires actual effective [affinity], real-time policy for the two
 RedZone workers and offline sibling threads. Record movable interrupt
 affinities and explain residual threads and interrupts observed on those CPUs.
 Kernel, power settings, number of completed commands and build/run IDs
-identify the observations.
+identify the [observations].
 
 ```sh
 python3 -m acceptance.hardware --capture placement.json
@@ -217,3 +217,48 @@ Paced-load runs include exchange diagnostics for work verification. Collect
 cache-source evidence separately from matcher timing and sanitizer runs.
 See the [workload guide](../../docs/workloads.md#reproduction) and
 [matcher benchmark](../../docs/matcher-benchmark.md).
+
+[matcher]: ../../doc/glossary.md#matcher
+[Simplx]: ../../doc/glossary.md#simplx
+[event]: ../../doc/glossary.md#event
+[Optiq]: ../../doc/glossary.md#optiq
+[loopback]: ../../doc/glossary.md#loopback
+[ephemeral ports]: ../../doc/glossary.md#ephemeral-port
+[fills]: ../../doc/glossary.md#fill
+[book]: ../../doc/glossary.md#book
+[subscriber]: ../../doc/glossary.md#subscriber
+[Level 3]: ../../doc/glossary.md#level-3
+[placement]: ../../doc/glossary.md#cpu-placement
+[physical cores]: ../../doc/glossary.md#physical-core
+[Frame-completion priority]: ../../doc/glossary.md#frame-completion-priority
+[SBE]: ../../doc/glossary.md#sbe
+[frame]: ../../doc/glossary.md#frame
+[RX timestamps]: ../../doc/glossary.md#rx-timestamp
+[session]: ../../doc/glossary.md#session
+[logon]: ../../doc/glossary.md#logon
+[Ack]: ../../doc/glossary.md#ack
+[price/time]: ../../doc/glossary.md#price-time-priority
+[sweeps]: ../../doc/glossary.md#sweep
+[instruments]: ../../doc/glossary.md#instrument
+[amendment]: ../../doc/glossary.md#cancel-replace
+[exchange-ID]: ../../doc/glossary.md#exchange-order-id
+[firm]: ../../doc/glossary.md#firm
+[live-order]: ../../doc/glossary.md#resting-order
+[ingress]: ../../doc/glossary.md#ingress
+[replay]: ../../doc/glossary.md#replay
+[BlueZone]: ../../doc/glossary.md#bluezone
+[market-data]: ../../doc/glossary.md#market-data
+[RedZone]: ../../doc/glossary.md#redzone
+[order-entry]: ../../doc/glossary.md#order-entry
+[Logical Access ID]: ../../doc/glossary.md#logical-access-id
+[gateway]: ../../doc/glossary.md#gateway
+[actor]: ../../doc/glossary.md#actor
+[watermarks]: ../../doc/glossary.md#watermark
+[backpressure]: ../../doc/glossary.md#backpressure
+[private sequence]: ../../doc/glossary.md#private-sequence
+[injector]: ../../doc/glossary.md#injector
+[Client Order IDs]: ../../doc/glossary.md#client-order-id
+[sequenced]: ../../doc/glossary.md#sequenced
+[private reply]: ../../doc/glossary.md#private-reply
+[affinity]: ../../doc/glossary.md#cpu-affinity
+[observations]: ../../doc/glossary.md#observation

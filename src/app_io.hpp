@@ -1,5 +1,5 @@
 /// @file
-/// @brief Linux socket ownership and listener setup shared by exchange actors.
+/// @brief Linux socket ownership and listener† setup shared by exchange actors†.
 
 #pragma once
 
@@ -59,14 +59,14 @@ inline bool retryable() { return errno == EAGAIN || errno == EWOULDBLOCK || errn
   throw std::system_error(errno, std::generic_category(), operation);
 }
 
-/// TCP accept backlog. The order-entry observer also budgets for these pending peers.
+/// TCP accept backlog. The order-entry† observer also budgets for these pending peers.
 inline constexpr int listen_backlog = 32;
 
-/// @brief Opens a reusable, nonblocking IPv4 TCP listener.
+/// @brief Opens a reusable, nonblocking IPv4 TCP listener†.
 /// @param ip Numeric IPv4 bind address.
 /// @param requested_port Requested port, or zero for automatic assignment.
 /// @param[out] port Actual port chosen by the kernel.
-/// @param listen_now Delay listen() if packet observation must be installed before the first SYN.
+/// @param listen_now Delay listen() if packet observation† must be installed before the first SYN.
 inline Socket listener(const std::string &ip, std::uint16_t requested_port,
                        std::uint16_t &port, bool listen_now = true) {
   Socket fd(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
@@ -105,12 +105,12 @@ inline Socket accept(Socket &listener, bool tcp = true, sockaddr_in *peer = null
   return fd;
 }
 
-/// @brief Owns the optional local control listener and its filesystem socket name.
+/// @brief Owns the optional local control listener† and its filesystem socket name.
 class UnixListener {
   std::string path_;
   Socket fd_;
 public:
-  /// @brief Binds a user-only Unix socket. An empty path disables the listener.
+  /// @brief Binds a user-only Unix socket. An empty path disables the listener†.
   explicit UnixListener(const std::string &path) {
     if (path.empty())
       return;
@@ -139,7 +139,7 @@ public:
       ::unlink(path_.c_str());
   }
 
-  /// @return The listener descriptor owner, possibly empty when control is disabled.
+  /// @return The listener† descriptor owner, possibly empty when control is disabled.
   Socket &socket() { return fd_; }
 };
 

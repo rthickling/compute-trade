@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 ## @file
 # @brief Live TCP runner for the [paced workload procedure](../docs/workloads.md#reproduction).
-"""Replay the four frozen exchange workloads over the normal binary TCP entry point."""
+"""Replay† the four frozen exchange workloads over the normal binary TCP entry point."""
 
 import argparse
 import hashlib
@@ -26,13 +26,13 @@ NS = 10**9
 FIRM = "FIRM1"
 
 
-## @brief Temporarily restricts client and subscriber threads to allowed CPUs outside the matcher and publisher physical cores.
-# @return A context manager yielding the client CPUs and restoring the original affinity on exit.
+## @brief Temporarily restricts client and subscriber† threads to allowed CPUs outside the matcher† and publisher† physical cores†.
+# @return A context manager yielding the client CPUs and restoring the original affinity† on exit.
 @contextmanager
 def housekeeping(placement):
     original = os.sched_getaffinity(0)
 
-    ## @brief Reads the sysfs package/core pair shared by SMT siblings.
+    ## @brief Reads the sysfs package/core pair shared by SMT siblings†.
     def physical_core(cpu):
         topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
         return (
@@ -57,9 +57,9 @@ def housekeeping(placement):
         os.sched_setaffinity(0, original)
 
 
-## @brief Consumes market frames concurrently so publication can progress during load.
+## @brief Consumes market frames† concurrently so publication can progress during load.
 class MarketDrain:
-    ## @brief Creates the subscriber thread, shared Level 3 view and per-command update counts.
+    ## @brief Creates the subscriber† thread, shared Level 3† view and per-command update counts.
     def __init__(self, subscriber):
         self.subscriber = subscriber
         self.condition = Condition()
@@ -69,12 +69,12 @@ class MarketDrain:
         self.stopping = False
         self.thread = Thread(target=self.run, name="market-subscriber", daemon=True)
 
-    ## @brief Starts market data collection after the caller has set CPU affinity.
+    ## @brief Starts market data† collection after the caller has set CPU affinity†.
     def __enter__(self):
         self.thread.start()
         return self
 
-    ## @brief Unblocks a pending read and joins the subscriber thread.
+    ## @brief Unblocks a pending read and joins the subscriber† thread.
     def __exit__(self, *_):
         self.stopping = True
         try:
@@ -85,7 +85,7 @@ class MarketDrain:
         if self.thread.is_alive():
             raise RuntimeError("market subscriber did not stop")
 
-    ## @brief Applies frames and notifies waiters when data arrives or the stream fails.
+    ## @brief Applies frames† and notifies waiters when data arrives or the stream fails.
     def run(self):
         try:
             while not self.stopping:
@@ -124,7 +124,7 @@ class CommandDrain:
         self.error = None
         self.thread = Thread(target=self.run, name="command-diagnostics", daemon=True)
 
-    ## @brief Starts the diagnostics reader on the inherited housekeeping affinity.
+    ## @brief Starts the diagnostics reader on the inherited housekeeping† affinity†.
     def __enter__(self):
         self.thread.start()
         return self
@@ -164,7 +164,7 @@ class CommandDrain:
             self.error = f"cannot collect command {cid}: {error}"
 
 
-## @brief Encodes one trace command using its mapped exchange ID and live inbound sequence.
+## @brief Encodes one trace command using its mapped exchange ID† and live inbound sequence†.
 def encode(command, order_id, next_sequence):
     cid = command["id"]
     instrument, side = command["instrument"], command["side"]
@@ -195,7 +195,7 @@ def encode(command, order_id, next_sequence):
     )
 
 
-## @brief Consumes complete private frames from a mutable buffer and leaves a fragmented suffix for the next receive.
+## @brief Consumes complete private frames† from a mutable buffer and leaves a fragmented suffix for the next receive.
 def decode_frames(buffer):
     while len(buffer) >= wire.HEADER.size:
         frame_size, *_ = wire.HEADER.unpack_from(buffer)
@@ -208,7 +208,7 @@ def decode_frames(buffer):
         yield message
 
 
-## @brief Installs the starting book and maps reference order IDs to exchange-issued IDs.
+## @brief Installs the starting book† and maps reference order IDs to exchange-issued IDs.
 def prefill(session, rows):
     mapping = {}
     for client_id, order in enumerate(rows, 1):
@@ -226,8 +226,8 @@ def prefill(session, rows):
     return mapping
 
 
-## @brief Paces nonblocking sends by the trace schedule and outstanding window, while correlating replies by client ID.
-# @details Carries partial writes and their original timing across retries. Returns request observations, unsolicited fills, the drain timestamp and any observed transport failure.
+## @brief Paces nonblocking sends by the trace schedule and outstanding window, while correlating replies by client ID†.
+# @details Carries partial writes and their original timing across retries. Returns request observations†, unsolicited fills†, the drain timestamp and any observed transport failure.
 def pace(session, commands, order_ids, window, drain_ns, on_reply=None):
     sock = session.socket
     sock.setblocking(False)
@@ -293,7 +293,7 @@ def pace(session, commands, order_ids, window, drain_ns, on_reply=None):
                         frame = None
                         index += 1
 
-            # Always give TCP input a turn. There is no wait for an Ack before
+            # Always give TCP input a turn. There is no wait for an Ack† before
             # offering independent due requests unless the client window is full.
             next_command = commands[index] if index < len(commands) else None
             time_left = max(0, deadline - now())
@@ -355,7 +355,7 @@ def pace(session, commands, order_ids, window, drain_ns, on_reply=None):
     except OSError as error:
         observed_failure = str(error)
 
-    # Fills may follow the final Ack. Drain any remaining client bytes outside
+    # Fills† may follow the final Ack†. Drain any remaining client bytes outside
     # the measured command timestamps and before inspecting exchange evidence.
     drain_end = time.monotonic() + 0.02
     while not pending and not observed_failure and time.monotonic() < drain_end:
@@ -399,7 +399,7 @@ def accounting(rows):
     return counts, peak
 
 
-## @brief Joins correlated replies to retained completion events and attaches available matcher timing.
+## @brief Joins correlated replies to retained completion events and attaches available matcher† timing.
 def command_diagnostics(exchange, requests, captured=None):
     recorded = []
     for row in requests:
@@ -422,7 +422,7 @@ def command_diagnostics(exchange, requests, captured=None):
     return recorded
 
 
-## @brief Launches a fresh exchange, prefills its book, runs one scenario and checks fill and market-book parity.
+## @brief Launches a fresh exchange, prefills its book†, runs one scenario and checks fill† and market-book† parity.
 def run_case(executable, scenario, name, run_id, build_id, window, drain_ns):
     with launch(executable) as exchange:
         placement = exchange.control("placement")
