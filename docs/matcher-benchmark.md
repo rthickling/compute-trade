@@ -76,6 +76,26 @@ The controls help locate which effects warrant a targeted experiment. Their
 layouts and timed work differ from `match`, so subtracting the control timings
 from the matcher totals would mix different work and cache histories.
 
+### Current-book baseline
+
+`baseline` times preparation and commit separately on the present map-of-lists
+book. It runs four cases on one instrument. `touch` joins, reduces and cancels
+one bid and one ask at an existing best bid and best ask. `take-1` lifts the
+oldest ask. `sweep` lifts `--fills` asks at that price, and `sweep-churn`
+cancels and reposts four interior asks before the same sweep. Prefill, churn
+and replenishment are outside the timers. A sample sums the timed commands
+repeated `--sweeps-per-sample` times.
+
+```sh
+just matcher-baseline
+just matcher-baseline release 4
+```
+
+The first form builds the release bench and pins it to the first CPU the
+shell may use. The second selects the preset and the CPU. `orders` must leave
+four interior orders behind the swept prefix. The JSON report has
+`prepare_samples_ns` and `commit_samples_ns` for each case.
+
 ## [RedZone] sweep scenario
 
 Use [sweep-churn](../config/scenarios/sweep-churn.json) to compare end-to-end

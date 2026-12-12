@@ -22,6 +22,19 @@ scenario-start scenario: (configure "debug")
 scenario-bench scenario fills="16" mode="churn" samples="10000":
     python3 tools/sweep_scenario.py "$1" --fills "$2" --mode "$3" --samples "$4" --placement-file build/redzone/workers.json
 
+# Time prepare and commit on the current book†. An empty CPU uses the first allowed CPU.
+# @see docs/matcher-benchmark.md#current-book-baseline
+[positional-arguments]
+matcher-baseline mode="release" cpu="" orders="256" fills="16" sweeps="100" samples="20": (configure mode)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --build --preset "$1" --target ct_matcher_bench --parallel
+    cpu="$2"
+    if [[ -z "$cpu" ]]; then
+        cpu=$(python3 -c 'import os; print(sorted(os.sched_getaffinity(0))[0])')
+    fi
+    exec "./build/$1/bin/ct_matcher_bench" system "$cpu" "$3" "$4" "$5" "$6" baseline
+
 # Send the scenario's one probe order. Use the socket path printed by scenario-start.
 [positional-arguments]
 scenario-inject socket:

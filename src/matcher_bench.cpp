@@ -33,7 +33,7 @@ constexpr FirmID maker_firm = 0;
 constexpr FirmID taker_firm = 1;
 
 /// @brief Selects the timed operation described in the [benchmark guide](../docs/matcher-benchmark.md).
-enum class Mode { Match, Prepare, Recycle };
+enum class Mode { Match, Prepare, Recycle, Baseline };
 
 /// @brief Validated benchmark workload, allocator and pinned CPU.
 struct Settings {
@@ -62,11 +62,21 @@ struct Work {
   std::vector<Trade> fills;
 };
 
+/// @brief One current-book case with prepare and commit timed apart.
+struct CaseResult {
+  std::string_view name;
+  std::vector<std::uint64_t> prepare_ns;
+  std::vector<std::uint64_t> commit_ns;
+  Work work;
+  std::uint64_t commands{};
+};
+
 /// @brief Raw timer samples, measured clock overhead and verified work.
 struct Result {
   std::vector<std::uint64_t> samples_ns;
   std::uint64_t overhead_ns{};
   Work work;
+  std::vector<CaseResult> cases;
 };
 
 /// @return The steady-clock interval in nanoseconds.
@@ -105,6 +115,8 @@ std::string_view mode_name(Mode mode) {
     return "prepare";
   case Mode::Recycle:
     return "recycle";
+  case Mode::Baseline:
+    return "baseline";
   }
   throw std::logic_error("unknown benchmark mode");
 }
@@ -123,8 +135,11 @@ Settings arguments(int argc, char **argv) {
       settings.mode = Mode::Prepare;
     else if (mode == "recycle")
       settings.mode = Mode::Recycle;
+    else if (mode == "baseline")
+      settings.mode = Mode::Baseline;
     else if (mode != "match")
-      throw std::invalid_argument("select the match, prepare, or recycle mode");
+      throw std::invalid_argument(
+          "select the match, prepare, recycle, or baseline mode");
   }
   if (settings.cpu > std::numeric_limits<tredzone::Actor::CoreId>::max() ||
       settings.cpu >= CPU_SETSIZE)
@@ -148,9 +163,16 @@ Settings arguments(int argc, char **argv) {
   const auto total =
       std::uint64_t{settings.samples} * settings.sweeps_per_sample *
       settings.fills_per_sweep;
-  if (total < settings.orders || total > 2'000'000)
+  if (settings.mode == Mode::Baseline) {
+    if (settings.orders < std::max(8u, settings.fills_per_sweep + 4))
+      throw std::invalid_argument(
+          "baseline sweep needs four interior orders behind the swept prefix");
+    if (total > 2'000'000)
+      throw std::invalid_argument("baseline records at most two million sweep fills");
+  } else if (total < settings.orders || total > 2'000'000) {
     throw std::invalid_argument(
         "run must touch every starting order and record at most two million fills");
+  }
   return settings;
 }
 
@@ -366,6 +388,179 @@ void measure_recycle(const Settings &settings, const Allocator &allocator,
   }
 }
 
+
+/// @brief Sum of separately timed preparation and commit for one sample.
+struct PhaseTime {
+  std::uint64_t prepare{};
+  std::uint64_t commit{};
+};
+
+/// @brief Times preparation and commit of one accepted command.
+template <class Book>
+PhaseTime time_apply(Book &book, const MatchCommand &command, MatchPlan &plan) {
+  const auto prepare_begin = Clock::now();
+  book.prepare(command, plan);
+  const auto prepared = Clock::now();
+  if (!plan.rejection.empty())
+    throw std::runtime_error(std::string(plan.rejection));
+  book.commit(plan);
+  const auto committed = Clock::now();
+  return {elapsed(prepare_begin, prepared), elapsed(prepared, committed)};
+}
+
+/// @brief Adds one command's phases into the sample totals.
+template <class Book>
+void accumulate(Book &book, const MatchCommand &command, MatchPlan &plan,
+                PhaseTime &total) {
+  const PhaseTime phase = time_apply(book, command, plan);
+  total.prepare += phase.prepare;
+  total.commit += phase.commit;
+}
+
+/// @brief Current book† on one instrument: two-sided touch, one-fill take, sweep, and churned sweep.
+/// @details Restoration, prefill and churn sit outside the timers. Each sample sums prepare
+/// and commit across the repeated timed commands.
+template <class Allocator>
+void measure_baseline(const Settings &settings, const Allocator &allocator,
+                      Result &result) {
+  const MatchLimits limits{settings.orders + 8, settings.orders + 8, 4,
+                           settings.fills_per_sweep};
+  const auto sell_at = [](std::int64_t price, std::uint64_t quantity = 1) {
+    return MatchCommand{.kind = CommandKind::New, .session = 0, .firm = maker_firm,
+                        .instrument = 1, .side = Side::Sell, .price = price,
+                        .quantity = quantity};
+  };
+  const auto buy_at = [](std::int64_t price, std::uint64_t quantity = 1) {
+    return MatchCommand{.kind = CommandKind::New, .session = 1, .firm = taker_firm,
+                        .instrument = 1, .side = Side::Buy, .price = price,
+                        .quantity = quantity};
+  };
+  const auto cancel_sell = [](std::uint64_t order_id) {
+    return MatchCommand{.kind = CommandKind::Cancel, .session = 0, .firm = maker_firm,
+                        .instrument = 1, .side = Side::Sell, .order_id = order_id};
+  };
+  const auto cancel_buy = [](std::uint64_t order_id) {
+    return MatchCommand{.kind = CommandKind::Cancel, .session = 1, .firm = taker_firm,
+                        .instrument = 1, .side = Side::Buy, .order_id = order_id};
+  };
+
+  result.overhead_ns = timer_overhead();
+  result.cases.reserve(4);
+
+  {
+    CaseResult touch{};
+    touch.name = "touch";
+    touch.prepare_ns.resize(settings.samples);
+    touch.commit_ns.resize(settings.samples);
+    Matcher<Allocator> book({1}, 2, limits, allocator);
+    auto plan = book.make_plan();
+    apply(book, buy_at(99), plan);
+    apply(book, sell_at(100), plan);
+    bool record = false;
+    const auto command = [&](const MatchCommand &request, PhaseTime &total) {
+      accumulate(book, request, plan, total);
+      if (record)
+        touch.work.updates += plan.changes.size();
+    };
+    const auto cycle = [&](PhaseTime &total) {
+      command(buy_at(99, 2), total);
+      const auto bid = plan.result.order_id;
+      command(MatchCommand{.kind = CommandKind::Replace, .session = 1, .firm = taker_firm,
+                           .instrument = 1, .side = Side::Buy, .price = 99, .quantity = 1,
+                           .order_id = bid},
+              total);
+      command(cancel_buy(bid), total);
+      command(sell_at(100, 2), total);
+      const auto ask = plan.result.order_id;
+      command(MatchCommand{.kind = CommandKind::Replace, .session = 0, .firm = maker_firm,
+                           .instrument = 1, .side = Side::Sell, .price = 100, .quantity = 1,
+                           .order_id = ask},
+              total);
+      command(cancel_sell(ask), total);
+    };
+    PhaseTime warmup{};
+    cycle(warmup);
+    touch.work = {};
+    record = true;
+    for (std::size_t sample = 0; sample < settings.samples; ++sample) {
+      PhaseTime total{};
+      for (unsigned i = 0; i < settings.sweeps_per_sample; ++i)
+        cycle(total);
+      touch.prepare_ns[sample] = total.prepare;
+      touch.commit_ns[sample] = total.commit;
+    }
+    touch.commands = std::uint64_t{settings.samples} * settings.sweeps_per_sample * 6;
+    if (book.snapshot().size() != 2)
+      throw std::logic_error("touch cycle did not restore the starting book");
+    result.cases.push_back(std::move(touch));
+  }
+
+  const auto restore = sell_at(100);
+  const auto prefill = [&](auto &book, MatchPlan &plan) {
+    for (unsigned i = 0; i < settings.orders; ++i)
+      apply(book, restore, plan);
+  };
+  const auto check_take = [&](const MatchPlan &plan, std::uint64_t expected_fills) {
+    if (plan.fills.size() != expected_fills)
+      throw std::logic_error("take did not fill the planned maker count");
+    for (const auto &fill : plan.fills)
+      if (fill.price != 100 || fill.quantity != 1 || fill.maker_side != Side::Sell ||
+          fill.taker_side != Side::Buy)
+        throw std::logic_error("take fill does not match the baseline book");
+  };
+
+  const auto measure_take = [&](std::string_view name, unsigned quantity, bool churn) {
+    const auto take = buy_at(100, quantity);
+    CaseResult outcome{};
+    outcome.name = name;
+    outcome.prepare_ns.resize(settings.samples);
+    outcome.commit_ns.resize(settings.samples);
+    Matcher<Allocator> book({1}, 2, limits, allocator);
+    auto plan = book.make_plan();
+    prefill(book, plan);
+    const auto once = [&](PhaseTime &total) {
+      if (churn) {
+        const auto live = book.snapshot();
+        for (std::size_t step = 0; step < 4; ++step) {
+          const auto index = 1 + step * 2;
+          apply(book, cancel_sell(live[index].order_id), plan);
+          apply(book, restore, plan);
+        }
+      }
+      const PhaseTime phase = time_apply(book, take, plan);
+      check_take(plan, quantity);
+      total.prepare += phase.prepare;
+      total.commit += phase.commit;
+      outcome.work.maker_visits += plan.maker_visits;
+      outcome.work.price_visits += plan.price_visits;
+      outcome.work.updates += plan.changes.size();
+      outcome.work.fills.push_back(
+          {plan.fills.front().maker.order_id, plan.fills.front().taker.order_id,
+           plan.fills.front().price, plan.fills.size()});
+      for (unsigned i = 0; i < quantity; ++i)
+        apply(book, restore, plan);
+    };
+    PhaseTime warmup{};
+    once(warmup);
+    outcome.work = {};
+    for (std::size_t sample = 0; sample < settings.samples; ++sample) {
+      PhaseTime total{};
+      for (unsigned i = 0; i < settings.sweeps_per_sample; ++i)
+        once(total);
+      outcome.prepare_ns[sample] = total.prepare;
+      outcome.commit_ns[sample] = total.commit;
+    }
+    outcome.commands = outcome.work.fills.size();
+    if (book.snapshot().size() != settings.orders)
+      throw std::logic_error("sweep did not restore the starting depth");
+    result.cases.push_back(std::move(outcome));
+  };
+
+  measure_take("take-1", 1, false);
+  measure_take("sweep", settings.fills_per_sweep, false);
+  measure_take("sweep-churn", settings.fills_per_sweep, true);
+}
+
 /// @brief Runs the selected isolated matcher† workload using the supplied allocator.
 template <class Allocator>
 void measure(const Settings &settings, const Allocator &allocator,
@@ -377,6 +572,8 @@ void measure(const Settings &settings, const Allocator &allocator,
     return measure_prepare(settings, allocator, result);
   case Mode::Recycle:
     return measure_recycle(settings, allocator, result);
+  case Mode::Baseline:
+    return measure_baseline(settings, allocator, result);
   }
 }
 
@@ -406,8 +603,47 @@ public:
   }
 };
 
+/// @brief Writes prepare and commit samples for the four current-book cases.
+void report_baseline(const Settings &settings, const Result &result) {
+  std::cout << "{\"timer_overhead_ns\":" << result.overhead_ns
+            << ",\"record_size\":" << sizeof(BookOrder)
+            << ",\"cpu\":" << settings.cpu
+            << ",\"mode\":\"baseline\""
+            << ",\"live_orders\":" << settings.orders
+            << ",\"fills_per_sweep\":" << settings.fills_per_sweep
+            << ",\"repetitions\":" << settings.sweeps_per_sample
+            << ",\"compiler\":\"" << __VERSION__ << "\""
+            << ",\"cases\":[";
+  bool case_separator = false;
+  for (const CaseResult &outcome : result.cases) {
+    if (std::exchange(case_separator, true))
+      std::cout << ',';
+    std::cout << "{\"name\":\"" << outcome.name << "\",\"prepare_samples_ns\":[";
+    bool separator = false;
+    for (const auto sample : outcome.prepare_ns) {
+      if (std::exchange(separator, true))
+        std::cout << ',';
+      std::cout << sample;
+    }
+    std::cout << "],\"commit_samples_ns\":[";
+    separator = false;
+    for (const auto sample : outcome.commit_ns) {
+      if (std::exchange(separator, true))
+        std::cout << ',';
+      std::cout << sample;
+    }
+    std::cout << "],\"maker_visits\":" << outcome.work.maker_visits
+              << ",\"price_visits\":" << outcome.work.price_visits
+              << ",\"book_updates\":" << outcome.work.updates
+              << ",\"timed_commands\":" << outcome.commands << '}';
+  }
+  std::cout << "]}\n";
+}
+
 /// @brief Writes machine-readable raw samples, mode-specific work counts and ordered fills†.
 void report(const Settings &settings, const Result &result) {
+  if (settings.mode == Mode::Baseline)
+    return report_baseline(settings, result);
   const auto total_sweeps =
       std::uint64_t{settings.samples} * settings.sweeps_per_sample;
   std::cout << "{\"timer_overhead_ns\":" << result.overhead_ns
@@ -457,7 +693,7 @@ void report(const Settings &settings, const Result &result) {
 int main(int argc, char **argv) {
   if (argc != 7 && argc != 8) {
     std::cerr << "usage: ct_matcher_bench actor|system CPU LIVE_ORDERS FILLS_PER_SWEEP "
-                 "SWEEPS_PER_SAMPLE SAMPLES [match|prepare|recycle]\n";
+                 "SWEEPS_PER_SAMPLE SAMPLES [match|prepare|recycle|baseline]\n";
     return 2;
   }
   try {
@@ -474,8 +710,12 @@ int main(int argc, char **argv) {
     }
     if (error)
       std::rethrow_exception(error);
-    if (result.samples_ns.empty())
+    if (settings.mode == Mode::Baseline) {
+      if (result.cases.size() != 4)
+        throw std::runtime_error("baseline did not record four cases");
+    } else if (result.samples_ns.empty()) {
       throw std::runtime_error("benchmark actor produced no samples");
+    }
     report(settings, result);
     return 0;
   } catch (const std::exception &error) {
