@@ -51,8 +51,9 @@ using a real list on a Simplx actor.
 Cancels, interleaved prices and repricing can break FIFO locality even when
 new allocations have a regular stride. The [arena] stores the order fields, and
 each price holds a contiguous run of slot indices. The sweep reads that run
-from the head of the [ring] and skips gaps left by cancels. Rebuilding a run copies
-indices, not the order slots.
+from the head of the [ring] and skips gaps left by cancels. When dead indices
+outnumber live orders, a command rewrites at most 16 of those indices and
+continues on a later command. Rebuilding a run copies indices, not the order slots.
 
 The same build measured `MatchCommand` at 40 bytes, `BookChange` at 48,
 `MatchFill` at 72 and `MatchPlan` at 152, excluding the plan vectors' buffers.

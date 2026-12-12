@@ -23,7 +23,12 @@ Check actual node addresses when benchmarking the book.
 Each instrument has a buy [ring] and a sell [ring]. The best price is the head
 of the ring. A new best price is inserted there. A price between two others
 shifts level headers only. Each price owns a contiguous run of arena slot
-indices in FIFO order, so the sweep reads that run from the head.
+indices in FIFO order, so the sweep reads that run from the head. Cancel and
+replace find an order through the open-addressed id table. A cancel of the head
+advances the head; a cancel elsewhere leaves a tombstone. When dead indices
+outnumber live orders, that command rewrites at most 16 index entries and leaves
+the rest for a later command. Disconnect walks a session index chain in order-id order. Commit reserves the incoming order's slot before it removes
+makers, and returns that slot when the command does not rest.
 
 Commit also mirrors each resting order into a pre-sized [arena] of
 `live_orders_total + 1` slots and an open-addressed table from exchange Order ID

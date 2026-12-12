@@ -23,7 +23,7 @@ slots, allocated when the matcher starts. Each slot stores the [exchange order I
 The extra slot is for an order that rests in the same commit that removes other orders.
 Each price on a [ring](#ring) holds a contiguous run of these slot indices. The [sweep](#sweep)
 reads that run from the best price. Commit copies each live order into its slot.
-[`OrderSlot`](../include/compute_trade/matcher.hpp#L142) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+[`OrderSlot`](../include/compute_trade/matcher.hpp#L144) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## Ask
 
@@ -54,13 +54,13 @@ The worker on a general-purpose CPU that handles order and market sockets, copie
 
 Short for *order book*. The resting buy and sell orders for an [instrument](#instrument), grouped by side
 and price. One matcher holds the books for all configured instruments.
-[`Matcher`](../include/compute_trade/matcher.hpp#L130) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher`](../include/compute_trade/matcher.hpp#L132) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Book change
 
 An addition, modification or removal of one displayed order (`BookChangeKind`). One matcher command (`CommandKind`) can produce zero or more
 changes, published in the order the matcher planned them.
-[`BookChange`](../include/compute_trade/matcher.hpp#L85) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
+[`BookChange`](../include/compute_trade/matcher.hpp#L82) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
 
 ## Book IN Time
 
@@ -74,7 +74,7 @@ removals are committed.
 An amendment to an existing order that keeps its exchange order ID. The new quantity
 includes units already executed. Changing the price or increasing the remaining quantity
 gives the order fresh priority.
-[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L433) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L527) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Client order ID
 
@@ -112,7 +112,7 @@ the last byte of its frame.
 
 An order crosses when its limit allows a trade with the opposite side. A buy crosses an
 [ask](#ask) at or below its limit. A sell crosses a [bid](#bid) at or above its limit.
-[`Matcher::plan_sweep_for`](../include/compute_trade/matcher.hpp#L485) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L566) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Disconnect notice
 
@@ -144,7 +144,7 @@ fresh pages even when the number of outstanding frames stays within its credit l
 
 The identifier the matcher gives an accepted new order. It stays with the order through
 fills and amendments. Cancel and replace requests use it to find the order.
-[`BookOrder::order_id`](../include/compute_trade/matcher.hpp#L58) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`BookOrder::order_id`](../include/compute_trade/matcher.hpp#L55) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Execution ID
 
@@ -156,13 +156,13 @@ execution ID and their respective order IDs.
 
 First in, first out. At one price the matcher takes units from the order at the front of
 the queue first. An order that earns fresh priority joins the tail.
-[`Matcher::Queue`](../include/compute_trade/matcher.hpp#L135) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::Level`](../include/compute_trade/matcher.hpp#L163) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Fill
 
 One execution between a resting maker and an incoming taker, at the maker’s price. Each
 side receives a private Fill for the traded quantity with its own order ID and [leaves](#leaves).
-[`MatchFill`](../include/compute_trade/matcher.hpp#L99) · [TCP contract](architecture.md#tcp-contract)
+[`MatchFill`](../include/compute_trade/matcher.hpp#L96) · [TCP contract](architecture.md#tcp-contract)
 
 ## Firm
 
@@ -253,7 +253,7 @@ price.
 
 Units currently available to trade. For a buy order, eligible liquidity is the quantity
 resting on the sell side at prices the buyer’s limit permits.
-[`Matcher::plan_sweep_for`](../include/compute_trade/matcher.hpp#L485) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L566) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Listener
 
@@ -291,7 +291,7 @@ The host-local network interface, normally named `lo`. The default exchange bind
 
 The resting order that supplies units to a trade, or the participant that entered it. Its
 price sets the execution price.
-[`MatchFill::maker`](../include/compute_trade/matcher.hpp#L100) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`MatchFill::maker`](../include/compute_trade/matcher.hpp#L97) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Market data
 
@@ -311,19 +311,19 @@ book.
 The matcher’s proposed result for one command, including fills, book changes and
 reservation changes, or a rejection reason. Preparation leaves the book untouched. Commit
 applies an accepted plan.
-[`MatchPlan`](../include/compute_trade/matcher.hpp#L112) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
+[`MatchPlan`](../include/compute_trade/matcher.hpp#L109) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
 
 ## Matcher
 
 The sole writer of the order books. It finds opposite-side orders by price and time,
 prepares the result of a command and applies the accepted changes.
-[`Matcher`](../include/compute_trade/matcher.hpp#L130) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher`](../include/compute_trade/matcher.hpp#L132) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Normalized
 
 Converted from the wire message to the fields the matcher uses. For example, the gateway
 supplies the internal [session index](#session-index) and firm ID alongside the order’s price and quantity.
-[`MatchCommand`](../include/compute_trade/matcher.hpp#L44) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
+[`MatchCommand`](../include/compute_trade/matcher.hpp#L41) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
 
 ## Notice lane
 
@@ -337,7 +337,7 @@ confirmation.
 Capacity set aside for a future disconnect notice when an order rests. A full fill or
 explicit cancel releases it. A disconnect uses it to retain the cancellation for the
 client.
-[`MatchPlan::needs_reservation`](../include/compute_trade/matcher.hpp#L118) · [Disconnect and replay](architecture.md#disconnect-and-replay)
+[`MatchPlan::needs_reservation`](../include/compute_trade/matcher.hpp#L115) · [Disconnect and replay](architecture.md#disconnect-and-replay)
 
 ## Acceptance control
 
@@ -390,14 +390,14 @@ separating workers.
 
 All resting orders for one instrument on one side at one price. The matcher keeps a [FIFO](#fifo)
 queue there and removes the level when the queue empties.
-[`Matcher::PriceKey`](../include/compute_trade/matcher.hpp#L139) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::Level`](../include/compute_trade/matcher.hpp#L163) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Price-time priority
 
 The matching rule that takes the best eligible price first, then the oldest queue position
 at that price. A same-price size reduction keeps the position. Repricing or increasing the
 quantity gives fresh priority.
-[`Matcher::PricePriority`](../include/compute_trade/matcher.hpp#L148) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L527) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Private reply
 
@@ -425,7 +425,7 @@ best price: the highest bid, or the lowest ask. A new best price is written at t
 A price between two others shifts level headers only. The [sweep](#sweep) reads from the
 head and stops at the first price that does not cross. Each level holds a contiguous run
 of [arena](#arena) slot indices in [price-time priority](#price-time-priority) order.
-[`SideRing`](../include/compute_trade/matcher.hpp#L175) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+[`SideRing`](../include/compute_trade/matcher.hpp#L180) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## RedZone
 
@@ -459,7 +459,7 @@ retained history. The exchange reports the range in a ReplayGap message during r
 A live order with unfilled units waiting in the book. It can trade against a later
 incoming order, be amended or cancelled, or be removed when its original session
 disconnects.
-[`BookOrder`](../include/compute_trade/matcher.hpp#L57) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`BookOrder`](../include/compute_trade/matcher.hpp#L54) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## RX queue
 
@@ -536,19 +536,19 @@ order update to a local copy of the book.
 The matching pass that takes units from successive makers, best price first, until the
 incoming order is filled or no eligible units remain. If completing the sweep would exceed
 the configured fill limit, the matcher rejects the entire command.
-[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L475) · [Prepared-book examples](debug-scenarios.md#choose-a-starting-book)
+[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L566) · [Prepared-book examples](debug-scenarios.md#choose-a-starting-book)
 
 ## Taker
 
 The incoming or amended order that executes against one or more resting makers. Any
 quantity left over can become a resting order itself.
-[`MatchFill::taker`](../include/compute_trade/matcher.hpp#L101) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`MatchFill::taker`](../include/compute_trade/matcher.hpp#L98) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Tick
 
 The smallest price step on the integer scale for an instrument. For example, an ask at 101
 is one tick above an ask at 100.
-[`MatchCommand::price`](../include/compute_trade/matcher.hpp#L51) · [TCP contract](architecture.md#tcp-contract)
+[`MatchCommand::price`](../include/compute_trade/matcher.hpp#L48) · [TCP contract](architecture.md#tcp-contract)
 
 ## Trade Time
 

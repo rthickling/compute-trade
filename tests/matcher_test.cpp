@@ -4,6 +4,7 @@
 #include "compute_trade/matcher.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <iostream>
 #include <list>
 #include <memory>
@@ -299,8 +300,8 @@ void partial_fill_changes_remaining_and_executed_only() {
   CHECK(reduced.firm == before.firm && reduced.session == before.session);
 }
 
-/// @brief Exercises the arena mirror across a partial fill, both replace paths, cancel, and churn.
-/// @details Debug commits check that every list order matches its arena slot and id-table entry.
+/// @brief Exercises the arena across a partial fill, both replace paths, cancel, and churn.
+/// @details Debug commits check that every resting order matches its arena slot and id-table entry.
 void arena_tracks_resting_orders_through_book_changes() {
   Matcher book({1}, 1, {.live_orders_total = 4});
   auto plan = book.make_plan();
@@ -332,10 +333,9 @@ void arena_tracks_resting_orders_through_book_changes() {
   CHECK(book.snapshot().empty());
 }
 
-/// @brief Injects allocation failure and checks that staged insertion has no effect on the book†.
-void failed_staging_leaves_makers_and_index_intact() {
-  // The level rings and arena† are pre-sized. Linking the new resting order
-  // still allocates its session-index node. Failure leaves the maker† in place.
+/// @brief A crossing rest and a full take commit without allocating.
+void crossing_rest_commits_without_allocation() {
+  // Rings, the arena and the session index chain are pre-sized, so commit does not allocate.
   AllocationBudget budget;
   Matcher<TestAllocator<std::byte>> book({1}, 2, {},
                                          TestAllocator<std::byte>{budget});
@@ -344,29 +344,114 @@ void failed_staging_leaves_makers_and_index_intact() {
   auto place = make_order(1, Side::Buy, 100, 2);
   book.prepare(place, plan);
   CHECK(plan.reservations_released == 1 && plan.needs_reservation);
+  budget.remaining = 0;
+  book.commit(plan);
+  budget.remaining.reset();
+  const auto rested = book.snapshot();
+  CHECK(rested.size() == 1 && rested[0].order_id == maker + 1);
+  CHECK(rested[0].remaining == 1 && rested[0].side == Side::Buy);
+  book.prepare({.kind = CommandKind::Disconnect, .session = 0}, plan);
+  CHECK(plan.changes.empty());
+  book.prepare({.kind = CommandKind::Disconnect, .session = 1}, plan);
+  CHECK(plan.changes.size() == 1 && plan.changes[0].order.order_id == maker + 1);
 
-  auto disconnect = book.make_plan();
-  for (std::size_t allocations = 0; allocations != 1; ++allocations) {
-    budget.remaining = allocations;
-    bool failed = false;
-    try {
-      book.commit(plan);
-    } catch (const std::bad_alloc &) {
-      failed = true;
-    }
-    budget.remaining.reset();
-    CHECK(failed);
-    const auto orders = book.snapshot();
-    CHECK(orders.size() == 1 && orders[0].order_id == maker);
-    CHECK(orders[0].remaining == 1 && orders[0].executed == 0);
-    book.prepare({.kind = CommandKind::Disconnect, .session = 1}, disconnect);
-    CHECK(disconnect.changes.empty());
-    book.prepare({.kind = CommandKind::Disconnect, .session = 0}, disconnect);
-    CHECK(disconnect.changes.size() == 1);
-    CHECK(disconnect.changes[0].order.order_id == maker);
+  book.commit(plan);
+  budget.remaining = 0;
+  const auto replacement = execute(book, plan, make_order(0, Side::Sell, 100, 1));
+  execute(book, plan, make_order(1, Side::Buy, 100, 1));
+  CHECK(book.snapshot().empty());
+  const auto again = execute(book, plan, make_order(0, Side::Sell, 101, 1));
+  CHECK(again == replacement + 2);
+  CHECK(book.snapshot().size() == 1);
+}
+
+/// @brief Snapshot, head and middle cancel, partial fill and a same-price tail replace.
+void side_ring_keeps_price_time_order() {
+  Matcher book({1}, 1, {});
+  auto plan = book.make_plan();
+  const auto bid_low = execute(book, plan, make_order(0, Side::Buy, 90, 1));
+  const auto bid_high = execute(book, plan, make_order(0, Side::Buy, 95, 1));
+  const auto ask_a = execute(book, plan, make_order(0, Side::Sell, 100, 2));
+  const auto ask_b = execute(book, plan, make_order(0, Side::Sell, 100, 1));
+  const auto ask_far = execute(book, plan, make_order(0, Side::Sell, 105, 1));
+  const auto rested = book.snapshot();
+  CHECK(rested.size() == 5);
+  CHECK(rested[0].order_id == bid_high && rested[1].order_id == bid_low);
+  CHECK(rested[2].order_id == ask_a && rested[3].order_id == ask_b);
+  CHECK(rested[4].order_id == ask_far);
+
+  execute(book, plan, make_order(0, Side::Buy, 100, 1));
+  const auto partial = book.snapshot();
+  CHECK(partial.size() == 5);
+  CHECK(partial[2].order_id == ask_a && partial[2].remaining == 1);
+  CHECK(partial[2].executed == 1 && partial[2].priority == rested[2].priority);
+  CHECK(partial[3].order_id == ask_b);
+
+  MatchCommand grow{.kind = CommandKind::Replace, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell, .price = 100, .quantity = 3,
+      .order_id = ask_a};
+  CHECK(execute(book, plan, grow) == ask_a);
+  auto moved = book.snapshot();
+  CHECK(moved.size() == 5);
+  CHECK(moved[2].order_id == ask_b && moved[3].order_id == ask_a);
+  CHECK(moved[4].order_id == ask_far);
+  CHECK(moved[2].priority < moved[3].priority);
+  CHECK(moved[3].remaining == 2 && moved[3].executed == 1);
+
+  execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell, .order_id = ask_b});
+  moved = book.snapshot();
+  CHECK(moved.size() == 4);
+  CHECK(moved[2].order_id == ask_a && moved[3].order_id == ask_far);
+
+  execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell, .order_id = ask_far});
+  const auto tail = book.snapshot();
+  CHECK(tail.size() == 3);
+  CHECK(tail[0].order_id == bid_high && tail[1].order_id == bid_low);
+  CHECK(tail[2].order_id == ask_a);
+
+  Matcher fifo({1}, 1, {});
+  auto fifo_plan = fifo.make_plan();
+  const auto first = execute(fifo, fifo_plan, make_order(0, Side::Sell, 100, 1));
+  const auto second = execute(fifo, fifo_plan, make_order(0, Side::Sell, 100, 1));
+  const auto third = execute(fifo, fifo_plan, make_order(0, Side::Sell, 100, 1));
+  execute(fifo, fifo_plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell, .order_id = second});
+  const auto middle = fifo.snapshot();
+  CHECK(middle.size() == 2 && middle[0].order_id == first && middle[1].order_id == third);
+  execute(fifo, fifo_plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell, .order_id = first});
+  const auto head = fifo.snapshot();
+  CHECK(head.size() == 1 && head[0].order_id == third);
+}
+
+/// @brief Middle cancels past the compact budget keep the surviving FIFO order.
+void bounded_compact_preserves_fifo_across_middle_cancels() {
+  Matcher book({1}, 1, {});
+  auto plan = book.make_plan();
+  constexpr int count = 48;
+  std::uint64_t ids[count];
+  for (int index = 0; index < count; ++index)
+    ids[index] = execute(book, plan, make_order(0, Side::Sell, 100, 1));
+  for (int index = 1; index < count; index += 2) {
+    execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = ids[index]});
   }
-  CHECK(execute(book, plan, place) == maker + 1);
-  CHECK(book.snapshot()[0].order_id == maker + 1);
+  for (int index = 2; index <= 8; index += 2) {
+    execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = ids[index]});
+  }
+  const auto left = book.snapshot();
+  int expect = 0;
+  CHECK(left.size() == 20);
+  for (int index = 0; index < count; ++index) {
+    if (index % 2 == 1 || (index >= 2 && index <= 8))
+      continue;
+    CHECK(left[static_cast<std::size_t>(expect)].order_id == ids[index]);
+    ++expect;
+  }
+  CHECK(expect == 20);
 }
 } // namespace
 
@@ -381,7 +466,9 @@ int main() {
     partial_fill_changes_remaining_and_executed_only();
     arena_tracks_resting_orders_through_book_changes();
     resting_order_node_fits_one_simplx_slot();
-    failed_staging_leaves_makers_and_index_intact();
+    crossing_rest_commits_without_allocation();
+    side_ring_keeps_price_time_order();
+    bounded_compact_preserves_fifo_across_middle_cancels();
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "matcher_test: " << error.what() << '\n';

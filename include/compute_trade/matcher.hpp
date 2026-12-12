@@ -14,7 +14,6 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -120,11 +119,14 @@ struct MatchPlan {
 };
 
 /// @brief Single-owner price-time† order book† with separate preparation and commit.
-/// @tparam Allocator Allocator rebound for the arena†, level rings† and the live ID index.
+/// @tparam Allocator Allocator rebound for the arena†, level rings† and the id table.
 /// @details The caller sequences† and authorizes requests, reserves external output capacity,
 /// then commits the plan† while it still describes the same book† state. Each instrument†
 /// has a buy ring† and a sell ring†, best price† first. Each price owns a contiguous run of
-/// arena† slot indices. The
+/// arena† slot indices. Cancel and replace probe the id table. Disconnect walks a session
+/// index chain in order-id order. A command rewrites at most 16 dead indices
+/// when those indices outnumber the live orders on a level.
+/// The
 /// [exchange architecture](../../docs/architecture.md) describes the gateway† contract.
 /// @see [Order-entry† latency notes](../../docs/order-entry-latency.md) for layout and specialization findings.
 template <class Allocator = std::allocator<std::byte>> class Matcher {
@@ -169,6 +171,8 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
     std::uint32_t live{};
     std::uint32_t dead{};
     std::uint32_t next_free{no_slot};
+    std::uint32_t tomb_at{no_slot}; ///< First dead FIFO† index, or `no_slot` when unknown.
+    std::uint32_t compact_from{no_slot}; ///< Resume point for a bounded compact.
     bool occupied{};
   };
 
@@ -190,47 +194,15 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
     const SideRing &ring(Side side) const noexcept { return side == Side::Buy ? buy : sell; }
   };
 
-  /// @brief Stable index node for the entry-session† list.
-  struct LiveOrder {
-    std::uint32_t slot{};
-    std::uint32_t level{};
-    LiveOrder *previous{};
-    LiveOrder *next{};
-  };
-
-  /// @brief Intrusive entry-session† list in increasing order ID order for disconnect.
+  /// @brief Entry-session† index chain in increasing order ID order, used by disconnect.
   struct SessionOrders {
-    LiveOrder *head{};
-    LiveOrder *tail{};
+    std::uint32_t head{no_slot};
+    std::uint32_t tail{no_slot};
     std::size_t count{};
-
-    void append(LiveOrder &order) noexcept {
-      order.previous = tail;
-      if (tail)
-        tail->next = &order;
-      else
-        head = &order;
-      tail = &order;
-      ++count;
-    }
-
-    void unlink(const LiveOrder &order) noexcept {
-      if (order.previous)
-        order.previous->next = order.next;
-      else
-        head = order.next;
-      if (order.next)
-        order.next->previous = order.previous;
-      else
-        tail = order.previous;
-      --count;
-    }
   };
 
-  using IndexAllocator = Rebind<std::pair<const std::uint64_t, LiveOrder>>;
-  using Index =
-      std::unordered_map<std::uint64_t, LiveOrder, std::hash<std::uint64_t>,
-                         std::equal_to<std::uint64_t>, IndexAllocator>;
+  /// @brief Index entries one command may rewrite while compacting one level.
+  static constexpr std::uint32_t compact_budget = 16;
   using SlotAllocator = Rebind<OrderSlot>;
   using FreeAllocator = Rebind<std::uint32_t>;
   using IdAllocator = Rebind<IdEntry>;
@@ -245,11 +217,10 @@ public:
   Matcher(std::vector<std::uint32_t> instruments, std::size_t session_count,
           MatchLimits limits, const Allocator &allocator = {})
       : allocator_(allocator), instruments_(std::move(instruments)),
-        limits_(limits),
-        by_id_(0, std::hash<std::uint64_t>{}, std::equal_to<std::uint64_t>{},
-               IndexAllocator{allocator}),
-        orders_(SlotAllocator{allocator}), free_next_(FreeAllocator{allocator}),
-        slot_at_(FreeAllocator{allocator}), fifo_(FreeAllocator{allocator}),
+        limits_(limits), orders_(SlotAllocator{allocator}),
+        free_next_(FreeAllocator{allocator}), slot_at_(FreeAllocator{allocator}),
+        session_prev_(FreeAllocator{allocator}), session_next_(FreeAllocator{allocator}),
+        session_level_(FreeAllocator{allocator}), fifo_(FreeAllocator{allocator}),
         fifo_scratch_(FreeAllocator{allocator}), ids_(IdAllocator{allocator}),
         level_pool_(LevelAllocator{allocator}) {
     if (session_count > std::size_t{std::numeric_limits<SessionIndex>::max()} + 1)
@@ -260,11 +231,17 @@ public:
         limits.active_prices >= std::numeric_limits<std::uint32_t>::max())
       throw std::invalid_argument("matcher capacity is too large");
     session_orders_.resize(session_count);
+    for (auto &session : session_orders_) {
+      session.head = no_slot;
+      session.tail = no_slot;
+    }
     std::sort(instruments_.begin(), instruments_.end());
     const auto slot_count = static_cast<std::uint32_t>(limits.live_orders_total + 1);
     ring_cap_ = static_cast<std::uint32_t>(limits.active_prices + 1);
-    by_id_.reserve(slot_count);
     orders_.resize(slot_count);
+    session_prev_.assign(slot_count, no_slot);
+    session_next_.assign(slot_count, no_slot);
+    session_level_.assign(slot_count, no_slot);
     free_next_.resize(slot_count);
     slot_at_.resize(slot_count, no_slot);
     for (std::uint32_t index = 0; index < slot_count; ++index)
@@ -332,11 +309,12 @@ public:
     if (request.kind == CommandKind::New)
       return prepare_new(request, plan);
 
-    const auto target = by_id_.find(request.order_id);
-    if (target == by_id_.end())
+    const auto located = find_id(request.order_id);
+    if (located == ids_.size())
       return reject(plan, "unknown_order");
-    const LiveOrder &entry = target->second;
-    const BookOrder original = book_order(entry);
+    const auto slot = ids_[located].slot;
+    const auto level = ids_[located].level;
+    const BookOrder original = book_order(slot, level);
     if (original.firm != request.firm)
       return reject(plan, "wrong_owner");
     if (original.instrument != request.instrument ||
@@ -348,55 +326,76 @@ public:
       append_removal(plan, original);
       return;
     }
-    prepare_replace(request, entry, plan);
+    prepare_replace(request, level, plan);
   }
 
   /// @brief Applies a prepared plan†. A rejected plan† has no effect.
   /// @pre The book† has not changed since this plan† was prepared.
-  /// @details The new resting order is linked before makers† are removed, so an
-  /// allocation failure leaves the original book† intact.
+  /// @details The incoming slot is reserved before makers† are removed. It is linked
+  /// when the order rests and returned to the free list when the command does not.
   void commit(const MatchPlan &plan) {
     if (!plan.rejection.empty())
       return;
 
-    const bool replacing = plan.kind == CommandKind::Replace;
-    if (plan.kind == CommandKind::New) {
-      if (plan.result.remaining != 0)
-        insert_new(plan.result);
-      ++next_id_;
-      ++next_priority_;
-    } else if (replacing && plan.result.remaining != 0) {
-      LiveOrder &entry = by_id_.at(plan.result.order_id);
-      if (orders_[entry.slot].priority != plan.result.priority) {
-        move_to_tail(entry, plan.result);
-        ++next_priority_;
-      } else {
-        write_slot(entry.slot, plan.result);
-      }
-    } else if (replacing) {
-      ++next_priority_;
-    }
+    std::uint32_t reserved = no_slot;
+    try {
+      const bool replacing = plan.kind == CommandKind::Replace;
+      if (plan.kind == CommandKind::New)
+        reserved = reserve(plan.result);
 
-    for (const BookChange &change : plan.changes) {
-      if (change.kind == BookChangeKind::Remove) {
-        remove_order(change.order.order_id);
-      } else if (change.kind == BookChangeKind::Modify &&
-                 (!replacing || change.order.order_id != plan.result.order_id)) {
-        auto &maker = orders_[by_id_.at(change.order.order_id).slot];
-        assert(change.order.remaining < maker.remaining);
-        maker.executed += maker.remaining - change.order.remaining;
-        maker.remaining = change.order.remaining;
+      if (plan.kind == CommandKind::New && plan.result.remaining != 0) {
+        link_reserved(reserved, plan.result);
+        reserved = no_slot;
+        ++next_id_;
+        ++next_priority_;
+      } else if (plan.kind == CommandKind::New) {
+        ++next_id_;
+        ++next_priority_;
+      } else if (replacing && plan.result.remaining != 0) {
+        const auto located = find_id(plan.result.order_id);
+        assert(located < ids_.size());
+        const auto slot = ids_[located].slot;
+        if (orders_[slot].priority != plan.result.priority) {
+          move_to_tail(slot, ids_[located].level, plan.result);
+          ++next_priority_;
+        } else {
+          write_slot(slot, plan.result);
+        }
+      } else if (replacing) {
+        ++next_priority_;
       }
-    }
+
+      for (const BookChange &change : plan.changes) {
+        if (change.kind == BookChangeKind::Remove) {
+          remove_order(change.order.order_id);
+        } else if (change.kind == BookChangeKind::Modify &&
+                   (!replacing || change.order.order_id != plan.result.order_id)) {
+          const auto located = find_id(change.order.order_id);
+          assert(located < ids_.size());
+          auto &maker = orders_[ids_[located].slot];
+          assert(change.order.remaining < maker.remaining);
+          maker.executed += maker.remaining - change.order.remaining;
+          maker.remaining = change.order.remaining;
+        }
+      }
+
+      if (reserved != no_slot)
+        recycle(reserved);
+      reserved = no_slot;
 #ifndef NDEBUG
-    audit_arena();
+      audit_arena();
 #endif
+    } catch (...) {
+      if (reserved != no_slot)
+        recycle(reserved);
+      throw;
+    }
   }
 
   /// @return A copy of the live book† in instrument†, side, best-price and FIFO† order.
   [[nodiscard]] std::vector<BookOrder> snapshot() const {
     std::vector<BookOrder> orders;
-    orders.reserve(by_id_.size());
+    orders.reserve(live_slots_);
     for (std::uint32_t instrument = 0; instrument < books_.size(); ++instrument) {
       for (const SideRing *ring : {&books_[instrument].buy, &books_[instrument].sell}) {
         for (std::uint32_t logical = 0; logical < ring->count; ++logical) {
@@ -426,10 +425,6 @@ private:
             .firm = stored.firm,
             .side = price_level.side,
             .session = stored.session};
-  }
-
-  [[nodiscard]] BookOrder book_order(const LiveOrder &entry) const {
-    return book_order(entry.slot, entry.level);
   }
 
   [[nodiscard]] std::uint32_t instrument_index(std::uint32_t instrument) const {
@@ -492,8 +487,8 @@ private:
   }
 
   void prepare_disconnect(std::size_t session, MatchPlan &plan) const {
-    for (const LiveOrder *order = session_orders_[session].head; order; order = order->next)
-      append_removal(plan, book_order(*order));
+    for (auto slot = session_orders_[session].head; slot != no_slot; slot = session_next_[slot])
+      append_removal(plan, book_order(slot, session_level_[slot]));
   }
 
   void prepare_new(const MatchCommand &request, MatchPlan &plan) const {
@@ -518,7 +513,7 @@ private:
         --session_live;
     if (session_live >= limits_.live_orders_per_session)
       return reject(plan, "session_live_order_capacity");
-    if (by_id_.size() - plan.reservations_released >= limits_.live_orders_total)
+    if (live_slots_ - plan.reservations_released >= limits_.live_orders_total)
       return reject(plan, "live_order_capacity");
     if (live_levels_ - vacated_prices >= limits_.active_prices &&
         !has_price(plan.result.instrument, plan.result.side, plan.result.price))
@@ -529,9 +524,9 @@ private:
         {BookChangeKind::Add, changed_order(plan.result, plan.result.remaining)});
   }
 
-  void prepare_replace(const MatchCommand &request, const LiveOrder &entry,
+  void prepare_replace(const MatchCommand &request, std::uint32_t level,
                        MatchPlan &plan) const {
-    const BookOrder original = book_order(entry);
+    const BookOrder original = book_order(ids_[find_id(request.order_id)].slot, level);
     if (request.price <= 0 || request.quantity <= original.executed ||
         request.quantity == null_order_id)
       return reject(plan, "invalid_amendment");
@@ -557,7 +552,7 @@ private:
       append_removal(plan, original);
     } else {
       if (repriced) {
-        if (level_pool_[entry.level].live == 1)
+        if (level_pool_[level].live == 1)
           ++vacated_prices;
         if (live_levels_ - vacated_prices >= limits_.active_prices &&
             !has_price(plan.result.instrument, plan.result.side, plan.result.price))
@@ -569,22 +564,17 @@ private:
   }
 
   std::size_t plan_sweep(MatchPlan &plan) const {
-    return plan.result.side == Side::Buy ? plan_sweep_for<Side::Buy>(plan)
-                                         : plan_sweep_for<Side::Sell>(plan);
-  }
-
-  template <Side TakerSide> std::size_t plan_sweep_for(MatchPlan &plan) const {
     BookOrder &incoming = plan.result;
-    constexpr Side opposite = TakerSide == Side::Buy ? Side::Sell : Side::Buy;
+    const auto opposite = incoming.side == Side::Buy ? Side::Sell : Side::Buy;
     const SideRing &ring =
         books_[instrument_index(incoming.instrument)].ring(opposite);
+    const bool buying = incoming.side == Side::Buy;
     std::size_t vacated_prices = 0;
     for (std::uint32_t logical = 0; logical < ring.count && incoming.remaining != 0;
          ++logical) {
       const auto level_id = ring_at(ring, logical);
       const Level &level = level_pool_[level_id];
-      if (TakerSide == Side::Buy ? incoming.price < level.price
-                                : incoming.price > level.price)
+      if (buying ? incoming.price < level.price : incoming.price > level.price)
         break;
       ++plan.price_visits;
       std::uint32_t removed_here = 0;
@@ -620,53 +610,106 @@ private:
     return vacated_prices;
   }
 
-  void insert_new(const BookOrder &order) {
+  /// @brief Pops one arena† slot and writes the order into it. The id table is unchanged.
+  std::uint32_t reserve(const BookOrder &order) {
+    if (free_head_ == no_slot)
+      throw std::logic_error("order arena is exhausted");
+    const auto slot = free_head_;
+    free_head_ = free_next_[slot];
+    orders_[slot] = {order.order_id, order.priority, order.remaining, order.executed,
+                     order.firm, order.session};
+    session_level_[slot] = no_slot;
+    return slot;
+  }
+
+  void recycle(std::uint32_t slot) noexcept {
+    orders_[slot] = {};
+    session_prev_[slot] = no_slot;
+    session_next_[slot] = no_slot;
+    session_level_[slot] = no_slot;
+    free_next_[slot] = free_head_;
+    free_head_ = slot;
+  }
+
+  /// @brief Links a reserved slot into its price, the id table and the session chain.
+  /// @details On failure the slot stays reserved for the caller to recycle.
+  void link_reserved(std::uint32_t slot, const BookOrder &order) {
     const auto created = !has_price(order.instrument, order.side, order.price);
-    const auto level = ensure_level(order.instrument, order.side, order.price);
-    const auto slot = occupy(order, level);
+    std::uint32_t level = no_slot;
+    bool in_table = false;
+    bool in_fifo = false;
     try {
+      level = ensure_level(order.instrument, order.side, order.price);
+      insert_id(order.order_id, slot, level);
+      ++live_slots_;
+      in_table = true;
       append_fifo(level, slot);
-      try {
-        const auto [entry, inserted] =
-            by_id_.try_emplace(order.order_id, LiveOrder{slot, level});
-        if (!inserted)
-          throw std::logic_error("order ID reused");
-        session_orders_[order.session].append(entry->second);
-      } catch (...) {
-        unlink_fifo(level, slot);
-        throw;
-      }
+      in_fifo = true;
+      session_append(order.session, slot, level);
     } catch (...) {
-      release(order.order_id);
-      if (created && level_pool_[level].live == 0)
+      if (in_fifo)
+        unlink_fifo(level, slot);
+      if (in_table)
+        forget_id(order.order_id);
+      if (created && level != no_slot && level_pool_[level].occupied &&
+          level_pool_[level].live == 0)
         drop_level(level);
       throw;
     }
   }
 
-  void move_to_tail(LiveOrder &entry, const BookOrder &replacement) {
-    const auto old = entry.level;
-    unlink_fifo(old, entry.slot);
+  void session_append(SessionIndex session, std::uint32_t slot,
+                      std::uint32_t level) noexcept {
+    auto &list = session_orders_[session];
+    session_prev_[slot] = list.tail;
+    session_next_[slot] = no_slot;
+    session_level_[slot] = level;
+    if (list.tail != no_slot)
+      session_next_[list.tail] = slot;
+    else
+      list.head = slot;
+    list.tail = slot;
+    ++list.count;
+  }
+
+  void session_unlink(SessionIndex session, std::uint32_t slot) noexcept {
+    auto &list = session_orders_[session];
+    const auto previous = session_prev_[slot];
+    const auto next = session_next_[slot];
+    if (previous != no_slot)
+      session_next_[previous] = next;
+    else
+      list.head = next;
+    if (next != no_slot)
+      session_prev_[next] = previous;
+    else
+      list.tail = previous;
+    session_prev_[slot] = no_slot;
+    session_next_[slot] = no_slot;
+    --list.count;
+  }
+
+  void move_to_tail(std::uint32_t slot, std::uint32_t old, const BookOrder &replacement) {
+    unlink_fifo(old, slot);
     if (level_pool_[old].live == 0)
       drop_level(old);
     const auto level =
         ensure_level(replacement.instrument, replacement.side, replacement.price);
-    append_fifo(level, entry.slot);
-    entry.level = level;
-    write_slot(entry.slot, replacement);
+    append_fifo(level, slot);
+    session_level_[slot] = level;
+    write_slot(slot, replacement);
     set_level(replacement.order_id, level);
   }
 
   void remove_order(std::uint64_t id) {
-    const auto item = by_id_.find(id);
-    assert(item != by_id_.end());
-    const auto slot = item->second.slot;
-    const auto level = item->second.level;
-    session_orders_[orders_[slot].session].unlink(item->second);
+    const auto located = find_id(id);
+    assert(located < ids_.size());
+    const auto slot = ids_[located].slot;
+    const auto level = ids_[located].level;
+    session_unlink(orders_[slot].session, slot);
     unlink_fifo(level, slot);
-    if (level_pool_[level].live == 0)
+    if (level_pool_[level].occupied && level_pool_[level].live == 0)
       drop_level(level);
-    by_id_.erase(item);
     release(id);
   }
 
@@ -696,7 +739,16 @@ private:
     level.instrument_index = which;
     level.side = side;
     level.capacity = 4;
-    level.begin = take_span(level.capacity);
+    level.tomb_at = no_slot;
+    level.compact_from = no_slot;
+    try {
+      level.begin = take_span(level.capacity);
+    } catch (...) {
+      level.occupied = false;
+      level.next_free = level_free_;
+      level_free_ = id;
+      throw;
+    }
     ++live_levels_;
     const auto logical = insertion_point(ring, side, price);
     ring_insert(ring, logical, id);
@@ -767,6 +819,8 @@ private:
       level.head = 0;
       level.tail = count;
       level.dead = 0;
+      level.tomb_at = no_slot;
+      level.compact_from = no_slot;
       bump += capacity;
     }
     fifo_.swap(fifo_scratch_);
@@ -779,27 +833,96 @@ private:
     fifo_bump_ = bump;
   }
 
-  void compact_level(Level &level) {
-    std::uint32_t count = 0;
-    for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
-      const auto slot = fifo_[level.begin + offset];
-      if (slot != no_slot)
-        fifo_scratch_[count++] = slot;
+  void trim_trailing(Level &level) {
+    std::uint32_t skipped = 0;
+    while (skipped < compact_budget && level.tail > level.head &&
+           fifo_[level.begin + level.tail - 1] == no_slot) {
+      --level.tail;
+      --level.dead;
+      ++skipped;
     }
-    for (std::uint32_t offset = 0; offset < count; ++offset) {
-      fifo_[level.begin + offset] = fifo_scratch_[offset];
-      slot_at_[fifo_scratch_[offset]] = level.begin + offset;
+    const auto end = level.begin + level.tail;
+    if (level.tomb_at != no_slot &&
+        (level.tomb_at < level.begin + level.head || level.tomb_at >= end ||
+         fifo_[level.tomb_at] != no_slot))
+      level.tomb_at = no_slot;
+    if (level.compact_from != no_slot &&
+        (level.compact_from <= level.begin + level.head || level.compact_from > end))
+      level.compact_from = no_slot;
+    if (level.dead == 0) {
+      level.tomb_at = no_slot;
+      level.compact_from = no_slot;
     }
-    level.head = 0;
-    level.tail = count;
-    level.dead = 0;
+  }
+
+  /// @brief Rewrites at most `compact_budget` index entries, leaving later holes for
+  /// a later command. Live order ids keep their FIFO† order.
+  void compact_bounded(Level &level) {
+    trim_trailing(level);
+    if (level.live == 0 || level.dead == 0)
+      return;
+    const auto end = level.begin + level.tail;
+    if (level.tomb_at == no_slot || level.tomb_at < level.begin + level.head ||
+        level.tomb_at >= end || fifo_[level.tomb_at] != no_slot) {
+      auto scan = level.begin + level.head;
+      if (level.compact_from != no_slot && level.compact_from > scan &&
+          level.compact_from < end)
+        scan = level.compact_from;
+      std::uint32_t steps = 0;
+      while (steps < compact_budget && scan < end && fifo_[scan] != no_slot) {
+        ++scan;
+        ++steps;
+      }
+      if (scan >= end || fifo_[scan] != no_slot) {
+        level.compact_from = scan < end ? scan : no_slot;
+        return;
+      }
+      level.tomb_at = scan;
+      if (steps >= compact_budget)
+        return;
+    }
+
+    auto write = level.tomb_at;
+    auto read = write;
+    if (level.compact_from != no_slot && level.compact_from > write &&
+        level.compact_from < end)
+      read = level.compact_from;
+    std::uint32_t examined = 0;
+    while (examined < compact_budget && read < end) {
+      const auto slot = fifo_[read];
+      if (slot != no_slot) {
+        if (write != read) {
+          assert(fifo_[write] == no_slot);
+          fifo_[write] = slot;
+          slot_at_[slot] = write;
+          fifo_[read] = no_slot;
+        }
+        ++write;
+      }
+      ++read;
+      ++examined;
+    }
+    if (read >= end) {
+      level.tail = static_cast<std::uint32_t>(write - level.begin);
+      level.dead = 0;
+      level.tomb_at = no_slot;
+      level.compact_from = no_slot;
+      return;
+    }
+    if (fifo_[write] == no_slot) {
+      level.tomb_at = write;
+      level.compact_from = read;
+    } else {
+      level.tomb_at = no_slot;
+      level.compact_from = write;
+    }
   }
 
   void append_fifo(std::uint32_t level_id, std::uint32_t slot) {
     Level &level = level_pool_[level_id];
     if (level.tail == level.capacity) {
       if (level.dead != 0)
-        compact_level(level);
+        compact_bounded(level);
       if (level.tail == level.capacity) {
         const auto capacity = std::max(level.capacity * 2, std::uint32_t{4});
         const auto begin = take_span(capacity);
@@ -817,6 +940,8 @@ private:
         level.head = 0;
         level.tail = count;
         level.dead = 0;
+        level.tomb_at = no_slot;
+        level.compact_from = no_slot;
       }
     }
     fifo_[level.begin + level.tail] = slot;
@@ -827,15 +952,39 @@ private:
 
   void unlink_fifo(std::uint32_t level_id, std::uint32_t slot) {
     Level &level = level_pool_[level_id];
-    assert(slot_at_[slot] != no_slot);
-    fifo_[slot_at_[slot]] = no_slot;
+    const auto absolute = slot_at_[slot];
+    assert(absolute != no_slot);
+    fifo_[absolute] = no_slot;
     slot_at_[slot] = no_slot;
     --level.live;
     ++level.dead;
-    while (level.head < level.tail && fifo_[level.begin + level.head] == no_slot) {
+    if (level.tomb_at == no_slot || absolute < level.tomb_at) {
+      level.tomb_at = absolute;
+      level.compact_from = no_slot;
+    }
+    std::uint32_t skipped = 0;
+    while (skipped < compact_budget && level.head < level.tail &&
+           fifo_[level.begin + level.head] == no_slot) {
+      if (level.tomb_at == level.begin + level.head)
+        level.tomb_at = no_slot;
+      if (level.compact_from != no_slot &&
+          level.compact_from <= level.begin + level.head)
+        level.compact_from = no_slot;
       ++level.head;
       --level.dead;
+      ++skipped;
     }
+    if (level.dead == 0) {
+      level.tomb_at = no_slot;
+      level.compact_from = no_slot;
+    } else if (level.head < level.tail &&
+               fifo_[level.begin + level.head] == no_slot) {
+      level.tomb_at = level.begin + level.head;
+      level.compact_from = no_slot;
+    }
+    trim_trailing(level);
+    if (level.live > 0 && level.dead > level.live)
+      compact_bounded(level);
   }
 
   static std::size_t mix(std::uint64_t order_id) noexcept {
@@ -887,15 +1036,14 @@ private:
     }
   }
 
-  std::uint32_t occupy(const BookOrder &order, std::uint32_t level) {
-    assert(free_head_ != no_slot);
-    const auto slot = free_head_;
-    free_head_ = free_next_[slot];
-    orders_[slot] = {order.order_id, order.priority, order.remaining, order.executed,
-                     order.firm, order.session};
-    insert_id(order.order_id, slot, level);
-    ++live_slots_;
-    return slot;
+  void forget_id(std::uint64_t order_id) {
+    const auto index = find_id(order_id);
+    assert(index < ids_.size());
+    ids_[index] = {null_order_id, no_slot, no_slot};
+    --live_slots_;
+    ++tombstones_;
+    if (live_slots_ + tombstones_ > ids_.size() / 2)
+      compact_ids();
   }
 
   void set_level(std::uint64_t order_id, std::uint32_t level) {
@@ -908,64 +1056,113 @@ private:
     const auto index = find_id(order_id);
     assert(index < ids_.size());
     const auto slot = ids_[index].slot;
-    orders_[slot] = {};
-    free_next_[slot] = free_head_;
-    free_head_ = slot;
-    ids_[index] = {null_order_id, no_slot, no_slot};
-    --live_slots_;
-    ++tombstones_;
-    if (live_slots_ + tombstones_ > ids_.size() / 2)
-      compact_ids();
+    forget_id(order_id);
+    recycle(slot);
   }
 
   void audit_arena() const {
-    assert(live_slots_ == by_id_.size());
     std::size_t seen_levels = 0;
+    std::size_t seen_orders = 0;
     for (std::uint32_t instrument = 0; instrument < books_.size(); ++instrument) {
       for (const SideRing *ring : {&books_[instrument].buy, &books_[instrument].sell}) {
         seen_levels += ring->count;
+        std::int64_t previous_price = 0;
+        bool have_price = false;
+        const bool bids = ring == &books_[instrument].buy;
         for (std::uint32_t logical = 0; logical < ring->count; ++logical) {
           const auto level_id = ring_at(*ring, logical);
           const Level &level = level_pool_[level_id];
           assert(level.occupied && level.live > 0);
+          assert(level.instrument_index == instrument);
+          assert(level.side == (bids ? Side::Buy : Side::Sell));
+          if (have_price)
+            assert(bids ? level.price < previous_price : level.price > previous_price);
+          previous_price = level.price;
+          have_price = true;
+          const auto end = level.begin + level.tail;
+          if (level.tomb_at != no_slot)
+            assert(level.tomb_at >= level.begin + level.head && level.tomb_at < end &&
+                   fifo_[level.tomb_at] == no_slot);
+          if (level.compact_from != no_slot)
+            assert(level.compact_from > level.begin + level.head &&
+                   level.compact_from <= end);
           std::uint32_t live = 0;
+          std::uint32_t dead = 0;
+          std::uint64_t previous_priority = 0;
           for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
-            const auto slot = fifo_[level.begin + offset];
-            if (slot == no_slot)
+            const auto absolute = level.begin + offset;
+            const auto slot = fifo_[absolute];
+            if (level.tomb_at != no_slot && absolute < level.tomb_at)
+              assert(slot != no_slot);
+            if (level.tomb_at != no_slot && level.compact_from != no_slot &&
+                absolute >= level.tomb_at && absolute < level.compact_from)
+              assert(slot == no_slot);
+            if (level.tomb_at == no_slot && level.compact_from != no_slot &&
+                absolute < level.compact_from)
+              assert(slot != no_slot);
+            if (slot == no_slot) {
+              ++dead;
               continue;
+            }
             ++live;
-            assert(slot_at_[slot] == level.begin + offset);
-            const auto &entry = by_id_.find(orders_[slot].order_id);
-            assert(entry != by_id_.end());
-            assert(entry->second.slot == slot && entry->second.level == level_id);
+            assert(slot_at_[slot] == absolute);
+            assert(orders_[slot].priority > previous_priority);
+            previous_priority = orders_[slot].priority;
+            assert(session_level_[slot] == level_id);
+            const auto located = find_id(orders_[slot].order_id);
+            assert(located < ids_.size());
+            assert(ids_[located].slot == slot && ids_[located].level == level_id);
+            ++seen_orders;
           }
           assert(live == level.live);
+          assert(dead == level.dead);
         }
       }
     }
     assert(seen_levels == live_levels_);
-    for (const auto &[id, live] : by_id_) {
-      const BookOrder order = book_order(live);
-      assert(order.order_id == id);
-      const auto index = find_id(id);
-      assert(index < ids_.size());
-      const auto &entry = ids_[index];
-      assert(entry.slot == live.slot && entry.level == live.level);
-      const auto &slot = orders_[entry.slot];
-      assert(slot.order_id == id && slot.priority == order.priority &&
-             slot.remaining == order.remaining && slot.executed == order.executed &&
-             slot.firm == order.firm && slot.session == order.session);
+    assert(seen_orders == live_slots_);
+
+    std::size_t chained = 0;
+    for (std::size_t session = 0; session < session_orders_.size(); ++session) {
+      const auto &list = session_orders_[session];
+      std::size_t count = 0;
+      std::uint64_t previous_id = 0;
+      for (auto slot = list.head; slot != no_slot; slot = session_next_[slot]) {
+        ++count;
+        assert(count <= orders_.size());
+        assert(static_cast<std::size_t>(orders_[slot].session) == session);
+        assert(orders_[slot].order_id > previous_id);
+        previous_id = orders_[slot].order_id;
+        assert(session_level_[slot] != no_slot);
+        if (session_prev_[slot] == no_slot)
+          assert(list.head == slot);
+        else
+          assert(session_next_[session_prev_[slot]] == slot);
+      }
+      assert(count == list.count);
+      assert(count == 0 ? list.tail == no_slot : session_next_[list.tail] == no_slot);
+      chained += count;
     }
+    assert(chained == live_slots_);
+
+    std::size_t free_count = 0;
+    for (auto slot = free_head_; slot != no_slot; slot = free_next_[slot]) {
+      ++free_count;
+      assert(free_count <= orders_.size());
+    }
+    assert(free_count + live_slots_ == orders_.size());
   }
 
   Allocator allocator_;
   std::vector<std::uint32_t> instruments_;
   std::vector<SessionOrders> session_orders_;
   MatchLimits limits_;
-  Index by_id_;
   std::vector<OrderSlot, SlotAllocator> orders_;
   std::vector<std::uint32_t, FreeAllocator> free_next_;
   std::vector<std::uint32_t, FreeAllocator> slot_at_;
+  std::vector<std::uint32_t, FreeAllocator> session_prev_;
+  std::vector<std::uint32_t, FreeAllocator> session_next_;
+  std::vector<std::uint32_t, FreeAllocator> session_level_;
   std::vector<std::uint32_t, FreeAllocator> fifo_;
   std::vector<std::uint32_t, FreeAllocator> fifo_scratch_;
   std::uint32_t free_head_{no_slot};
