@@ -6,14 +6,14 @@ PROJECT_BRIEF          = "Low-latency Optiq exchange on Simplx"
 OUTPUT_DIRECTORY       = build/doxygen
 CREATE_SUBDIRS         = NO
 
-INPUT                  = doc/glossary.md include src README.md
+INPUT                  = docs/glossary.md include src README.md
 RECURSIVE              = YES
 EXCLUDE                = include/compute_trade/generated
 FILE_PATTERNS          = *.hpp *.h *.cpp *.md
 # Resolve repository Markdown links from the generated HTML directory.
 MARKDOWN_ID_STYLE      = GITHUB
-FILTER_PATTERNS        = "*README.md=sed 's|doc/glossary[.]md#|#|g'" \
-                         "*glossary.md=sed 's|](\.\./|](https://github.com/rthickling/compute-trade/blob/main/|g'"
+FILTER_PATTERNS        = "*README.md=sed 's|docs/glossary[.]md#|#|g'" \
+                         "*glossary.md=sed -e 's|](\.\./|](https://github.com/rthickling/compute-trade/blob/main/|g' -e 's|](\(architecture\|debug-scenarios\|matcher-benchmark\|order-entry-latency\|redzone\|workloads\)[.]md|](https://github.com/rthickling/compute-trade/blob/main/docs/\1.md|g'"
 EXTENSION_MAPPING      =
 USE_MDFILE_AS_MAINPAGE = README.md
 

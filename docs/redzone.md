@@ -1,7 +1,7 @@
 # [RedZone] operation on Linux
 
 RedZone reserves two [physical cores]. [Simplx] runs the [matcher] and market
-[publisher] on those cores with [`SCHED_FIFO`](../doc/glossary.md#sched_fifo) priority 10. The [BlueZone]
+[publisher] on those cores with [`SCHED_FIFO`](glossary.md#sched_fifo) priority 10. The [BlueZone]
 worker runs under ordinary Linux scheduling on a separate [housekeeping]
 core, where it handles both TCP streams, [disconnect notice] copying and
 statistics. See [exchange architecture](architecture.md#sequencing-publication-and-memory)
@@ -275,31 +275,31 @@ just redzone-reboot    # also reboot into the default (non-RedZone) GRUB entry
 default GRUB entry is ordinary Ubuntu; the RedZone entry is opt-in.
 After reboot, verify with `lscpu`, `/proc/cmdline` and the workqueue mask.
 
-[RedZone]: ../doc/glossary.md#redzone
-[physical cores]: ../doc/glossary.md#physical-core
-[Simplx]: ../doc/glossary.md#simplx
-[matcher]: ../doc/glossary.md#matcher
-[publisher]: ../doc/glossary.md#publisher
-[BlueZone]: ../doc/glossary.md#bluezone
-[housekeeping]: ../doc/glossary.md#housekeeping
-[disconnect notice]: ../doc/glossary.md#disconnect-notice
-[logical CPU]: ../doc/glossary.md#logical-cpu
-[placement]: ../doc/glossary.md#cpu-placement
-[affinity]: ../doc/glossary.md#cpu-affinity
-[subscriber]: ../doc/glossary.md#subscriber
-[loopback]: ../doc/glossary.md#loopback
-[RX timestamps]: ../doc/glossary.md#rx-timestamp
-[order-entry]: ../doc/glossary.md#order-entry
-[ingress]: ../doc/glossary.md#ingress
-[sweep]: ../doc/glossary.md#sweep
-[market-data]: ../doc/glossary.md#market-data
-[Backpressure]: ../doc/glossary.md#backpressure
-[observations]: ../doc/glossary.md#observation
-[credits]: ../doc/glossary.md#credit
-[private replies]: ../doc/glossary.md#private-reply
-[session]: ../doc/glossary.md#session
-[sequencing]: ../doc/glossary.md#sequenced
-[Event pages]: ../doc/glossary.md#event-page
-[Event]: ../doc/glossary.md#event
-[live order]: ../doc/glossary.md#resting-order
-[replay]: ../doc/glossary.md#replay
+[RedZone]: glossary.md#redzone
+[physical cores]: glossary.md#physical-core
+[Simplx]: glossary.md#simplx
+[matcher]: glossary.md#matcher
+[publisher]: glossary.md#publisher
+[BlueZone]: glossary.md#bluezone
+[housekeeping]: glossary.md#housekeeping
+[disconnect notice]: glossary.md#disconnect-notice
+[logical CPU]: glossary.md#logical-cpu
+[placement]: glossary.md#cpu-placement
+[affinity]: glossary.md#cpu-affinity
+[subscriber]: glossary.md#subscriber
+[loopback]: glossary.md#loopback
+[RX timestamps]: glossary.md#rx-timestamp
+[order-entry]: glossary.md#order-entry
+[ingress]: glossary.md#ingress
+[sweep]: glossary.md#sweep
+[market-data]: glossary.md#market-data
+[Backpressure]: glossary.md#backpressure
+[observations]: glossary.md#observation
+[credits]: glossary.md#credit
+[private replies]: glossary.md#private-reply
+[session]: glossary.md#session
+[sequencing]: glossary.md#sequenced
+[Event pages]: glossary.md#event-page
+[Event]: glossary.md#event
+[live order]: glossary.md#resting-order
+[replay]: glossary.md#replay

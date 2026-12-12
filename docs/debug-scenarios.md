@@ -92,26 +92,26 @@ Prices are integer [ticks], and quantities are positive whole units. Optional
 `description` as you change the example so the printed description matches
 your intended outcome.
 
-[order entry]: ../doc/glossary.md#order-entry
-[book]: ../doc/glossary.md#book
-[loopback]: ../doc/glossary.md#loopback
-[market data]: ../doc/glossary.md#market-data
-[credits]: ../doc/glossary.md#credit
-[ask]: ../doc/glossary.md#ask
-[bid]: ../doc/glossary.md#bid
-[sweep]: ../doc/glossary.md#sweep
-[FIFO]: ../doc/glossary.md#fifo
-[maker]: ../doc/glossary.md#maker
-[fill]: ../doc/glossary.md#fill
-[plan]: ../doc/glossary.md#match-plan
-[Reject]: ../doc/glossary.md#reject
-[RedZone]: ../doc/glossary.md#redzone
-[client order ID]: ../doc/glossary.md#client-order-id
-[session]: ../doc/glossary.md#session
-[Ack]: ../doc/glossary.md#ack
-[gateway]: ../doc/glossary.md#gateway
-[matcher]: ../doc/glossary.md#matcher
-[instruments]: ../doc/glossary.md#instrument
-[logical access IDs]: ../doc/glossary.md#logical-access-id
-[firms]: ../doc/glossary.md#firm
-[ticks]: ../doc/glossary.md#tick
+[order entry]: glossary.md#order-entry
+[book]: glossary.md#book
+[loopback]: glossary.md#loopback
+[market data]: glossary.md#market-data
+[credits]: glossary.md#credit
+[ask]: glossary.md#ask
+[bid]: glossary.md#bid
+[sweep]: glossary.md#sweep
+[FIFO]: glossary.md#fifo
+[maker]: glossary.md#maker
+[fill]: glossary.md#fill
+[plan]: glossary.md#match-plan
+[Reject]: glossary.md#reject
+[RedZone]: glossary.md#redzone
+[client order ID]: glossary.md#client-order-id
+[session]: glossary.md#session
+[Ack]: glossary.md#ack
+[gateway]: glossary.md#gateway
+[matcher]: glossary.md#matcher
+[instruments]: glossary.md#instrument
+[logical access IDs]: glossary.md#logical-access-id
+[firms]: glossary.md#firm
+[ticks]: glossary.md#tick

@@ -11,7 +11,7 @@ GCC 16 x86-64 probes. They give hypotheses for [RedZone] timing runs.
 before decoding the next. Measure the time between dispatch and handling
 as well as the work on the [matcher]. Several frames can share a Simplx
 transfer, and the first output can wait for the rest of the turn.
-[`book_in_time`](../doc/glossary.md#book-in-time) and [`trade_time`](../doc/glossary.md#trade-time) are samples from the BlueZone clock feed, so use
+[`book_in_time`](glossary.md#book-in-time) and [`trade_time`](glossary.md#trade-time) are samples from the BlueZone clock feed, so use
 separate elapsed-time measurements for matcher work.
 [Gateway flow](../src/app.cpp) · [Exchange architecture](architecture.md#sequencing-publication-and-memory)
 
@@ -106,38 +106,38 @@ An instrumented build can record [backpressure] [observations] for peak outstand
 and market updates during RedZone runs. See the [telemetry setup](redzone.md#backpressure-observations).
 For timing runs, see the [benchmark guide](matcher-benchmark.md) and the RedZone [CPU placement] [instructions](redzone.md#launch-and-record).
 
-[Order entry]: ../doc/glossary.md#order-entry
-[RedZone]: ../doc/glossary.md#redzone
-[BlueZone]: ../doc/glossary.md#bluezone
-[frames]: ../doc/glossary.md#frame
-[Simplx]: ../doc/glossary.md#simplx
-[Events]: ../doc/glossary.md#event
-[gateway]: ../doc/glossary.md#gateway
-[matcher]: ../doc/glossary.md#matcher
-[Resting orders]: ../doc/glossary.md#resting-order
-[book]: ../doc/glossary.md#book
-[price levels]: ../doc/glossary.md#price-level
-[sweep]: ../doc/glossary.md#sweep
-[crossing]: ../doc/glossary.md#crossing
-[FIFOs]: ../doc/glossary.md#fifo
-[leaves]: ../doc/glossary.md#leaves
-[Optiq]: ../doc/glossary.md#optiq
-[firm]: ../doc/glossary.md#firm
-[sessions]: ../doc/glossary.md#session
-[fills]: ../doc/glossary.md#fill
-[disconnect notices]: ../doc/glossary.md#disconnect-notice
-[Actor]: ../doc/glossary.md#actor
-[plan]: ../doc/glossary.md#match-plan
-[replay]: ../doc/glossary.md#replay
-[Ingress]: ../doc/glossary.md#ingress
-[private replies]: ../doc/glossary.md#private-reply
-[instrument]: ../doc/glossary.md#instrument
-[session index]: ../doc/glossary.md#session-index
-[exchange ID]: ../doc/glossary.md#exchange-order-id
-[makers]: ../doc/glossary.md#maker
-[limit orders]: ../doc/glossary.md#limit-order
-[ack]: ../doc/glossary.md#ack
-[taker]: ../doc/glossary.md#taker
-[backpressure]: ../doc/glossary.md#backpressure
-[observations]: ../doc/glossary.md#observation
-[CPU placement]: ../doc/glossary.md#cpu-placement
+[Order entry]: glossary.md#order-entry
+[RedZone]: glossary.md#redzone
+[BlueZone]: glossary.md#bluezone
+[frames]: glossary.md#frame
+[Simplx]: glossary.md#simplx
+[Events]: glossary.md#event
+[gateway]: glossary.md#gateway
+[matcher]: glossary.md#matcher
+[Resting orders]: glossary.md#resting-order
+[book]: glossary.md#book
+[price levels]: glossary.md#price-level
+[sweep]: glossary.md#sweep
+[crossing]: glossary.md#crossing
+[FIFOs]: glossary.md#fifo
+[leaves]: glossary.md#leaves
+[Optiq]: glossary.md#optiq
+[firm]: glossary.md#firm
+[sessions]: glossary.md#session
+[fills]: glossary.md#fill
+[disconnect notices]: glossary.md#disconnect-notice
+[Actor]: glossary.md#actor
+[plan]: glossary.md#match-plan
+[replay]: glossary.md#replay
+[Ingress]: glossary.md#ingress
+[private replies]: glossary.md#private-reply
+[instrument]: glossary.md#instrument
+[session index]: glossary.md#session-index
+[exchange ID]: glossary.md#exchange-order-id
+[makers]: glossary.md#maker
+[limit orders]: glossary.md#limit-order
+[ack]: glossary.md#ack
+[taker]: glossary.md#taker
+[backpressure]: glossary.md#backpressure
+[observations]: glossary.md#observation
+[CPU placement]: glossary.md#cpu-placement

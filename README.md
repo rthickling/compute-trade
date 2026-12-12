@@ -1,24 +1,24 @@
 # Compute Trade
 
-Compute Trade is a local demonstration exchange for physical GPUs. [Instrument](doc/glossary.md#instrument)
-IDs identify separate GPU models. The exchange supports visible [limit orders](doc/glossary.md#limit-order),
-cancellation, and [cancel-replace](doc/glossary.md#cancel-replace) over TCP using a subset of [Optiq](doc/glossary.md#optiq) OEG [SBE](doc/glossary.md#sbe) v354.
-The [market data](doc/glossary.md#market-data) stream publishes order-level changes over TCP so a [subscriber](doc/glossary.md#subscriber)
-can reconstruct the [Level 3](doc/glossary.md#level-3) [book](doc/glossary.md#book). [Demo SBE schema](schema/market-data.xml)
+Compute Trade is a local demonstration exchange for physical GPUs. [Instrument](docs/glossary.md#instrument)
+IDs identify separate GPU models. The exchange supports visible [limit orders](docs/glossary.md#limit-order),
+cancellation, and [cancel-replace](docs/glossary.md#cancel-replace) over TCP using a subset of [Optiq](docs/glossary.md#optiq) OEG [SBE](docs/glossary.md#sbe) v354.
+The [market data](docs/glossary.md#market-data) stream publishes order-level changes over TCP so a [subscriber](docs/glossary.md#subscriber)
+can reconstruct the [Level 3](docs/glossary.md#level-3) [book](docs/glossary.md#book). [Demo SBE schema](schema/market-data.xml)
 
-The exchange is for local experimentation. [Session](doc/glossary.md#session) identities and permitted
-[firms](doc/glossary.md#firm) come from its startup configuration. Access to the [loopback](doc/glossary.md#loopback) [listener](doc/glossary.md#listener) is
+The exchange is for local experimentation. [Session](docs/glossary.md#session) identities and permitted
+[firms](docs/glossary.md#firm) come from its startup configuration. Access to the [loopback](docs/glossary.md#loopback) [listener](docs/glossary.md#listener) is
 the trust boundary.
 
-The [glossary](doc/glossary.md) defines the terms marked with † in source comments.
+The [glossary](docs/glossary.md) defines the terms marked with † in source comments.
 
 ## Build and test
 
 Use Linux, CMake 3.28 or newer, Ninja, a C++26 compiler, Python 3.10 or newer,
 and the json-c development package. On Ubuntu the CMake dependencies include
-`pkg-config` and `libjson-c-dev`. The baseline [Simplx](doc/glossary.md#simplx) revision is
+`pkg-config` and `libjson-c-dev`. The baseline [Simplx](docs/glossary.md#simplx) revision is
 `a4030196bb010c0e69797c2ad45d6bd3d44d8dde`. It includes the alignment fix and
-the startup fixes for sparse Linux CPU IDs on [RedZone](doc/glossary.md#redzone) boots. Keep a sibling
+the startup fixes for sparse Linux CPU IDs on [RedZone](docs/glossary.md#redzone) boots. Keep a sibling
 checkout or point at one with `-DSIMPLX_SOURCE_DIR=/path/to/simplx`.
 
 ```sh
@@ -29,9 +29,9 @@ cmake --build --preset acceptance --parallel
 ctest --test-dir build/acceptance --output-on-failure
 ```
 
-The application needs three allowed CPUs. Automatic ordinary [placement](doc/glossary.md#cpu-placement)
-prefers distinct [physical cores](doc/glossary.md#physical-core) and can fall back to [logical CPUs](doc/glossary.md#logical-cpu). The
-tests launch ordinary pinned workers and [ephemeral loopback sockets](doc/glossary.md#ephemeral-port). The
+The application needs three allowed CPUs. Automatic ordinary [placement](docs/glossary.md#cpu-placement)
+prefers distinct [physical cores](docs/glossary.md#physical-core) and can fall back to [logical CPUs](docs/glossary.md#logical-cpu). The
+tests launch ordinary pinned workers and [ephemeral loopback sockets](docs/glossary.md#ephemeral-port). The
 `acceptance` preset adds live Optiq scenarios. Use the
 [acceptance guide](tests/acceptance/README.md) to select individual cases
 and validate run evidence. For live tests, CTest uses a private loopback
@@ -40,7 +40,7 @@ namespace if the caller lacks packet-socket permission. This requires
 environment with `CAP_NET_RAW`.
 
 ASan and UBSan use the same Simplx revision. The focused `simplx_alignment`
-test exercises startup, handler registration and actual Simplx [Event](doc/glossary.md#event) delivery.
+test exercises startup, handler registration and actual Simplx [Event](docs/glossary.md#event) delivery.
 
 ```sh
 CXX=g++-16 cmake --preset sanitizers \
@@ -68,10 +68,10 @@ describes the editable scenarios, GDB attachment, and injection command.
 ## Run
 
 Start the exchange from the repository root and pass its configuration file.
-[Order entry](doc/glossary.md#order-entry) needs packet-socket access for [frame-completion priority](doc/glossary.md#frame-completion-priority). See the [ingress rule](docs/architecture.md#order-entry-ingress).
+[Order entry](docs/glossary.md#order-entry) needs packet-socket access for [frame-completion priority](docs/glossary.md#frame-completion-priority). See the [ingress rule](docs/architecture.md#order-entry-ingress).
 For a local demo without host capabilities, start a shell with
 `unshare --user --map-root-user --net sh -c 'ip link set lo up && exec bash'`.
-Run the exchange, subscriber and [injector](doc/glossary.md#injector) inside that same namespace
+Run the exchange, subscriber and [injector](docs/glossary.md#injector) inside that same namespace
 (for example, as background and foreground jobs in that shell).
 See the [configuration reference](docs/architecture.md#configured-limits)
 for instruments, sessions and capacity overrides.
@@ -84,7 +84,7 @@ The READY line reports the TCP ports, the worker CPUs and the scheduling
 mode. The defaults are loopback ports 9000 for order entry and 9001 for
 market data. Start the subscriber in another terminal and wait for its
 ready message, then select a configured injector session with `--logical-access`.
-A [book change](doc/glossary.md#book-change) without a ready subscriber triggers the
+A [book change](docs/glossary.md#book-change) without a ready subscriber triggers the
 [capacity halt](docs/architecture.md#sequencing-publication-and-memory).
 
 ```sh
@@ -100,7 +100,7 @@ python3 tools/market_subscriber.py --port 9001
 injector with the sample configuration and session.
 
 Orders match or rest and the subscriber prints the resulting updates.
-An injector disconnect cancels its [live orders](doc/glossary.md#resting-order) and publishes those removals.
+An injector disconnect cancels its [live orders](docs/glossary.md#resting-order) and publishes those removals.
 Stop the exchange with Ctrl-C and then stop the subscriber. A stream gap or
 subscriber loss requires a fresh run with an empty book.
 
@@ -109,7 +109,7 @@ request correlation, recovery and overload handling. The
 [order-entry codec](include/compute_trade/optiq.hpp) documents supported
 fields and validation, and the [market schema](schema/market-data.xml)
 defines the public feed. For reproducible measurements, see the [workload guide](docs/workloads.md)
-and the [matcher](doc/glossary.md#matcher) [benchmark guide](docs/matcher-benchmark.md).
+and the [matcher](docs/glossary.md#matcher) [benchmark guide](docs/matcher-benchmark.md).
 
 ### RedZone
 

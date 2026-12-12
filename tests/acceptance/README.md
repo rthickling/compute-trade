@@ -133,7 +133,7 @@ real requests through the TCP [gateway].
   waiting for a slot and IDs for batches in flight.
 - `placement` returns `workers`. A worker has a `role`, `cpu` and
   `thread_id` as a Linux thread ID. Exchange roles used in the portable
-  test are `gateway_matcher`, [`publisher`](../../doc/glossary.md#publisher), `statistics`,
+  test are `gateway_matcher`, [`publisher`](../../docs/glossary.md#publisher), `statistics`,
   `disconnect_replay`, and `order_transport`. The last three roles share
   a single BlueZone thread.
 - `statistics` reports the sampled completed-command count, fully sent market
@@ -218,47 +218,47 @@ cache-source evidence separately from matcher timing and sanitizer runs.
 See the [workload guide](../../docs/workloads.md#reproduction) and
 [matcher benchmark](../../docs/matcher-benchmark.md).
 
-[matcher]: ../../doc/glossary.md#matcher
-[Simplx]: ../../doc/glossary.md#simplx
-[event]: ../../doc/glossary.md#event
-[Optiq]: ../../doc/glossary.md#optiq
-[loopback]: ../../doc/glossary.md#loopback
-[ephemeral ports]: ../../doc/glossary.md#ephemeral-port
-[fills]: ../../doc/glossary.md#fill
-[book]: ../../doc/glossary.md#book
-[subscriber]: ../../doc/glossary.md#subscriber
-[Level 3]: ../../doc/glossary.md#level-3
-[placement]: ../../doc/glossary.md#cpu-placement
-[physical cores]: ../../doc/glossary.md#physical-core
-[Frame-completion priority]: ../../doc/glossary.md#frame-completion-priority
-[SBE]: ../../doc/glossary.md#sbe
-[frame]: ../../doc/glossary.md#frame
-[RX timestamps]: ../../doc/glossary.md#rx-timestamp
-[session]: ../../doc/glossary.md#session
-[logon]: ../../doc/glossary.md#logon
-[Ack]: ../../doc/glossary.md#ack
-[price/time]: ../../doc/glossary.md#price-time-priority
-[sweeps]: ../../doc/glossary.md#sweep
-[instruments]: ../../doc/glossary.md#instrument
-[amendment]: ../../doc/glossary.md#cancel-replace
-[exchange-ID]: ../../doc/glossary.md#exchange-order-id
-[firm]: ../../doc/glossary.md#firm
-[live-order]: ../../doc/glossary.md#resting-order
-[ingress]: ../../doc/glossary.md#ingress
-[replay]: ../../doc/glossary.md#replay
-[BlueZone]: ../../doc/glossary.md#bluezone
-[market-data]: ../../doc/glossary.md#market-data
-[RedZone]: ../../doc/glossary.md#redzone
-[order-entry]: ../../doc/glossary.md#order-entry
-[Logical Access ID]: ../../doc/glossary.md#logical-access-id
-[gateway]: ../../doc/glossary.md#gateway
-[actor]: ../../doc/glossary.md#actor
-[watermarks]: ../../doc/glossary.md#watermark
-[backpressure]: ../../doc/glossary.md#backpressure
-[private sequence]: ../../doc/glossary.md#private-sequence
-[injector]: ../../doc/glossary.md#injector
-[Client Order IDs]: ../../doc/glossary.md#client-order-id
-[sequenced]: ../../doc/glossary.md#sequenced
-[private reply]: ../../doc/glossary.md#private-reply
-[affinity]: ../../doc/glossary.md#cpu-affinity
-[observations]: ../../doc/glossary.md#observation
+[matcher]: ../../docs/glossary.md#matcher
+[Simplx]: ../../docs/glossary.md#simplx
+[event]: ../../docs/glossary.md#event
+[Optiq]: ../../docs/glossary.md#optiq
+[loopback]: ../../docs/glossary.md#loopback
+[ephemeral ports]: ../../docs/glossary.md#ephemeral-port
+[fills]: ../../docs/glossary.md#fill
+[book]: ../../docs/glossary.md#book
+[subscriber]: ../../docs/glossary.md#subscriber
+[Level 3]: ../../docs/glossary.md#level-3
+[placement]: ../../docs/glossary.md#cpu-placement
+[physical cores]: ../../docs/glossary.md#physical-core
+[Frame-completion priority]: ../../docs/glossary.md#frame-completion-priority
+[SBE]: ../../docs/glossary.md#sbe
+[frame]: ../../docs/glossary.md#frame
+[RX timestamps]: ../../docs/glossary.md#rx-timestamp
+[session]: ../../docs/glossary.md#session
+[logon]: ../../docs/glossary.md#logon
+[Ack]: ../../docs/glossary.md#ack
+[price/time]: ../../docs/glossary.md#price-time-priority
+[sweeps]: ../../docs/glossary.md#sweep
+[instruments]: ../../docs/glossary.md#instrument
+[amendment]: ../../docs/glossary.md#cancel-replace
+[exchange-ID]: ../../docs/glossary.md#exchange-order-id
+[firm]: ../../docs/glossary.md#firm
+[live-order]: ../../docs/glossary.md#resting-order
+[ingress]: ../../docs/glossary.md#ingress
+[replay]: ../../docs/glossary.md#replay
+[BlueZone]: ../../docs/glossary.md#bluezone
+[market-data]: ../../docs/glossary.md#market-data
+[RedZone]: ../../docs/glossary.md#redzone
+[order-entry]: ../../docs/glossary.md#order-entry
+[Logical Access ID]: ../../docs/glossary.md#logical-access-id
+[gateway]: ../../docs/glossary.md#gateway
+[actor]: ../../docs/glossary.md#actor
+[watermarks]: ../../docs/glossary.md#watermark
+[backpressure]: ../../docs/glossary.md#backpressure
+[private sequence]: ../../docs/glossary.md#private-sequence
+[injector]: ../../docs/glossary.md#injector
+[Client Order IDs]: ../../docs/glossary.md#client-order-id
+[sequenced]: ../../docs/glossary.md#sequenced
+[private reply]: ../../docs/glossary.md#private-reply
+[affinity]: ../../docs/glossary.md#cpu-affinity
+[observations]: ../../docs/glossary.md#observation

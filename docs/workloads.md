@@ -153,26 +153,26 @@ the bounded event history. The report records the collection method and
 whether every completed request has diagnostics. These runs check whether
 workload execution and publication stay consistent at the selected rate.
 
-[ticks]: ../doc/glossary.md#tick
-[bid]: ../doc/glossary.md#bid
-[ask]: ../doc/glossary.md#ask
-[resting orders]: ../doc/glossary.md#resting-order
-[books]: ../doc/glossary.md#book
-[instrument]: ../doc/glossary.md#instrument
-[fills]: ../doc/glossary.md#fill
-[liquidity]: ../doc/glossary.md#liquidity
-[loopback]: ../doc/glossary.md#loopback
-[ephemeral ports]: ../doc/glossary.md#ephemeral-port
-[Level 3]: ../doc/glossary.md#level-3
-[subscriber]: ../doc/glossary.md#subscriber
-[Optiq]: ../doc/glossary.md#optiq
-[affinity]: ../doc/glossary.md#cpu-affinity
-[matcher]: ../doc/glossary.md#matcher
-[publisher]: ../doc/glossary.md#publisher
-[physical cores]: ../doc/glossary.md#physical-core
-[placement]: ../doc/glossary.md#cpu-placement
-[command numbers]: ../doc/glossary.md#command-sequence
-[exchange Order ID]: ../doc/glossary.md#exchange-order-id
-[RedZone]: ../doc/glossary.md#redzone
-[maker]: ../doc/glossary.md#maker
-[amendment]: ../doc/glossary.md#cancel-replace
+[ticks]: glossary.md#tick
+[bid]: glossary.md#bid
+[ask]: glossary.md#ask
+[resting orders]: glossary.md#resting-order
+[books]: glossary.md#book
+[instrument]: glossary.md#instrument
+[fills]: glossary.md#fill
+[liquidity]: glossary.md#liquidity
+[loopback]: glossary.md#loopback
+[ephemeral ports]: glossary.md#ephemeral-port
+[Level 3]: glossary.md#level-3
+[subscriber]: glossary.md#subscriber
+[Optiq]: glossary.md#optiq
+[affinity]: glossary.md#cpu-affinity
+[matcher]: glossary.md#matcher
+[publisher]: glossary.md#publisher
+[physical cores]: glossary.md#physical-core
+[placement]: glossary.md#cpu-placement
+[command numbers]: glossary.md#command-sequence
+[exchange Order ID]: glossary.md#exchange-order-id
+[RedZone]: glossary.md#redzone
+[maker]: glossary.md#maker
+[amendment]: glossary.md#cancel-replace

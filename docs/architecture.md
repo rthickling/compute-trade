@@ -318,63 +318,63 @@ output shortage halts the run. See the
 [optional occupancy log](redzone.md#backpressure-observations) and
 [paced workload guide](workloads.md) for sizing evidence.
 
-[gateway]: ../doc/glossary.md#gateway
-[matcher]: ../doc/glossary.md#matcher
-[actors]: ../doc/glossary.md#actor
-[Order entry]: ../doc/glossary.md#order-entry
-[Optiq]: ../doc/glossary.md#optiq
-[session]: ../doc/glossary.md#session
-[Logical Access ID]: ../doc/glossary.md#logical-access-id
-[OE Partition ID]: ../doc/glossary.md#partition-id
-[Logon]: ../doc/glossary.md#logon
-[executing firms]: ../doc/glossary.md#firm
-[exchange Order ID]: ../doc/glossary.md#exchange-order-id
-[amendment]: ../doc/glossary.md#cancel-replace
-[instrument]: ../doc/glossary.md#instrument
-[Client Order ID]: ../doc/glossary.md#client-order-id
-[resting order]: ../doc/glossary.md#resting-order
-[maker]: ../doc/glossary.md#maker
-[limit order]: ../doc/glossary.md#limit-order
-[crossing]: ../doc/glossary.md#crossing
-[SBE]: ../doc/glossary.md#sbe
-[frame]: ../doc/glossary.md#frame
-[BlueZone]: ../doc/glossary.md#bluezone
-[Ack]: ../doc/glossary.md#ack
-[Fill]: ../doc/glossary.md#fill
-[Kill]: ../doc/glossary.md#kill
-[Reject]: ../doc/glossary.md#reject
-[ticks]: ../doc/glossary.md#tick
-[leaves]: ../doc/glossary.md#leaves
-[disconnect Kill notices]: ../doc/glossary.md#disconnect-notice
-[Book IN]: ../doc/glossary.md#book-in-time
-[Trade Time]: ../doc/glossary.md#trade-time
-[inbound sequence]: ../doc/glossary.md#inbound-sequence
-[Sequencing]: ../doc/glossary.md#sequenced
-[ingress]: ../doc/glossary.md#ingress
-[books]: ../doc/glossary.md#book
-[frame-completion order]: ../doc/glossary.md#frame-completion-priority
-[Simplx]: ../doc/glossary.md#simplx
-[socket slot]: ../doc/glossary.md#socket-slot
-[Event]: ../doc/glossary.md#event
-[global command number]: ../doc/glossary.md#command-sequence
-[private reply]: ../doc/glossary.md#private-reply
-[disconnect reservations]: ../doc/glossary.md#notice-reservation
-[plan]: ../doc/glossary.md#match-plan
-[replay]: ../doc/glossary.md#replay
-[credit]: ../doc/glossary.md#credit
-[FIFO]: ../doc/glossary.md#fifo
-[publisher]: ../doc/glossary.md#publisher
-[feed sequences]: ../doc/glossary.md#market-sequence
-[Event pages]: ../doc/glossary.md#event-page
-[subscriber]: ../doc/glossary.md#subscriber
-[watermarks]: ../doc/glossary.md#watermark
-[market data]: ../doc/glossary.md#market-data
-[private sequence]: ../doc/glossary.md#private-sequence
-[ReplayGap]: ../doc/glossary.md#replay-gap
-[injector]: ../doc/glossary.md#injector
-[RX timestamp]: ../doc/glossary.md#rx-timestamp
-[receive queue]: ../doc/glossary.md#rx-queue
-[listener]: ../doc/glossary.md#listener
-[Packet observation]: ../doc/glossary.md#packet-observation
-[price levels]: ../doc/glossary.md#price-level
-[sweep]: ../doc/glossary.md#sweep
+[gateway]: glossary.md#gateway
+[matcher]: glossary.md#matcher
+[actors]: glossary.md#actor
+[Order entry]: glossary.md#order-entry
+[Optiq]: glossary.md#optiq
+[session]: glossary.md#session
+[Logical Access ID]: glossary.md#logical-access-id
+[OE Partition ID]: glossary.md#partition-id
+[Logon]: glossary.md#logon
+[executing firms]: glossary.md#firm
+[exchange Order ID]: glossary.md#exchange-order-id
+[amendment]: glossary.md#cancel-replace
+[instrument]: glossary.md#instrument
+[Client Order ID]: glossary.md#client-order-id
+[resting order]: glossary.md#resting-order
+[maker]: glossary.md#maker
+[limit order]: glossary.md#limit-order
+[crossing]: glossary.md#crossing
+[SBE]: glossary.md#sbe
+[frame]: glossary.md#frame
+[BlueZone]: glossary.md#bluezone
+[Ack]: glossary.md#ack
+[Fill]: glossary.md#fill
+[Kill]: glossary.md#kill
+[Reject]: glossary.md#reject
+[ticks]: glossary.md#tick
+[leaves]: glossary.md#leaves
+[disconnect Kill notices]: glossary.md#disconnect-notice
+[Book IN]: glossary.md#book-in-time
+[Trade Time]: glossary.md#trade-time
+[inbound sequence]: glossary.md#inbound-sequence
+[Sequencing]: glossary.md#sequenced
+[ingress]: glossary.md#ingress
+[books]: glossary.md#book
+[frame-completion order]: glossary.md#frame-completion-priority
+[Simplx]: glossary.md#simplx
+[socket slot]: glossary.md#socket-slot
+[Event]: glossary.md#event
+[global command number]: glossary.md#command-sequence
+[private reply]: glossary.md#private-reply
+[disconnect reservations]: glossary.md#notice-reservation
+[plan]: glossary.md#match-plan
+[replay]: glossary.md#replay
+[credit]: glossary.md#credit
+[FIFO]: glossary.md#fifo
+[publisher]: glossary.md#publisher
+[feed sequences]: glossary.md#market-sequence
+[Event pages]: glossary.md#event-page
+[subscriber]: glossary.md#subscriber
+[watermarks]: glossary.md#watermark
+[market data]: glossary.md#market-data
+[private sequence]: glossary.md#private-sequence
+[ReplayGap]: glossary.md#replay-gap
+[injector]: glossary.md#injector
+[RX timestamp]: glossary.md#rx-timestamp
+[receive queue]: glossary.md#rx-queue
+[listener]: glossary.md#listener
+[Packet observation]: glossary.md#packet-observation
+[price levels]: glossary.md#price-level
+[sweep]: glossary.md#sweep

@@ -114,23 +114,23 @@ case before comparing latency. The report captures the book at the end of
 measurement, before the runner cancels its remaining orders and drains those
 removals.
 
-[Matcher]: ../doc/glossary.md#matcher
-[order-entry]: ../doc/glossary.md#order-entry
-[affinity]: ../doc/glossary.md#cpu-affinity
-[fill]: ../doc/glossary.md#fill
-[sweep]: ../doc/glossary.md#sweep
-[makers]: ../doc/glossary.md#maker
-[FIFO]: ../doc/glossary.md#fifo
-[live orders]: ../doc/glossary.md#resting-order
-[SBE]: ../doc/glossary.md#sbe
-[replay]: ../doc/glossary.md#replay
-[book]: ../doc/glossary.md#book
-[instruments]: ../doc/glossary.md#instrument
-[RedZone]: ../doc/glossary.md#redzone
-[sessions]: ../doc/glossary.md#session
-[asks]: ../doc/glossary.md#ask
-[crossing]: ../doc/glossary.md#crossing
-[placement]: ../doc/glossary.md#cpu-placement
-[publisher]: ../doc/glossary.md#publisher
-[physical cores]: ../doc/glossary.md#physical-core
-[ack]: ../doc/glossary.md#ack
+[Matcher]: glossary.md#matcher
+[order-entry]: glossary.md#order-entry
+[affinity]: glossary.md#cpu-affinity
+[fill]: glossary.md#fill
+[sweep]: glossary.md#sweep
+[makers]: glossary.md#maker
+[FIFO]: glossary.md#fifo
+[live orders]: glossary.md#resting-order
+[SBE]: glossary.md#sbe
+[replay]: glossary.md#replay
+[book]: glossary.md#book
+[instruments]: glossary.md#instrument
+[RedZone]: glossary.md#redzone
+[sessions]: glossary.md#session
+[asks]: glossary.md#ask
+[crossing]: glossary.md#crossing
+[placement]: glossary.md#cpu-placement
+[publisher]: glossary.md#publisher
+[physical cores]: glossary.md#physical-core
+[ack]: glossary.md#ack
