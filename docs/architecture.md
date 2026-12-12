@@ -15,11 +15,6 @@ the requested CPU assignments. A CPU value of `-1` requests automatic selection.
 
 ## Matcher memory layout
 
-On x86-64 with GCC 16 and libstdc++, the 48-byte `BookOrder` plus two list
-links occupies 64 bytes. The node requires only 8-byte alignment. Whether it
-fits within one cache line depends on the address returned by the allocator.
-Check actual node addresses when benchmarking the book.
-
 The matcher keeps one directory entry for each configured instrument, at most
 32, sorted by id. Each entry holds that id, a buy [ring], and a sell [ring].
 A command finds its entry with one binary search. The best price is the head
@@ -32,14 +27,18 @@ outnumber live orders, that command rewrites at most 16 index entries and leaves
 the rest for a later command. Disconnect walks a session index chain in order-id order. Commit reserves the incoming order's slot before it removes
 makers, and returns that slot when the command does not rest.
 
-Commit also mirrors each resting order into a pre-sized [arena] of
-`live_orders_total + 1` slots and an open-addressed table from exchange Order ID
-to a slot. A removed id leaves a tombstone so a later probe can continue. The
+The [arena] holds `live_orders_total + 1` slots, and an open-addressed table
+maps an exchange Order ID to a slot. A removed id leaves a tombstone so a later
+probe can continue. The
 table is rebuilt when live entries and tombstones would fill more than half of
 it. A slot stores the id, priority, remaining and executed quantity, firm, and
 entry session. Price and side live on the level. The extra slot holds an order
 that rests in the same commit that removes other orders. One extra level header
 is reserved for that same staged price.
+
+The alignment test still builds a `std::list<BookOrder>` node on a Simplx actor.
+On x86-64 with GCC 16 that node is 64 bytes: the 48-byte `BookOrder` plus two
+links. It needs 8-byte alignment, and Simplx places it at cache-line offset 0.
 
 Each `MatchFillParty` uses 19 bytes of fields and 5 bytes of trailing padding.
 Moving each one-byte `Side` into its party leaves the party at 24 bytes and

@@ -17,9 +17,13 @@ separate elapsed-time measurements for matcher work.
 
 ## [Resting orders] and allocation
 
-The [book] is a map of [price levels] with a list of orders at each level. A [sweep]
-does one initial tree lookup, then walks [crossing] levels and their [FIFOs].
-`commit()` looks up affected orders by ID again. A resting order's `priority`
+The [book] is a directory of at most 32 [instrument] ids. Each entry holds that id,
+a bid [ring] and an ask [ring], best price first. Each price holds a contiguous
+run of [arena] slot indices in [FIFOs] order. The [sweep] starts at the head of
+the opposite ring and skips cancel gaps. A cancel of the head advances the head.
+A cancel elsewhere leaves a tombstone. When dead indices outnumber live orders,
+that command rewrites at most 16 indices. `commit()` finds an order by probing
+the open-addressed id table. A resting order's `priority`
 is the token for its FIFO position. Repricing or increasing [leaves] assigns a
 fresh token. At startup each distinct [Optiq] [firm] name gets one 16-bit `FirmID`
 shared across its authorised [sessions]. The gateway obtains this ID in the same
@@ -30,10 +34,11 @@ which disconnect removes the order. An authorised session can amend another
 session's order for the same firm.
 [BookOrder and matcher](../include/compute_trade/matcher.hpp)
 
-The live book already uses Simplx's [Actor] allocator for the price map, order
-lists, and ID index. A newly resting order allocates a list node and an ID node,
-plus a map node when it opens a price. The allocator replenishes its free lists
-on demand. The [plan] vectors, [replay] history and socket storage are allocated up front.
+The directory, rings, [arena], id table and session index chain are sized when
+the matcher starts. Commit reserves the incoming order's slot from that arena.
+The id table is rebuilt, which can allocate, when live entries and tombstones
+would fill more than half of it. The [plan] vectors, [replay] history and socket
+storage are allocated up front.
 [Ingress], [private replies] and market updates use the Simplx Event allocator.
 The [page probe](redzone.md#fresh-event-pages-during-a-stalled-notice-burst)
 measures fresh backing allocations during a burst.
@@ -41,39 +46,25 @@ measures fresh backing allocations during a burst.
 
 On the GCC 16 x86-64 release build, `BookOrder` occupies 48 bytes. Its five
 64-bit fields occupy the first 40 bytes, followed by [instrument], firm ID, side
-and [session index]. The libstdc++ list links add 16 bytes. Simplx allocates the
-resulting node from its 64-byte class, down from 128 bytes. A fresh 4 KiB page
-supplies 63 such slots. Simplx keeps its page link at the front and carves
-slots from the aligned end. The node starts at cache-line offset 0, its FIFO
-links occupy bytes 0–15, and the payload occupies bytes 16–63. The
-[actor allocation test](../tests/simplx_alignment_test.cpp) checks this placement
-using a real list on a Simplx actor.
-Cancels, interleaved prices and repricing can break FIFO locality even when
-new allocations have a regular stride. The [arena] stores the order fields, and
-each price holds a contiguous run of slot indices. The sweep reads that run
-from the head of the [ring] and skips gaps left by cancels. When dead indices
-outnumber live orders, a command rewrites at most 16 of those indices and
-continues on a later command. Rebuilding a run copies indices, not the order slots.
+and [session index]. The [actor allocation test](../tests/simplx_alignment_test.cpp)
+still builds a real `std::list` node from that payload plus 16 bytes of links.
+Simplx allocates that 64-byte node from its 64-byte class. The arena stores the
+order fields, and each price holds a contiguous run of slot indices. Rebuilding
+a run copies indices, not the order slots.
 
 The same build measured `MatchCommand` at 40 bytes, `BookChange` at 48,
 `MatchFill` at 72 and `MatchPlan` at 152, excluding the plan vectors' buffers.
 
-A preallocated vector of `alignas(64)` slots could fit each order record on one
-cache line. A shared vector with a free-slot list and FIFO links stored as
-indices would let cancellations unlink an order without shifting records.
-Keep the [exchange ID] index and space for one staged insertion. The standard
-allocator can provide the required alignment at startup. The Actor allocator aligns
-slots of 64 bytes and larger on this target. FIFO links still need to be read,
-and churn can scatter successive [makers] across the vector. Measure the whole sweep as well as the record density.
+The release baseline for this layout is in the [benchmark guide](matcher-benchmark.md#recorded-release-runs).
+Touch and one-fill takes sit on the timer floor. Commit of a 16-fill sweep
+measured 230 ns, against 380 ns for the same command on the earlier map-of-lists book.
 
 ## Compile-time specialization
 
-- **Side.** The matcher dispatches once to the buy or sell price walk. The
-  opposite side and comparison direction are compile-time constants. The
-  shared tree still has side in its keys. The maker loop mainly carries side
-  as output data. Removing it alone leaves `BookOrder`, the list node, `PriceKey`, and
-  `MatchFill` the same size. Specializing the whole sweep raised machine-code
-  size in a probe from about 2.9 KB to 5.7 KB.
+- **Side.** The sweep is one loop from the head of the opposite ring. Side stays
+  on the decoded message, the book change, the fill and the market update.
+  An earlier probe that specialized the whole sweep on the map-of-lists book
+  raised machine-code size from about 2.9 KB to 5.7 KB.
 - **Firm.** Firms share price FIFOs. The compact runtime ID supports a single
   ownership comparison when an authorised session amends or cancels an order.
 - **Kind.** `CommandKind` could select a narrow operation-specific helper after
@@ -94,10 +85,11 @@ and churn can scatter successive [makers] across the vector. Measure the whole s
 
 ## Measurements to run
 
-Use the [sweep-churn runner](../tools/sweep_scenario.py) to compare the list and
-aligned-vector versions on the same pinned RedZone cores. Compare clean and churned
-queues with one and 16 fills. Check the ordered fills and final book before
-comparing client p50 and p99 send-to-[ack] and send-to-last-fill latency.
+The in-process prepare and commit comparison is the [recorded baseline](matcher-benchmark.md#recorded-release-runs).
+Use the [sweep-churn runner](../tools/sweep_scenario.py) for the client round trip
+on pinned RedZone cores. Compare clean and churned queues with one and 16 fills.
+Check the ordered fills and final book before comparing client p50 and p99
+send-to-[ack] and send-to-last-fill latency.
 
 For `Side`, add sweeps spanning several prices and exercise both sides. For
 `CommandKind`, time a representative mix of New, Cancel, and Replace separately

@@ -931,11 +931,34 @@ private:
     }
   }
 
+  /// @brief Packs a level's live indices to the front of its existing span.
+  void reclaim_level(Level &level) {
+    std::uint32_t count = 0;
+    for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
+      const auto existing = fifo_[level.begin + offset];
+      if (existing != no_slot)
+        fifo_scratch_[count++] = existing;
+    }
+    for (std::uint32_t offset = 0; offset < count; ++offset) {
+      fifo_[level.begin + offset] = fifo_scratch_[offset];
+      slot_at_[fifo_scratch_[offset]] = level.begin + offset;
+    }
+    level.head = 0;
+    level.tail = count;
+    level.dead = 0;
+    level.tomb_at = no_slot;
+    level.compact_from = no_slot;
+  }
+
   void append_fifo(std::uint32_t level_id, std::uint32_t slot) {
     Level &level = level_pool_[level_id];
     if (level.tail == level.capacity) {
       if (level.dead != 0)
         compact_bounded(level);
+      // Head cancels leave a consumed prefix, and interior cancels leave holes.
+      // Pack the live indices to the front of this span before growing it.
+      if (level.tail == level.capacity && (level.dead != 0 || level.head != 0))
+        reclaim_level(level);
       if (level.tail == level.capacity) {
         const auto capacity = std::max(level.capacity * 2, std::uint32_t{4});
         const auto begin = take_span(capacity);

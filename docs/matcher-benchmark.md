@@ -64,13 +64,12 @@ python3 tools/run_matcher_bench.py --executable build/release/bin/ct_matcher_ben
 python3 tests/acceptance/evidence.py matcher --runs matcher-recycle.json
 ```
 
-`prepare` measures live-node traversal, lookup and prospective fill copying
-without [book] mutation. Each preparation visits one price with exactly
+`prepare` measures lookup and prospective fill copying without [book] mutation. Each preparation visits one price with exactly
 `--fills` makers. The size sweep also changes the number of [instruments]
 and indexed prices.
 
-`recycle` measures allocation and recycling in the production list node type.
-It holds depth constant. The chart reports time per recycled node.
+`recycle` measures allocation and recycling of a `std::list` node, the node the
+alignment test builds. It holds depth constant. The chart reports time per recycled node.
 
 The controls help locate which effects warrant a targeted experiment. Their
 layouts and timed work differ from `match`, so subtracting the control timings
@@ -78,8 +77,8 @@ from the matcher totals would mix different work and cache histories.
 
 ### Current-book baseline
 
-`baseline` times preparation and commit separately on the present map-of-lists
-book. It runs four cases on one instrument. `touch` joins, reduces and cancels
+`baseline` times preparation and commit separately on the current book.
+It runs four cases on one instrument. `touch` joins, reduces and cancels
 one bid and one ask at an existing best bid and best ask. `take-1` lifts the
 oldest ask. `sweep` lifts `--fills` asks at that price, and `sweep-churn`
 cancels and reposts four interior asks before the same sweep. Prefill, churn
@@ -95,6 +94,27 @@ The first form builds the release bench and pins it to the first CPU the
 shell may use. The second selects the preset and the CPU. `orders` must leave
 four interior orders behind the swept prefix. The JSON report has
 `prepare_samples_ns` and `commit_samples_ns` for each case.
+
+### Recorded release runs
+
+Both runs used `just matcher-baseline release 4`: a release build, CPU 4,
+256 orders, 16 fills, 100 repetitions and 20 samples. Each sample sums those
+repetitions. The figures are the median time per timed command after subtracting
+the measured 30 ns timer overhead. Touch and take-1 sit on that clock floor.
+This host had no isolated CPUs for the ring run.
+
+| Case | Map-of-lists prepare | Map-of-lists commit | Ring prepare | Ring commit |
+| --- | ---: | ---: | ---: | ---: |
+| touch | 9 ns | 8 ns | 3 ns | below the overhead |
+| take-1 | below the overhead | 1 ns | 2 ns | 1 ns |
+| sweep | 127 ns | 380 ns | 100 ns | 230 ns |
+| sweep-churn | 88 ns | 305 ns | 105 ns | 187 ns |
+
+Each sweep visits 16 makers at one price. Commit of that sweep is about 24 ns
+per maker on the map-of-lists book and about 14 ns per maker on the ring book.
+On the ring book, prepare for the churned sweep matches the clean sweep.
+Instruction-cache counters were not recorded: `perf_event_paranoid` is 4, so
+this process cannot open performance counters.
 
 ## [RedZone] sweep scenario
 

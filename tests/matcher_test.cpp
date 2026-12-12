@@ -527,6 +527,39 @@ void instrument_directory_separates_books_and_rejects_bad_lists() {
   CHECK(plan.rejection == "incompatible_order");
   CHECK(book.snapshot()[0].order_id == id_bid2 && book.snapshot()[0].price == 9);
 }
+
+/// @brief Repeated interior cancel-and-repost keeps a full price inside the pre-sized slab.
+void churn_reclaims_a_full_price_without_exhausting_the_slab() {
+  Matcher book({1}, 1, {.live_orders_total = 8, .active_prices = 2});
+  auto plan = book.make_plan();
+  constexpr int count = 8;
+  std::uint64_t ids[count];
+  for (int index = 0; index < count; ++index)
+    ids[index] = execute(book, plan, make_order(0, Side::Sell, 100, 1));
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    const int index = 1 + (cycle % 4);
+    execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = ids[index]});
+    ids[index] = execute(book, plan, make_order(0, Side::Sell, 100, 1));
+  }
+  for (int cycle = 0; cycle < 16; ++cycle) {
+    const auto head = book.snapshot()[0].order_id;
+    execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = head});
+    const auto posted = execute(book, plan, make_order(0, Side::Sell, 100, 1));
+    for (auto &id : ids)
+      if (id == head)
+        id = posted;
+  }
+  const auto left = book.snapshot();
+  CHECK(left.size() == count);
+  for (int index = 0; index < count; ++index) {
+    bool found = false;
+    for (const auto &order : left)
+      found = found || order.order_id == ids[index];
+    CHECK(found);
+  }
+}
 } // namespace
 
 /// @brief Executes the matcher† unit cases with failures reported to CTest.
@@ -544,6 +577,7 @@ int main() {
     side_ring_keeps_price_time_order();
     bounded_compact_preserves_fifo_across_middle_cancels();
     instrument_directory_separates_books_and_rejects_bad_lists();
+    churn_reclaims_a_full_price_without_exhausting_the_slab();
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "matcher_test: " << error.what() << '\n';
