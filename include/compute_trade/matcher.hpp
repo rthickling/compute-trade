@@ -124,7 +124,9 @@ struct MatchPlan {
 /// @brief Single-owner price-time† order book† with separate preparation and commit.
 /// @tparam Allocator Allocator rebound for price levels†, order nodes and the live ID index.
 /// @details The caller sequences† and authorizes requests, reserves external output capacity,
-/// then commits the plan† while it still describes the same book† state. The
+/// then commits the plan† while it still describes the same book† state. Commit keeps a
+/// pre-sized slot array and an open-addressed id table aligned with the live orders†.
+/// Price-time† lookup and the sweep† still walk the ordered lists. The
 /// [exchange architecture](../../docs/architecture.md) describes the gateway† contract.
 /// @see [Order-entry† latency notes](../../docs/order-entry-latency.md) for layout and specialization findings.
 template <class Allocator = std::allocator<std::byte>> class Matcher {
@@ -210,6 +212,32 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
 
   static constexpr auto null_order_id =
       std::numeric_limits<std::uint64_t>::max();
+  static constexpr std::uint32_t no_slot =
+      std::numeric_limits<std::uint32_t>::max();
+
+  /// @brief Resting order† fields stored in the pre-sized arena.
+  /// @details Price†, side and instrument† stay on the list node. The sweep† does not read this slot.
+  struct OrderSlot {
+    std::uint64_t order_id{};
+    std::uint64_t priority{};
+    std::uint64_t remaining{};
+    std::uint64_t executed{};
+    FirmID firm{};
+    SessionIndex session{};
+  };
+  static_assert(sizeof(OrderSlot) == 40);
+
+  /// @brief Open-addressed id-table entry. Zero is empty and the all-ones id is a deleted tombstone.
+  struct IdEntry {
+    std::uint64_t order_id{};
+    std::uint32_t slot{no_slot}; ///< Index into the order arena.
+    std::uint32_t level{no_slot}; ///< Reserved for the level directory. Unused while lists own price† identity.
+  };
+  static_assert(sizeof(IdEntry) == 16);
+
+  using SlotAllocator = Rebind<OrderSlot>;
+  using FreeAllocator = Rebind<std::uint32_t>;
+  using IdAllocator = Rebind<IdEntry>;
 
 public:
   /// @brief Initializes empty indexes for the allowed instruments† and session† count.
@@ -223,16 +251,31 @@ public:
         limits_(limits),
         levels_(PricePriority{}, LevelAllocator{allocator}),
         by_id_(0, std::hash<std::uint64_t>{}, std::equal_to<std::uint64_t>{},
-               IndexAllocator{allocator}) {
+               IndexAllocator{allocator}),
+        orders_(SlotAllocator{allocator}), free_next_(FreeAllocator{allocator}),
+        ids_(IdAllocator{allocator}) {
     if (session_count > std::size_t{std::numeric_limits<SessionIndex>::max()} + 1)
       throw std::invalid_argument("session count exceeds the internal index range");
     if (limits.matching_max_fills == std::numeric_limits<std::size_t>::max() ||
-        limits.live_orders_total == std::numeric_limits<std::size_t>::max())
+        limits.live_orders_total == std::numeric_limits<std::size_t>::max() ||
+        limits.live_orders_total >= std::numeric_limits<std::uint32_t>::max())
       throw std::invalid_argument("matcher capacity is too large");
     session_orders_.resize(session_count);
     std::sort(instruments_.begin(), instruments_.end());
     // A pending insertion can stage its node before releasing filled makers†.
-    by_id_.reserve(limits.live_orders_total + 1);
+    const auto slot_count = limits.live_orders_total + 1;
+    by_id_.reserve(slot_count);
+    orders_.resize(slot_count);
+    free_next_.resize(slot_count);
+    for (std::uint32_t index = 0; index < slot_count; ++index)
+      free_next_[index] = index + 1;
+    free_next_.back() = no_slot;
+    free_head_ = 0;
+    // Leave at least half the table empty so a probe can stop, tombstones included.
+    std::size_t table = 2;
+    while (table <= slot_count * 2)
+      table *= 2;
+    ids_.resize(table);
   }
 
   /// @brief Prevents copying indexes that contain positions in this book†.
@@ -319,6 +362,7 @@ public:
         ++next_priority_;
       } else {
         *entry.position = plan.result;
+        refresh(*entry.position);
       }
     } else if (replacing) {
       ++next_priority_;
@@ -336,8 +380,12 @@ public:
         assert(change.order.remaining < maker.remaining);
         maker.executed += maker.remaining - change.order.remaining;
         maker.remaining = change.order.remaining;
+        refresh(maker);
       }
     }
+#ifndef NDEBUG
+    audit_arena();
+#endif
   }
 
   /// @return A copy of the live book† in instrument†, side, best-price and FIFO† order.
@@ -551,6 +599,7 @@ private:
         levels_.erase(level);
       throw;
     }
+    occupy(order);
   }
 
   /// @brief Splices a re-prioritized order to the target FIFO† while preserving its ID node.
@@ -564,6 +613,7 @@ private:
     entry.level = target;
     if (old->second.empty())
       levels_.erase(old);
+    refresh(*entry.position);
   }
 
   /// @brief Unlinks an order from all indexes and removes the price level† if it becomes empty.
@@ -577,6 +627,129 @@ private:
     by_id_.erase(item);
     if (level->second.empty())
       levels_.erase(level);
+    release(id);
+  }
+
+  /// @brief Mixes an exchange ID† into a table index. Sequential ids would otherwise cluster.
+  static std::size_t mix(std::uint64_t order_id) noexcept {
+    return static_cast<std::size_t>(order_id * 0x9E3779B185EBCA87ull);
+  }
+
+  /// @return The live table index for this id, or `ids_.size()` when it is absent.
+  [[nodiscard]] std::size_t find_id(std::uint64_t order_id) const noexcept {
+    auto index = mix(order_id) & (ids_.size() - 1);
+    for (std::size_t steps = 0; steps < ids_.size(); ++steps) {
+      const auto stored = ids_[index].order_id;
+      if (stored == 0)
+        return ids_.size();
+      if (stored == order_id)
+        return index;
+      index = (index + 1) & (ids_.size() - 1);
+    }
+    return ids_.size();
+  }
+
+  /// @brief Inserts a live id, reusing the first tombstone on its probe.
+  std::size_t insert_id(std::uint64_t order_id, std::uint32_t slot) {
+    auto index = mix(order_id) & (ids_.size() - 1);
+    std::size_t tombstone = ids_.size();
+    for (std::size_t steps = 0; steps < ids_.size(); ++steps) {
+      const auto stored = ids_[index].order_id;
+      if (stored == order_id)
+        throw std::logic_error("order ID reused");
+      if (stored == null_order_id && tombstone == ids_.size())
+        tombstone = index;
+      if (stored == 0) {
+        if (tombstone != ids_.size()) {
+          index = tombstone;
+          --tombstones_;
+        }
+        ids_[index] = {order_id, slot, no_slot};
+        return index;
+      }
+      index = (index + 1) & (ids_.size() - 1);
+    }
+    throw std::logic_error("id table is full");
+  }
+
+  /// @brief Rewrites the table with live ids only when tombstones would fill the empty half.
+  void compact_ids() {
+    std::vector<IdEntry, IdAllocator> fresh(ids_.size(), {}, ids_.get_allocator());
+    ids_.swap(fresh);
+    tombstones_ = 0;
+    for (const auto &entry : fresh) {
+      if (entry.order_id != 0 && entry.order_id != null_order_id)
+        insert_id(entry.order_id, entry.slot);
+    }
+  }
+
+  /// @brief Takes one pre-sized slot and publishes its id. No heap allocation.
+  void occupy(const BookOrder &order) {
+    assert(free_head_ != no_slot);
+    const auto slot = free_head_;
+    free_head_ = free_next_[slot];
+    orders_[slot] = {order.order_id, order.priority, order.remaining, order.executed,
+                     order.firm, order.session};
+    insert_id(order.order_id, slot);
+    ++live_slots_;
+  }
+
+  /// @brief Copies the mutable fields of a list node into its existing arena slot.
+  void refresh(const BookOrder &order) noexcept {
+    const auto index = find_id(order.order_id);
+    assert(index < ids_.size());
+    auto &slot = orders_[ids_[index].slot];
+    assert(slot.order_id == order.order_id);
+    assert(slot.firm == order.firm && slot.session == order.session);
+    slot.priority = order.priority;
+    slot.remaining = order.remaining;
+    slot.executed = order.executed;
+  }
+
+  /// @brief Returns a slot to the free list and leaves a tombstone for later probes.
+  void release(std::uint64_t order_id) {
+    const auto index = find_id(order_id);
+    assert(index < ids_.size());
+    const auto slot = ids_[index].slot;
+    orders_[slot] = {};
+    free_next_[slot] = free_head_;
+    free_head_ = slot;
+    ids_[index] = {null_order_id, no_slot, no_slot};
+    --live_slots_;
+    ++tombstones_;
+    if (live_slots_ + tombstones_ > ids_.size() / 2)
+      compact_ids();
+  }
+
+  /// @brief Checks the arena, free list and id table against the list book†.
+  void audit_arena() const {
+    assert(live_slots_ == by_id_.size());
+    for (const auto &[id, live] : by_id_) {
+      const BookOrder &order = *live.position;
+      assert(order.order_id == id);
+      const auto index = find_id(id);
+      assert(index < ids_.size());
+      const auto &entry = ids_[index];
+      assert(entry.level == no_slot);
+      const auto &slot = orders_[entry.slot];
+      assert(slot.order_id == id && slot.priority == order.priority &&
+             slot.remaining == order.remaining && slot.executed == order.executed &&
+             slot.firm == order.firm && slot.session == order.session);
+    }
+    std::size_t occupied = 0;
+    for (const auto &entry : ids_) {
+      if (entry.order_id == 0 || entry.order_id == null_order_id)
+        continue;
+      ++occupied;
+      assert(by_id_.find(entry.order_id) != by_id_.end());
+    }
+    assert(occupied == live_slots_);
+    std::size_t free_count = 0;
+    for (auto cursor = free_head_; cursor != no_slot; cursor = free_next_[cursor]) {
+      ++free_count;
+      assert(free_count <= orders_.size());
+    }
+    assert(free_count + live_slots_ == orders_.size());
   }
 
   Allocator allocator_;
@@ -585,6 +758,12 @@ private:
   MatchLimits limits_;
   Levels levels_;
   Index by_id_;
+  std::vector<OrderSlot, SlotAllocator> orders_; ///< Pre-sized resting-order† slots, one extra for a staged insert.
+  std::vector<std::uint32_t, FreeAllocator> free_next_;
+  std::uint32_t free_head_{no_slot};
+  std::size_t live_slots_{};
+  std::size_t tombstones_{};
+  std::vector<IdEntry, IdAllocator> ids_; ///< Open-addressed exchange ID† index. Half the slots stay empty.
   std::uint64_t next_id_{1};
   std::uint64_t next_priority_{1};
 };

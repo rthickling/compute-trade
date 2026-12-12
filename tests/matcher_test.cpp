@@ -299,6 +299,39 @@ void partial_fill_changes_remaining_and_executed_only() {
   CHECK(reduced.firm == before.firm && reduced.session == before.session);
 }
 
+/// @brief Exercises the arena mirror across a partial fill, both replace paths, cancel, and churn.
+/// @details Debug commits check that every list order matches its arena slot and id-table entry.
+void arena_tracks_resting_orders_through_book_changes() {
+  Matcher book({1}, 1, {.live_orders_total = 4});
+  auto plan = book.make_plan();
+  const auto id = execute(book, plan, make_order(0, Side::Sell, 100, 2));
+  execute(book, plan, make_order(0, Side::Buy, 100, 1));
+  CHECK(book.snapshot()[0].remaining == 1 && book.snapshot()[0].executed == 1);
+
+  MatchCommand keep{.kind = CommandKind::Replace, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell,
+      .price = 100, .quantity = 2, .order_id = id};
+  CHECK(execute(book, plan, keep) == id);
+  CHECK(book.snapshot()[0].priority == 1 && book.snapshot()[0].remaining == 1);
+
+  MatchCommand reprice{.kind = CommandKind::Replace, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell,
+      .price = 101, .quantity = 2, .order_id = id};
+  CHECK(execute(book, plan, reprice) == id);
+  CHECK(book.snapshot()[0].price == 101 && book.snapshot()[0].priority != 1);
+
+  for (int step = 0; step < 8; ++step) {
+    const auto extra = execute(book, plan, make_order(0, Side::Sell, 101, 1));
+    MatchCommand cancel{.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = extra};
+    execute(book, plan, cancel);
+  }
+  book.prepare({.kind = CommandKind::Disconnect, .session = 0}, plan);
+  CHECK(plan.rejection.empty());
+  book.commit(plan);
+  CHECK(book.snapshot().empty());
+}
+
 /// @brief Injects allocation failure and checks that staged insertion has no effect on the book†.
 void failed_staging_leaves_makers_and_index_intact() {
   // Opening a new level needs a level node, a resting order† node, and an
@@ -346,6 +379,7 @@ int main() {
     a_reprice_uses_the_origin_reservation();
     disconnect_keeps_origin_id_order_after_fills_and_amendments();
     partial_fill_changes_remaining_and_executed_only();
+    arena_tracks_resting_orders_through_book_changes();
     resting_order_node_fits_one_simplx_slot();
     failed_staging_leaves_makers_and_index_intact();
     return 0;

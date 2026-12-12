@@ -20,6 +20,15 @@ links occupies 64 bytes. The node requires only 8-byte alignment. Whether it
 fits within one cache line depends on the address returned by the allocator.
 Check actual node addresses when benchmarking the book.
 
+Commit also mirrors each resting order into a pre-sized arena of
+`live_orders_total + 1` slots and an open-addressed table from exchange Order ID
+to a slot. A removed id leaves a tombstone so a later probe can continue. The
+table is rebuilt when live entries and tombstones would fill more than half of
+it. A slot stores the id, priority, remaining and executed quantity, firm, and
+entry session. Price and side stay on the list node. The sweep still walks the
+lists. The extra slot holds an order that rests in the same commit that removes
+other orders.
+
 Each `MatchFillParty` uses 19 bytes of fields and 5 bytes of trailing padding.
 Moving each one-byte `Side` into its party leaves the party at 24 bytes and
 `MatchFill` at 72 bytes. One bit identifies the taker side in a standalone fill.

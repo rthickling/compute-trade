@@ -49,7 +49,8 @@ links occupy bytes 0–15, and the payload occupies bytes 16–63. The
 [actor allocation test](../tests/simplx_alignment_test.cpp) checks this placement
 using a real list on a Simplx actor.
 Cancels, interleaved prices and repricing can break FIFO locality even when
-new allocations have a regular stride.
+new allocations have a regular stride. The arena mirror is updated on commit
+and is not read by the sweep, so these list walks are unchanged.
 
 The same build measured `MatchCommand` at 40 bytes, `BookChange` at 48,
 `MatchFill` at 72 and `MatchPlan` at 152, excluding the plan vectors' buffers.
