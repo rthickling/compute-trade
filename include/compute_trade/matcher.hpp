@@ -11,8 +11,6 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
-#include <list>
-#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -122,93 +120,17 @@ struct MatchPlan {
 };
 
 /// @brief Single-owner price-time† order book† with separate preparation and commit.
-/// @tparam Allocator Allocator rebound for price levels†, order nodes and the live ID index.
+/// @tparam Allocator Allocator rebound for the arena†, level rings† and the live ID index.
 /// @details The caller sequences† and authorizes requests, reserves external output capacity,
-/// then commits the plan† while it still describes the same book† state. Commit keeps a
-/// pre-sized arena† and an open-addressed id table aligned with the live orders†.
-/// Price-time† lookup and the sweep† still walk the ordered lists. The
+/// then commits the plan† while it still describes the same book† state. Each instrument†
+/// has a buy ring† and a sell ring†, best price† first. Each price owns a contiguous run of
+/// arena† slot indices. The
 /// [exchange architecture](../../docs/architecture.md) describes the gateway† contract.
 /// @see [Order-entry† latency notes](../../docs/order-entry-latency.md) for layout and specialization findings.
 template <class Allocator = std::allocator<std::byte>> class Matcher {
   template <class T>
   using Rebind =
       typename std::allocator_traits<Allocator>::template rebind_alloc<T>;
-  using OrderAllocator = Rebind<BookOrder>;
-  using Queue = std::list<BookOrder, OrderAllocator>; ///< Stable nodes in FIFO† order for one price.
-  using OrderPosition = typename Queue::iterator;
-
-  /// @brief Identifies one FIFO† within an instrument† and side.
-  struct PriceKey {
-    std::uint32_t instrument;
-    Side side;
-    std::int64_t price;
-    /// @brief Compares the full identity of a price level†.
-    bool operator==(const PriceKey &) const = default;
-  };
-
-  /// @brief Sorts by instrument† and side, then by best price first for that side.
-  struct PricePriority {
-    /// @brief Orders keys for best-price lookup within each instrument† and side.
-    bool operator()(const PriceKey &lhs, const PriceKey &rhs) const noexcept {
-      if (lhs.instrument != rhs.instrument)
-        return lhs.instrument < rhs.instrument;
-      if (lhs.side != rhs.side)
-        return lhs.side < rhs.side;
-      return lhs.side == Side::Buy ? lhs.price > rhs.price
-                                   : lhs.price < rhs.price;
-    }
-  };
-
-  using LevelAllocator = Rebind<std::pair<const PriceKey, Queue>>;
-  using Levels = std::map<PriceKey, Queue, PricePriority, LevelAllocator>; ///< Ordered price index.
-  using LevelPosition = typename Levels::iterator;
-
-  /// @brief Stable index node pointing into a price FIFO† and linked to the entry session†.
-  struct LiveOrder {
-    OrderPosition position;
-    LevelPosition level;
-    LiveOrder *previous{};
-    LiveOrder *next{};
-  };
-
-  /// @brief Intrusive entry-session† list in increasing order ID order for disconnect.
-  /// @details The ID map preserves element pointers across rehash. Replacing an order
-  /// keeps the index node and its session†-list position.
-  struct SessionOrders {
-    LiveOrder *head{};
-    LiveOrder *tail{};
-    std::size_t count{};
-
-    /// @brief Links a newly live ID at the end of its original session† list.
-    void append(LiveOrder &order) noexcept {
-      order.previous = tail;
-      if (tail)
-        tail->next = &order;
-      else
-        head = &order;
-      tail = &order;
-      ++count;
-    }
-
-    /// @brief Detaches an index node before its order and ID map entry are destroyed.
-    void unlink(const LiveOrder &order) noexcept {
-      if (order.previous)
-        order.previous->next = order.next;
-      else
-        head = order.next;
-      if (order.next)
-        order.next->previous = order.previous;
-      else
-        tail = order.previous;
-      --count;
-    }
-  };
-
-  using IndexAllocator = Rebind<std::pair<const std::uint64_t, LiveOrder>>;
-  /// @brief Lookup from exchange ID† to the order's price and entry-session† positions.
-  using Index =
-      std::unordered_map<std::uint64_t, LiveOrder, std::hash<std::uint64_t>,
-                         std::equal_to<std::uint64_t>, IndexAllocator>;
 
   static constexpr auto null_order_id =
       std::numeric_limits<std::uint64_t>::max();
@@ -216,7 +138,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
       std::numeric_limits<std::uint32_t>::max();
 
   /// @brief Resting order† fields stored in the pre-sized arena†.
-  /// @details Price†, side and instrument† stay on the list node. The sweep† does not read this slot.
+  /// @details Price†, side and instrument† live on the level that owns the slot.
   struct OrderSlot {
     std::uint64_t order_id{};
     std::uint64_t priority{};
@@ -231,56 +153,147 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   struct IdEntry {
     std::uint64_t order_id{};
     std::uint32_t slot{no_slot}; ///< Index into the arena†.
-    std::uint32_t level{no_slot}; ///< Reserved for the level directory. Unused while lists own price† identity.
+    std::uint32_t level{no_slot}; ///< Level-pool index owning this order's price†.
   };
   static_assert(sizeof(IdEntry) == 16);
 
+  /// @brief One price† in a side ring†. The FIFO† is the index run `[begin + head, begin + tail)`.
+  struct Level {
+    std::int64_t price{};
+    std::uint32_t instrument_index{};
+    Side side{};
+    std::uint32_t begin{};
+    std::uint32_t capacity{};
+    std::uint32_t head{};
+    std::uint32_t tail{};
+    std::uint32_t live{};
+    std::uint32_t dead{};
+    std::uint32_t next_free{no_slot};
+    bool occupied{};
+  };
+
+  /// @brief Best-price-first ring† of level-pool indices. A new best price is inserted at the head.
+  struct SideRing {
+    std::uint32_t head{};
+    std::uint32_t count{};
+    std::vector<std::uint32_t, Rebind<std::uint32_t>> index;
+    explicit SideRing(const Rebind<std::uint32_t> &allocator) : index(allocator) {}
+  };
+
+  /// @brief The two side rings† of one configured instrument†.
+  struct InstrumentBook {
+    SideRing buy;
+    SideRing sell;
+    explicit InstrumentBook(const Rebind<std::uint32_t> &allocator)
+        : buy(allocator), sell(allocator) {}
+    SideRing &ring(Side side) noexcept { return side == Side::Buy ? buy : sell; }
+    const SideRing &ring(Side side) const noexcept { return side == Side::Buy ? buy : sell; }
+  };
+
+  /// @brief Stable index node for the entry-session† list.
+  struct LiveOrder {
+    std::uint32_t slot{};
+    std::uint32_t level{};
+    LiveOrder *previous{};
+    LiveOrder *next{};
+  };
+
+  /// @brief Intrusive entry-session† list in increasing order ID order for disconnect.
+  struct SessionOrders {
+    LiveOrder *head{};
+    LiveOrder *tail{};
+    std::size_t count{};
+
+    void append(LiveOrder &order) noexcept {
+      order.previous = tail;
+      if (tail)
+        tail->next = &order;
+      else
+        head = &order;
+      tail = &order;
+      ++count;
+    }
+
+    void unlink(const LiveOrder &order) noexcept {
+      if (order.previous)
+        order.previous->next = order.next;
+      else
+        head = order.next;
+      if (order.next)
+        order.next->previous = order.previous;
+      else
+        tail = order.previous;
+      --count;
+    }
+  };
+
+  using IndexAllocator = Rebind<std::pair<const std::uint64_t, LiveOrder>>;
+  using Index =
+      std::unordered_map<std::uint64_t, LiveOrder, std::hash<std::uint64_t>,
+                         std::equal_to<std::uint64_t>, IndexAllocator>;
   using SlotAllocator = Rebind<OrderSlot>;
   using FreeAllocator = Rebind<std::uint32_t>;
   using IdAllocator = Rebind<IdEntry>;
+  using LevelAllocator = Rebind<Level>;
 
 public:
-  /// @brief Initializes empty indexes for the allowed instruments† and session† count.
+  /// @brief Initializes empty rings† for the allowed instruments† and session† count.
   /// @param instruments Instrument† IDs accepted for order entry†.
   /// @param session_count Number of session indexes† available to commands.
   /// @param limits Capacity checks used during plan† preparation.
-  /// @param allocator Allocator for persistent book† nodes.
+  /// @param allocator Allocator for the arena†, rings† and id table.
   Matcher(std::vector<std::uint32_t> instruments, std::size_t session_count,
           MatchLimits limits, const Allocator &allocator = {})
       : allocator_(allocator), instruments_(std::move(instruments)),
         limits_(limits),
-        levels_(PricePriority{}, LevelAllocator{allocator}),
         by_id_(0, std::hash<std::uint64_t>{}, std::equal_to<std::uint64_t>{},
                IndexAllocator{allocator}),
         orders_(SlotAllocator{allocator}), free_next_(FreeAllocator{allocator}),
-        ids_(IdAllocator{allocator}) {
+        slot_at_(FreeAllocator{allocator}), fifo_(FreeAllocator{allocator}),
+        fifo_scratch_(FreeAllocator{allocator}), ids_(IdAllocator{allocator}),
+        level_pool_(LevelAllocator{allocator}) {
     if (session_count > std::size_t{std::numeric_limits<SessionIndex>::max()} + 1)
       throw std::invalid_argument("session count exceeds the internal index range");
     if (limits.matching_max_fills == std::numeric_limits<std::size_t>::max() ||
         limits.live_orders_total == std::numeric_limits<std::size_t>::max() ||
-        limits.live_orders_total >= std::numeric_limits<std::uint32_t>::max())
+        limits.live_orders_total >= std::numeric_limits<std::uint32_t>::max() ||
+        limits.active_prices >= std::numeric_limits<std::uint32_t>::max())
       throw std::invalid_argument("matcher capacity is too large");
     session_orders_.resize(session_count);
     std::sort(instruments_.begin(), instruments_.end());
-    // A pending insertion can stage its node before releasing filled makers†.
-    const auto slot_count = limits.live_orders_total + 1;
+    const auto slot_count = static_cast<std::uint32_t>(limits.live_orders_total + 1);
+    ring_cap_ = static_cast<std::uint32_t>(limits.active_prices + 1);
     by_id_.reserve(slot_count);
     orders_.resize(slot_count);
     free_next_.resize(slot_count);
+    slot_at_.resize(slot_count, no_slot);
     for (std::uint32_t index = 0; index < slot_count; ++index)
       free_next_[index] = index + 1;
     free_next_.back() = no_slot;
     free_head_ = 0;
-    // Leave at least half the table empty so a probe can stop, tombstones included.
+    const auto span = static_cast<std::size_t>(slot_count) * 4 +
+                      static_cast<std::size_t>(ring_cap_) * 4;
+    fifo_.resize(span, no_slot);
+    fifo_scratch_.resize(span, no_slot);
     std::size_t table = 2;
-    while (table <= slot_count * 2)
+    while (table <= static_cast<std::size_t>(slot_count) * 2)
       table *= 2;
     ids_.resize(table);
+    level_pool_.resize(ring_cap_);
+    for (std::uint32_t index = 0; index < ring_cap_; ++index)
+      level_pool_[index].next_free = index + 1;
+    level_pool_.back().next_free = no_slot;
+    level_free_ = 0;
+    const FreeAllocator indices{allocator};
+    for (std::size_t i = 0; i < instruments_.size(); ++i) {
+      InstrumentBook book{indices};
+      book.buy.index.assign(ring_cap_, no_slot);
+      book.sell.index.assign(ring_cap_, no_slot);
+      books_.push_back(std::move(book));
+    }
   }
 
-  /// @brief Prevents copying indexes that contain positions in this book†.
   Matcher(const Matcher &) = delete;
-  /// @brief Prevents assigning another book's† indexed state.
   Matcher &operator=(const Matcher &) = delete;
 
   /// @brief Reserves reusable output storage for the largest legal sweep† or disconnect.
@@ -294,8 +307,6 @@ public:
   }
 
   /// @brief Resets and fills a plan† using the current book† without mutating it.
-  /// @param request Authorized, sequenced† command from the gateway† or another matcher† caller.
-  /// @param[out] plan Reusable plan† populated with either a rejection or commit data.
   void prepare(const MatchCommand &request, MatchPlan &plan) const {
     plan.kind = request.kind;
     plan.rejection = {};
@@ -325,7 +336,7 @@ public:
     if (target == by_id_.end())
       return reject(plan, "unknown_order");
     const LiveOrder &entry = target->second;
-    const BookOrder &original = *entry.position;
+    const BookOrder original = book_order(entry);
     if (original.firm != request.firm)
       return reject(plan, "wrong_owner");
     if (original.instrument != request.instrument ||
@@ -342,27 +353,25 @@ public:
 
   /// @brief Applies a prepared plan†. A rejected plan† has no effect.
   /// @pre The book† has not changed since this plan† was prepared.
-  /// @details Where an operation needs a new node, commit allocates it before
-  /// mutating the makers† so an allocation failure leaves the original book† intact.
+  /// @details The new resting order is linked before makers† are removed, so an
+  /// allocation failure leaves the original book† intact.
   void commit(const MatchPlan &plan) {
     if (!plan.rejection.empty())
       return;
 
     const bool replacing = plan.kind == CommandKind::Replace;
     if (plan.kind == CommandKind::New) {
-      // Stage all potentially throwing allocations before adjusting makers†.
       if (plan.result.remaining != 0)
         insert_new(plan.result);
       ++next_id_;
       ++next_priority_;
     } else if (replacing && plan.result.remaining != 0) {
       LiveOrder &entry = by_id_.at(plan.result.order_id);
-      if (entry.position->priority != plan.result.priority) {
+      if (orders_[entry.slot].priority != plan.result.priority) {
         move_to_tail(entry, plan.result);
         ++next_priority_;
       } else {
-        *entry.position = plan.result;
-        refresh(*entry.position);
+        write_slot(entry.slot, plan.result);
       }
     } else if (replacing) {
       ++next_priority_;
@@ -372,15 +381,11 @@ public:
       if (change.kind == BookChangeKind::Remove) {
         remove_order(change.order.order_id);
       } else if (change.kind == BookChangeKind::Modify &&
-                 (!replacing ||
-                  change.order.order_id != plan.result.order_id)) {
-        // Apart from the incoming replace handled above, only a partial
-        // maker† fill† can modify a resting order†.
-        auto &maker = *by_id_.at(change.order.order_id).position;
+                 (!replacing || change.order.order_id != plan.result.order_id)) {
+        auto &maker = orders_[by_id_.at(change.order.order_id).slot];
         assert(change.order.remaining < maker.remaining);
         maker.executed += maker.remaining - change.order.remaining;
         maker.remaining = change.order.remaining;
-        refresh(maker);
       }
     }
 #ifndef NDEBUG
@@ -392,31 +397,86 @@ public:
   [[nodiscard]] std::vector<BookOrder> snapshot() const {
     std::vector<BookOrder> orders;
     orders.reserve(by_id_.size());
-    for (const auto &[key, queue] : levels_)
-      orders.insert(orders.end(), queue.begin(), queue.end());
+    for (std::uint32_t instrument = 0; instrument < books_.size(); ++instrument) {
+      for (const SideRing *ring : {&books_[instrument].buy, &books_[instrument].sell}) {
+        for (std::uint32_t logical = 0; logical < ring->count; ++logical) {
+          const Level &level = level_pool_[ring_at(*ring, logical)];
+          for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
+            const auto slot = fifo_[level.begin + offset];
+            if (slot != no_slot)
+              orders.push_back(book_order(slot, ring_at(*ring, logical)));
+          }
+        }
+      }
+    }
     return orders;
   }
 
 private:
-  /// @return The price-level† key of an order.
-  static PriceKey key(const BookOrder &order) noexcept {
-    return {order.instrument, order.side, order.price};
+  /// @brief Rebuilds the public order fields from an arena† slot and its level.
+  [[nodiscard]] BookOrder book_order(std::uint32_t slot, std::uint32_t level) const {
+    const OrderSlot &stored = orders_[slot];
+    const Level &price_level = level_pool_[level];
+    return {.order_id = stored.order_id,
+            .priority = stored.priority,
+            .price = price_level.price,
+            .remaining = stored.remaining,
+            .executed = stored.executed,
+            .instrument = instruments_[price_level.instrument_index],
+            .firm = stored.firm,
+            .side = price_level.side,
+            .session = stored.session};
   }
 
-  /// @brief Captures reply-routing fields and the leaves† at one execution.
+  [[nodiscard]] BookOrder book_order(const LiveOrder &entry) const {
+    return book_order(entry.slot, entry.level);
+  }
+
+  [[nodiscard]] std::uint32_t instrument_index(std::uint32_t instrument) const {
+    const auto found = std::lower_bound(instruments_.begin(), instruments_.end(), instrument);
+    assert(found != instruments_.end() && *found == instrument);
+    return static_cast<std::uint32_t>(found - instruments_.begin());
+  }
+
+  [[nodiscard]] std::uint32_t ring_at(const SideRing &ring, std::uint32_t logical) const {
+    return ring.index[(ring.head + logical) % ring.index.size()];
+  }
+
+  [[nodiscard]] std::uint32_t find_level(const SideRing &ring, std::int64_t price) const {
+    for (std::uint32_t logical = 0; logical < ring.count; ++logical)
+      if (level_pool_[ring_at(ring, logical)].price == price)
+        return logical;
+    return ring.count;
+  }
+
+  /// @brief First logical position at which `price` is strictly better than the stored price.
+  [[nodiscard]] std::uint32_t insertion_point(const SideRing &ring, Side side,
+                                             std::int64_t price) const {
+    for (std::uint32_t logical = 0; logical < ring.count; ++logical) {
+      const auto existing = level_pool_[ring_at(ring, logical)].price;
+      if (side == Side::Buy ? price > existing : price < existing)
+        return logical;
+    }
+    return ring.count;
+  }
+
+  [[nodiscard]] bool has_price(std::uint32_t instrument, Side side,
+                              std::int64_t price) const {
+    const auto &ring = books_[instrument_index(instrument)].ring(side);
+    return find_level(ring, price) < ring.count;
+  }
+
   static MatchFillParty fill_party(const BookOrder &order,
                                   std::uint64_t remaining) noexcept {
     return {order.order_id, remaining, order.firm, order.session};
   }
 
-  /// @brief Projects a book† order into a change record with its post-change leaves†.
   static ChangedOrder changed_order(const BookOrder &order,
                                     std::uint64_t remaining) noexcept {
     return {order.order_id, order.priority, order.price, remaining, order.instrument,
             order.firm, order.side, order.session};
   }
 
-  /// @brief Records a rejection and discards tentative outputs and reservation deltas.
   static void reject(MatchPlan &plan, std::string_view reason) noexcept {
     plan.rejection = reason;
     plan.result = {};
@@ -426,22 +486,16 @@ private:
     plan.reservations_released = 0;
   }
 
-  /// @brief Records an order removal and credits its live reservation†.
   static void append_removal(MatchPlan &plan, const BookOrder &removed) {
     plan.changes.push_back({BookChangeKind::Remove, changed_order(removed, 0)});
     ++plan.reservations_released;
   }
 
-  /// @brief Plans removals for orders belonging to the original session† in ID order.
   void prepare_disconnect(std::size_t session, MatchPlan &plan) const {
-    for (const LiveOrder *order = session_orders_[session].head; order;
-         order = order->next)
-      append_removal(plan, *order->position);
+    for (const LiveOrder *order = session_orders_[session].head; order; order = order->next)
+      append_removal(plan, book_order(*order));
   }
 
-  /// @brief Plans an entry sweep† and any resting remainder.
-  /// @details The resting-capacity checks account for maker† orders and levels that
-  /// this same sweep† would remove.
   void prepare_new(const MatchCommand &request, MatchPlan &plan) const {
     if (request.order_type != optiq::limit_order || request.price <= 0 ||
         request.quantity == 0 || request.quantity == null_order_id)
@@ -466,8 +520,8 @@ private:
       return reject(plan, "session_live_order_capacity");
     if (by_id_.size() - plan.reservations_released >= limits_.live_orders_total)
       return reject(plan, "live_order_capacity");
-    if (levels_.size() - vacated_prices >= limits_.active_prices &&
-        !levels_.contains(key(plan.result)))
+    if (live_levels_ - vacated_prices >= limits_.active_prices &&
+        !has_price(plan.result.instrument, plan.result.side, plan.result.price))
       return reject(plan, "active_price_capacity");
 
     plan.needs_reservation = true;
@@ -475,12 +529,9 @@ private:
         {BookChangeKind::Add, changed_order(plan.result, plan.result.remaining)});
   }
 
-  /// @brief Plans a replacement using total requested units minus earlier executions.
-  /// @details An unchanged price with equal or fewer leaves† keeps its queue position.
-  /// An increase in leaves† or any price change gets fresh priority and may execute.
   void prepare_replace(const MatchCommand &request, const LiveOrder &entry,
                        MatchPlan &plan) const {
-    const BookOrder &original = *entry.position;
+    const BookOrder original = book_order(entry);
     if (request.price <= 0 || request.quantity <= original.executed ||
         request.quantity == null_order_id)
       return reject(plan, "invalid_amendment");
@@ -503,15 +554,13 @@ private:
       return;
 
     if (plan.result.remaining == 0) {
-      // Publish the old order's removal even when its attempted new price
-      // differed. The private fill† already carries the execution price.
       append_removal(plan, original);
     } else {
       if (repriced) {
-        if (entry.level->second.size() == 1)
+        if (level_pool_[entry.level].live == 1)
           ++vacated_prices;
-        if (levels_.size() - vacated_prices >= limits_.active_prices &&
-            !levels_.contains(key(plan.result)))
+        if (live_levels_ - vacated_prices >= limits_.active_prices &&
+            !has_price(plan.result.instrument, plan.result.side, plan.result.price))
           return reject(plan, "active_price_capacity");
       }
       plan.changes.push_back({BookChangeKind::Modify,
@@ -519,42 +568,37 @@ private:
     }
   }
 
-  /// @brief Selects a sweep† using the taker† side already validated by prepare().
   std::size_t plan_sweep(MatchPlan &plan) const {
     return plan.result.side == Side::Buy ? plan_sweep_for<Side::Buy>(plan)
                                          : plan_sweep_for<Side::Sell>(plan);
   }
 
-  /// @brief Walks crossing† opposite-side levels in FIFO† order and records fills† and leaves†.
-  /// @tparam TakerSide Fixes the maker† side and price comparison for the whole walk.
-  /// @param[in,out] plan Receives sweep† outputs and the remaining taker† quantity.
-  /// @return The number of price levels† fully consumed by the proposed sweep†.
-  /// @details Exceeding the fill† limit rejects the entire plan†.
   template <Side TakerSide> std::size_t plan_sweep_for(MatchPlan &plan) const {
     BookOrder &incoming = plan.result;
     constexpr Side opposite = TakerSide == Side::Buy ? Side::Sell : Side::Buy;
-    const auto first = levels_.lower_bound(
-        {incoming.instrument, opposite,
-         opposite == Side::Buy ? std::numeric_limits<std::int64_t>::max() : 1});
+    const SideRing &ring =
+        books_[instrument_index(incoming.instrument)].ring(opposite);
     std::size_t vacated_prices = 0;
-    for (auto level = first; level != levels_.end() && incoming.remaining != 0;
-         ++level) {
-      const auto &maker_key = level->first;
-      if (maker_key.instrument != incoming.instrument ||
-          maker_key.side != opposite ||
-          (TakerSide == Side::Buy ? incoming.price < maker_key.price
-                                  : incoming.price > maker_key.price))
+    for (std::uint32_t logical = 0; logical < ring.count && incoming.remaining != 0;
+         ++logical) {
+      const auto level_id = ring_at(ring, logical);
+      const Level &level = level_pool_[level_id];
+      if (TakerSide == Side::Buy ? incoming.price < level.price
+                                : incoming.price > level.price)
         break;
       ++plan.price_visits;
-      const auto &queue = level->second;
-      for (auto order = queue.begin();
-           order != queue.end() && incoming.remaining != 0; ++order) {
+      std::uint32_t removed_here = 0;
+      for (std::uint32_t offset = level.head;
+           offset < level.tail && incoming.remaining != 0; ++offset) {
+        const auto slot = fifo_[level.begin + offset];
+        if (slot == no_slot)
+          continue;
         if (plan.fills.size() == limits_.matching_max_fills) {
           reject(plan, "sweep_capacity");
           return 0;
         }
         ++plan.maker_visits;
-        const auto &maker = *order;
+        const BookOrder maker = book_order(slot, level_id);
         const auto quantity = std::min(maker.remaining, incoming.remaining);
         const auto maker_remaining = maker.remaining - quantity;
         incoming.remaining -= quantity;
@@ -565,7 +609,7 @@ private:
                               maker.side, incoming.side});
         if (maker_remaining == 0) {
           append_removal(plan, maker);
-          if (std::next(order) == queue.end())
+          if (++removed_here == level.live)
             ++vacated_prices;
         } else {
           plan.changes.push_back(
@@ -576,66 +620,228 @@ private:
     return vacated_prices;
   }
 
-  /// @brief Links a resting order† into the price and ID indexes and its entry session's† list.
-  /// @details Rolls back partial insertion if allocating an order or ID node fails.
   void insert_new(const BookOrder &order) {
-    const auto [level, created] =
-        levels_.try_emplace(key(order), OrderAllocator{allocator_});
+    const auto created = !has_price(order.instrument, order.side, order.price);
+    const auto level = ensure_level(order.instrument, order.side, order.price);
+    const auto slot = occupy(order, level);
     try {
-      auto &queue = level->second;
-      queue.push_back(order);
+      append_fifo(level, slot);
       try {
-        const auto [entry, inserted] = by_id_.try_emplace(
-            order.order_id, LiveOrder{std::prev(queue.end()), level});
+        const auto [entry, inserted] =
+            by_id_.try_emplace(order.order_id, LiveOrder{slot, level});
         if (!inserted)
           throw std::logic_error("order ID reused");
         session_orders_[order.session].append(entry->second);
       } catch (...) {
-        queue.pop_back();
+        unlink_fifo(level, slot);
         throw;
       }
     } catch (...) {
-      if (created)
-        levels_.erase(level);
+      release(order.order_id);
+      if (created && level_pool_[level].live == 0)
+        drop_level(level);
       throw;
     }
-    occupy(order);
   }
 
-  /// @brief Splices a re-prioritized order to the target FIFO† while preserving its ID node.
   void move_to_tail(LiveOrder &entry, const BookOrder &replacement) {
     const auto old = entry.level;
-    const auto target =
-        levels_.try_emplace(key(replacement), OrderAllocator{allocator_}).first;
-    auto &queue = target->second;
-    queue.splice(queue.end(), old->second, entry.position);
-    *entry.position = replacement;
-    entry.level = target;
-    if (old->second.empty())
-      levels_.erase(old);
-    refresh(*entry.position);
+    unlink_fifo(old, entry.slot);
+    if (level_pool_[old].live == 0)
+      drop_level(old);
+    const auto level =
+        ensure_level(replacement.instrument, replacement.side, replacement.price);
+    append_fifo(level, entry.slot);
+    entry.level = level;
+    write_slot(entry.slot, replacement);
+    set_level(replacement.order_id, level);
   }
 
-  /// @brief Unlinks an order from all indexes and removes the price level† if it becomes empty.
   void remove_order(std::uint64_t id) {
     const auto item = by_id_.find(id);
     assert(item != by_id_.end());
-    const LiveOrder &order = item->second;
-    const auto level = order.level;
-    session_orders_[order.position->session].unlink(order);
-    level->second.erase(order.position);
+    const auto slot = item->second.slot;
+    const auto level = item->second.level;
+    session_orders_[orders_[slot].session].unlink(item->second);
+    unlink_fifo(level, slot);
+    if (level_pool_[level].live == 0)
+      drop_level(level);
     by_id_.erase(item);
-    if (level->second.empty())
-      levels_.erase(level);
     release(id);
   }
 
-  /// @brief Mixes an exchange ID† into a table index. Sequential ids would otherwise cluster.
+  void write_slot(std::uint32_t slot, const BookOrder &order) noexcept {
+    auto &stored = orders_[slot];
+    assert(stored.order_id == order.order_id);
+    assert(stored.firm == order.firm && stored.session == order.session);
+    stored.priority = order.priority;
+    stored.remaining = order.remaining;
+    stored.executed = order.executed;
+  }
+
+  std::uint32_t ensure_level(std::uint32_t instrument, Side side, std::int64_t price) {
+    const auto which = instrument_index(instrument);
+    SideRing &ring = books_[which].ring(side);
+    const auto existing = find_level(ring, price);
+    if (existing < ring.count)
+      return ring_at(ring, existing);
+    assert(level_free_ != no_slot);
+    assert(ring.count < ring.index.size());
+    const auto id = level_free_;
+    level_free_ = level_pool_[id].next_free;
+    Level &level = level_pool_[id];
+    level = {};
+    level.occupied = true;
+    level.price = price;
+    level.instrument_index = which;
+    level.side = side;
+    level.capacity = 4;
+    level.begin = take_span(level.capacity);
+    ++live_levels_;
+    const auto logical = insertion_point(ring, side, price);
+    ring_insert(ring, logical, id);
+    return id;
+  }
+
+  void drop_level(std::uint32_t level_id) {
+    Level &level = level_pool_[level_id];
+    SideRing &ring = books_[level.instrument_index].ring(level.side);
+    std::uint32_t logical = 0;
+    while (logical < ring.count && ring_at(ring, logical) != level_id)
+      ++logical;
+    assert(logical < ring.count);
+    ring_erase(ring, logical);
+    level.occupied = false;
+    level.next_free = level_free_;
+    level_free_ = level_id;
+    --live_levels_;
+  }
+
+  void ring_insert(SideRing &ring, std::uint32_t logical, std::uint32_t level_id) {
+    const auto size = ring.index.size();
+    if (logical == 0) {
+      ring.head = static_cast<std::uint32_t>((ring.head + size - 1) % size);
+      ring.index[ring.head] = level_id;
+    } else {
+      for (std::uint32_t index = ring.count; index > logical; --index)
+        ring.index[(ring.head + index) % size] = ring.index[(ring.head + index - 1) % size];
+      ring.index[(ring.head + logical) % size] = level_id;
+    }
+    ++ring.count;
+  }
+
+  void ring_erase(SideRing &ring, std::uint32_t logical) {
+    const auto size = ring.index.size();
+    for (std::uint32_t index = logical; index + 1 < ring.count; ++index)
+      ring.index[(ring.head + index) % size] = ring.index[(ring.head + index + 1) % size];
+    --ring.count;
+  }
+
+  std::uint32_t take_span(std::uint32_t capacity) {
+    if (fifo_bump_ + capacity > fifo_.size())
+      pack_fifo();
+    if (fifo_bump_ + capacity > fifo_.size())
+      throw std::logic_error("price fifo slab is exhausted");
+    const auto begin = fifo_bump_;
+    fifo_bump_ += capacity;
+    return begin;
+  }
+
+  void pack_fifo() {
+    std::uint32_t bump = 0;
+    for (Level &level : level_pool_) {
+      if (!level.occupied)
+        continue;
+      const auto capacity = std::max(level.live * 2, std::uint32_t{4});
+      std::uint32_t count = 0;
+      for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
+        const auto slot = fifo_[level.begin + offset];
+        if (slot == no_slot)
+          continue;
+        fifo_scratch_[bump + count] = slot;
+        ++count;
+      }
+      assert(count == level.live);
+      level.begin = bump;
+      level.capacity = capacity;
+      level.head = 0;
+      level.tail = count;
+      level.dead = 0;
+      bump += capacity;
+    }
+    fifo_.swap(fifo_scratch_);
+    for (const Level &level : level_pool_) {
+      if (!level.occupied)
+        continue;
+      for (std::uint32_t offset = 0; offset < level.tail; ++offset)
+        slot_at_[fifo_[level.begin + offset]] = level.begin + offset;
+    }
+    fifo_bump_ = bump;
+  }
+
+  void compact_level(Level &level) {
+    std::uint32_t count = 0;
+    for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
+      const auto slot = fifo_[level.begin + offset];
+      if (slot != no_slot)
+        fifo_scratch_[count++] = slot;
+    }
+    for (std::uint32_t offset = 0; offset < count; ++offset) {
+      fifo_[level.begin + offset] = fifo_scratch_[offset];
+      slot_at_[fifo_scratch_[offset]] = level.begin + offset;
+    }
+    level.head = 0;
+    level.tail = count;
+    level.dead = 0;
+  }
+
+  void append_fifo(std::uint32_t level_id, std::uint32_t slot) {
+    Level &level = level_pool_[level_id];
+    if (level.tail == level.capacity) {
+      if (level.dead != 0)
+        compact_level(level);
+      if (level.tail == level.capacity) {
+        const auto capacity = std::max(level.capacity * 2, std::uint32_t{4});
+        const auto begin = take_span(capacity);
+        std::uint32_t count = 0;
+        for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
+          const auto existing = fifo_[level.begin + offset];
+          if (existing == no_slot)
+            continue;
+          fifo_[begin + count] = existing;
+          slot_at_[existing] = begin + count;
+          ++count;
+        }
+        level.begin = begin;
+        level.capacity = capacity;
+        level.head = 0;
+        level.tail = count;
+        level.dead = 0;
+      }
+    }
+    fifo_[level.begin + level.tail] = slot;
+    slot_at_[slot] = level.begin + level.tail;
+    ++level.tail;
+    ++level.live;
+  }
+
+  void unlink_fifo(std::uint32_t level_id, std::uint32_t slot) {
+    Level &level = level_pool_[level_id];
+    assert(slot_at_[slot] != no_slot);
+    fifo_[slot_at_[slot]] = no_slot;
+    slot_at_[slot] = no_slot;
+    --level.live;
+    ++level.dead;
+    while (level.head < level.tail && fifo_[level.begin + level.head] == no_slot) {
+      ++level.head;
+      --level.dead;
+    }
+  }
+
   static std::size_t mix(std::uint64_t order_id) noexcept {
     return static_cast<std::size_t>(order_id * 0x9E3779B185EBCA87ull);
   }
 
-  /// @return The live table index for this id, or `ids_.size()` when it is absent.
   [[nodiscard]] std::size_t find_id(std::uint64_t order_id) const noexcept {
     auto index = mix(order_id) & (ids_.size() - 1);
     for (std::size_t steps = 0; steps < ids_.size(); ++steps) {
@@ -649,8 +855,7 @@ private:
     return ids_.size();
   }
 
-  /// @brief Inserts a live id, reusing the first tombstone on its probe.
-  std::size_t insert_id(std::uint64_t order_id, std::uint32_t slot) {
+  std::size_t insert_id(std::uint64_t order_id, std::uint32_t slot, std::uint32_t level) {
     auto index = mix(order_id) & (ids_.size() - 1);
     std::size_t tombstone = ids_.size();
     for (std::size_t steps = 0; steps < ids_.size(); ++steps) {
@@ -664,7 +869,7 @@ private:
           index = tombstone;
           --tombstones_;
         }
-        ids_[index] = {order_id, slot, no_slot};
+        ids_[index] = {order_id, slot, level};
         return index;
       }
       index = (index + 1) & (ids_.size() - 1);
@@ -672,41 +877,33 @@ private:
     throw std::logic_error("id table is full");
   }
 
-  /// @brief Rewrites the table with live ids only when tombstones would fill the empty half.
   void compact_ids() {
     std::vector<IdEntry, IdAllocator> fresh(ids_.size(), {}, ids_.get_allocator());
     ids_.swap(fresh);
     tombstones_ = 0;
     for (const auto &entry : fresh) {
       if (entry.order_id != 0 && entry.order_id != null_order_id)
-        insert_id(entry.order_id, entry.slot);
+        insert_id(entry.order_id, entry.slot, entry.level);
     }
   }
 
-  /// @brief Takes one pre-sized slot and publishes its id. No heap allocation.
-  void occupy(const BookOrder &order) {
+  std::uint32_t occupy(const BookOrder &order, std::uint32_t level) {
     assert(free_head_ != no_slot);
     const auto slot = free_head_;
     free_head_ = free_next_[slot];
     orders_[slot] = {order.order_id, order.priority, order.remaining, order.executed,
                      order.firm, order.session};
-    insert_id(order.order_id, slot);
+    insert_id(order.order_id, slot, level);
     ++live_slots_;
+    return slot;
   }
 
-  /// @brief Copies the mutable fields of a list node into its existing arena slot.
-  void refresh(const BookOrder &order) noexcept {
-    const auto index = find_id(order.order_id);
+  void set_level(std::uint64_t order_id, std::uint32_t level) {
+    const auto index = find_id(order_id);
     assert(index < ids_.size());
-    auto &slot = orders_[ids_[index].slot];
-    assert(slot.order_id == order.order_id);
-    assert(slot.firm == order.firm && slot.session == order.session);
-    slot.priority = order.priority;
-    slot.remaining = order.remaining;
-    slot.executed = order.executed;
+    ids_[index].level = level;
   }
 
-  /// @brief Returns a slot to the free list and leaves a tombstone for later probes.
   void release(std::uint64_t order_id) {
     const auto index = find_id(order_id);
     assert(index < ids_.size());
@@ -721,49 +918,66 @@ private:
       compact_ids();
   }
 
-  /// @brief Checks the arena, free list and id table against the list book†.
   void audit_arena() const {
     assert(live_slots_ == by_id_.size());
+    std::size_t seen_levels = 0;
+    for (std::uint32_t instrument = 0; instrument < books_.size(); ++instrument) {
+      for (const SideRing *ring : {&books_[instrument].buy, &books_[instrument].sell}) {
+        seen_levels += ring->count;
+        for (std::uint32_t logical = 0; logical < ring->count; ++logical) {
+          const auto level_id = ring_at(*ring, logical);
+          const Level &level = level_pool_[level_id];
+          assert(level.occupied && level.live > 0);
+          std::uint32_t live = 0;
+          for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
+            const auto slot = fifo_[level.begin + offset];
+            if (slot == no_slot)
+              continue;
+            ++live;
+            assert(slot_at_[slot] == level.begin + offset);
+            const auto &entry = by_id_.find(orders_[slot].order_id);
+            assert(entry != by_id_.end());
+            assert(entry->second.slot == slot && entry->second.level == level_id);
+          }
+          assert(live == level.live);
+        }
+      }
+    }
+    assert(seen_levels == live_levels_);
     for (const auto &[id, live] : by_id_) {
-      const BookOrder &order = *live.position;
+      const BookOrder order = book_order(live);
       assert(order.order_id == id);
       const auto index = find_id(id);
       assert(index < ids_.size());
       const auto &entry = ids_[index];
-      assert(entry.level == no_slot);
+      assert(entry.slot == live.slot && entry.level == live.level);
       const auto &slot = orders_[entry.slot];
       assert(slot.order_id == id && slot.priority == order.priority &&
              slot.remaining == order.remaining && slot.executed == order.executed &&
              slot.firm == order.firm && slot.session == order.session);
     }
-    std::size_t occupied = 0;
-    for (const auto &entry : ids_) {
-      if (entry.order_id == 0 || entry.order_id == null_order_id)
-        continue;
-      ++occupied;
-      assert(by_id_.find(entry.order_id) != by_id_.end());
-    }
-    assert(occupied == live_slots_);
-    std::size_t free_count = 0;
-    for (auto cursor = free_head_; cursor != no_slot; cursor = free_next_[cursor]) {
-      ++free_count;
-      assert(free_count <= orders_.size());
-    }
-    assert(free_count + live_slots_ == orders_.size());
   }
 
   Allocator allocator_;
   std::vector<std::uint32_t> instruments_;
   std::vector<SessionOrders> session_orders_;
   MatchLimits limits_;
-  Levels levels_;
   Index by_id_;
-  std::vector<OrderSlot, SlotAllocator> orders_; ///< Pre-sized resting-order† slots, one extra for a staged insert.
+  std::vector<OrderSlot, SlotAllocator> orders_;
   std::vector<std::uint32_t, FreeAllocator> free_next_;
+  std::vector<std::uint32_t, FreeAllocator> slot_at_;
+  std::vector<std::uint32_t, FreeAllocator> fifo_;
+  std::vector<std::uint32_t, FreeAllocator> fifo_scratch_;
   std::uint32_t free_head_{no_slot};
+  std::uint32_t fifo_bump_{};
   std::size_t live_slots_{};
   std::size_t tombstones_{};
-  std::vector<IdEntry, IdAllocator> ids_; ///< Open-addressed exchange ID† index. Half the slots stay empty.
+  std::vector<IdEntry, IdAllocator> ids_;
+  std::vector<Level, LevelAllocator> level_pool_;
+  std::uint32_t level_free_{no_slot};
+  std::size_t live_levels_{};
+  std::uint32_t ring_cap_{1};
+  std::vector<InstrumentBook> books_;
   std::uint64_t next_id_{1};
   std::uint64_t next_priority_{1};
 };

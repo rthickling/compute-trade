@@ -21,8 +21,9 @@ The matcher's pre-sized array of resting-order slots. It holds `live_orders_tota
 slots, allocated when the matcher starts. Each slot stores the [exchange order ID](#exchange-order-id),
 [priority](#price-time-priority), remaining and executed quantity, [firm](#firm), and entry [session](#session).
 The extra slot is for an order that rests in the same commit that removes other orders.
-The [sweep](#sweep) still walks the price lists; commit copies each live order into its slot.
-[`OrderSlot`](../include/compute_trade/matcher.hpp#L220) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+Each price on a [ring](#ring) holds a contiguous run of these slot indices. The [sweep](#sweep)
+reads that run from the best price. Commit copies each live order into its slot.
+[`OrderSlot`](../include/compute_trade/matcher.hpp#L142) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## Ask
 
@@ -415,6 +416,16 @@ reports how far it has processed this stream when it reconnects.
 The actor that assigns [market sequences](#market-sequence) and encodes book changes into [Level 3](#level-3) updates on
 its own CPU. BlueZone sends the encoded frames to the subscriber.
 [`Workers::Impl::Publisher`](../src/workers.cpp#L175) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
+
+## Ring
+
+The best-price-first sequence of [price levels](#price-level) on one side of one
+[instrument](#instrument). Each instrument has a [bid](#bid) ring and an [ask](#ask) ring. The head is the
+best price: the highest bid, or the lowest ask. A new best price is written at the head.
+A price between two others shifts level headers only. The [sweep](#sweep) reads from the
+head and stops at the first price that does not cross. Each level holds a contiguous run
+of [arena](#arena) slot indices in [price-time priority](#price-time-priority) order.
+[`SideRing`](../include/compute_trade/matcher.hpp#L175) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## RedZone
 

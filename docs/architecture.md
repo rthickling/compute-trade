@@ -20,14 +20,19 @@ links occupies 64 bytes. The node requires only 8-byte alignment. Whether it
 fits within one cache line depends on the address returned by the allocator.
 Check actual node addresses when benchmarking the book.
 
+Each instrument has a buy [ring] and a sell [ring]. The best price is the head
+of the ring. A new best price is inserted there. A price between two others
+shifts level headers only. Each price owns a contiguous run of arena slot
+indices in FIFO order, so the sweep reads that run from the head.
+
 Commit also mirrors each resting order into a pre-sized [arena] of
 `live_orders_total + 1` slots and an open-addressed table from exchange Order ID
 to a slot. A removed id leaves a tombstone so a later probe can continue. The
 table is rebuilt when live entries and tombstones would fill more than half of
 it. A slot stores the id, priority, remaining and executed quantity, firm, and
-entry session. Price and side stay on the list node. The sweep still walks the
-lists. The extra slot holds an order that rests in the same commit that removes
-other orders.
+entry session. Price and side live on the level. The extra slot holds an order
+that rests in the same commit that removes other orders. One extra level header
+is reserved for that same staged price.
 
 Each `MatchFillParty` uses 19 bytes of fields and 5 bytes of trailing padding.
 Moving each one-byte `Side` into its party leaves the party at 24 bytes and
@@ -350,6 +355,7 @@ output shortage halts the run. See the
 [paced workload guide](workloads.md) for sizing evidence.
 
 [arena]: glossary.md#arena
+[ring]: glossary.md#ring
 [gateway]: glossary.md#gateway
 [matcher]: glossary.md#matcher
 [actors]: glossary.md#actor

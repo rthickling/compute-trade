@@ -334,8 +334,8 @@ void arena_tracks_resting_orders_through_book_changes() {
 
 /// @brief Injects allocation failure and checks that staged insertion has no effect on the book†.
 void failed_staging_leaves_makers_and_index_intact() {
-  // Opening a new level needs a level node, a resting order† node, and an
-  // index node. Trigger failure at each allocation before the match commits.
+  // The level rings and arena† are pre-sized. Linking the new resting order
+  // still allocates its session-index node. Failure leaves the maker† in place.
   AllocationBudget budget;
   Matcher<TestAllocator<std::byte>> book({1}, 2, {},
                                          TestAllocator<std::byte>{budget});
@@ -346,7 +346,7 @@ void failed_staging_leaves_makers_and_index_intact() {
   CHECK(plan.reservations_released == 1 && plan.needs_reservation);
 
   auto disconnect = book.make_plan();
-  for (std::size_t allocations = 0; allocations != 3; ++allocations) {
+  for (std::size_t allocations = 0; allocations != 1; ++allocations) {
     budget.remaining = allocations;
     bool failed = false;
     try {
