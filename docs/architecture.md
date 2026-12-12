@@ -13,6 +13,23 @@ holds the path supplied with `--config`. At startup, [load_config()](../src/app_
 reads the exchange settings and limits from that file, while `choose_cores()` resolves
 the requested CPU assignments. A CPU value of `-1` requests automatic selection.
 
+## Matcher memory layout
+
+On x86-64 with GCC 16 and libstdc++, the 48-byte `BookOrder` plus two list
+links occupies 64 bytes. The node requires only 8-byte alignment. Whether it
+fits within one cache line depends on the address returned by the allocator.
+Check actual node addresses when benchmarking the book.
+
+Each `MatchFillParty` uses 19 bytes of fields and 5 bytes of trailing padding.
+Moving each one-byte `Side` into its party leaves the party at 24 bytes and
+`MatchFill` at 72 bytes. One bit identifies the taker side in a standalone fill.
+Within a `MatchPlan`, every fill shares the taker side in `plan.result.side`.
+The maker always takes the opposite side, so the report encoder could derive
+both sides once per sweep. Dropping both side fields alone would still leave
+`MatchFill` at 72 bytes due to trailing padding.
+Benchmark fill storage separately from the live book, including a layout
+that groups both parties' 64-bit fields together to avoid padding per party.
+
 ## [Order entry] and ownership
 
 An [Optiq] [session] is identified by the [Logical Access ID] and [OE Partition ID]
@@ -154,6 +171,11 @@ in each `MatchPlan`. Each entry in `changes` describes the effect on one display
 order (`BookChangeKind`). For example, a new buy for 70 units against two sells of 50
 units each at the same price removes the first sell and reduces the second to 30.
 The buyer receives two fills. The buy never rests, so it generates no Add.
+
+Each `MatchFill` contains two `MatchFillParty` snapshots. After the first execution,
+the first seller has 0 units left and the buyer has 20. After the second, the
+second seller has 30 left and the buyer has 0. [send_fill()](../src/app.cpp) uses
+these snapshots to send each side its own leaves under the same execution ID.
 
 The market client sends Subscribe (template 1) and waits for Ready (2) at
 sequence zero. BookUpdate (3) uses a 64-byte frame, including the same

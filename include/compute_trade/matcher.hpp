@@ -66,7 +66,7 @@ struct BookOrder {
   SessionIndex session{};
 };
 // The final eight bytes hold all four routing fields. This leaves room for
-// the two list links in one 64-byte Simplx† slot on our x86-64 target.
+// two list links in 64 bytes on x86-64. The allocator determines cache-line placement.
 static_assert(sizeof(BookOrder) == 48);
 
 /// @brief Compact order fields shared by market publication and disconnect notice† retention.
@@ -87,12 +87,12 @@ struct BookChange {
   ChangedOrder order;
 };
 
-/// @brief One execution participant, routed back to the session† that owns the order.
+/// @brief Snapshot of one order for its private Fill† report. Each execution captures its own leaves†.
 struct MatchFillParty {
-  std::uint64_t order_id{};
-  std::uint64_t remaining{};
-  FirmID firm{};
-  SessionIndex session{};
+  std::uint64_t order_id{}; ///< Exchange order ID† reported to this party.
+  std::uint64_t remaining{}; ///< Quantity left immediately after this fill†, before any later fills.
+  FirmID firm{}; ///< Identifies the executing firm† in the report.
+  SessionIndex session{}; ///< Entry session† that receives the report.
 };
 
 /// @brief One maker†/taker† execution at the maker's† price. Each side's leaves† are captured at that fill†.
