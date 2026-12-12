@@ -1096,6 +1096,7 @@ private:
     recycle(slot);
   }
 
+#ifndef NDEBUG
   void audit_arena() const {
     std::size_t seen_levels = 0;
     std::size_t seen_orders = 0;
@@ -1188,6 +1189,7 @@ private:
     }
     assert(free_count + live_slots_ == orders_.size());
   }
+#endif
 
   Allocator allocator_;
   std::vector<SessionOrders> session_orders_;

@@ -17,13 +17,13 @@ The [glossary](docs/glossary.md) defines the terms marked with † in source com
 Use Linux, CMake 3.28 or newer, Ninja, a C++26 compiler, Python 3.10 or newer,
 and the json-c development package. On Ubuntu the CMake dependencies include
 `pkg-config` and `libjson-c-dev`. The baseline [Simplx](docs/glossary.md#simplx) revision is
-`a4030196bb010c0e69797c2ad45d6bd3d44d8dde`. It includes the alignment fix and
+`afe6a481344c21dcd5f30cc3057f22e59406f695`. It places cache-line-sized allocator slots on a cache-line boundary, and includes
 the startup fixes for sparse Linux CPU IDs on [RedZone](docs/glossary.md#redzone) boots. Keep a sibling
 checkout or point at one with `-DSIMPLX_SOURCE_DIR=/path/to/simplx`.
 
 ```sh
 git clone https://github.com/rthickling/simplx.git ../simplx
-git -C ../simplx switch --detach a4030196bb010c0e69797c2ad45d6bd3d44d8dde
+git -C ../simplx switch --detach afe6a481344c21dcd5f30cc3057f22e59406f695
 CXX=g++-16 cmake --preset acceptance
 cmake --build --preset acceptance --parallel
 ctest --test-dir build/acceptance --output-on-failure

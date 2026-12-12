@@ -13,7 +13,7 @@ follow it.
 
 A [Simplx](#simplx) object that owns state and handles messages on its assigned thread. For example,
 the [gateway](#gateway) handles incoming orders on the [matcher](#matcher) CPU.
-[`tredzone::Actor`](https://github.com/rthickling/simplx/blob/a4030196bb010c0e69797c2ad45d6bd3d44d8dde/include/trz/engine/actor.h#L91) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
+[`tredzone::Actor`](https://github.com/rthickling/simplx/blob/afe6a481344c21dcd5f30cc3057f22e59406f695/include/trz/engine/actor.h#L91) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
 
 ## Arena
 
@@ -132,7 +132,7 @@ line reports the actual port so clients can connect.
 A typed message sent from one Simplx actor to another. For example, an `InputEvent`
 carries complete [order-entry](#order-entry) frames to the gateway. The receiving actor consumes the
 batch-owned data inside its handler.
-[`Actor::Event`](https://github.com/rthickling/simplx/blob/a4030196bb010c0e69797c2ad45d6bd3d44d8dde/include/trz/engine/actor.h#L1954) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
+[`Actor::Event`](https://github.com/rthickling/simplx/blob/afe6a481344c21dcd5f30cc3057f22e59406f695/include/trz/engine/actor.h#L1954) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
 
 ## Event page
 
@@ -511,7 +511,7 @@ matcher uses it to track an order’s entry session across connections.
 
 The C++ runtime that starts the exchange’s worker threads, runs its actors and transfers
 Events between them.
-[`tredzone::Engine`](https://github.com/rthickling/simplx/blob/a4030196bb010c0e69797c2ad45d6bd3d44d8dde/include/trz/engine/engine.h#L316) · [Build guide](../README.md#build-and-test)
+[`tredzone::Engine`](https://github.com/rthickling/simplx/blob/afe6a481344c21dcd5f30cc3057f22e59406f695/include/trz/engine/engine.h#L316) · [Build guide](../README.md#build-and-test)
 
 ## SMT sibling
 

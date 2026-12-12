@@ -61,7 +61,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: rthickling/simplx
-          ref: a4030196bb010c0e69797c2ad45d6bd3d44d8dde
+          ref: afe6a481344c21dcd5f30cc3057f22e59406f695
           path: simplx
           persist-credentials: false
           submodules: false
