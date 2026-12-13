@@ -19,17 +19,21 @@ The matcher keeps one directory entry for each configured instrument, at most
 32, sorted by id. Each entry holds that id, a buy [ring], and a sell [ring].
 A command finds its entry with one binary search. The best price is the head
 of the ring. A new best price is inserted there. A price between two others
-shifts level headers only. Each price owns a contiguous run of arena slot
-indices in FIFO order, so the sweep reads that run from the head. Cancel and
-replace find an order through the open-addressed id table. A cancel of the head
-advances the head; a cancel elsewhere leaves a tombstone. When dead indices
-outnumber live orders, that command rewrites at most 16 index entries and leaves
-the rest for a later command. Disconnect walks a session index chain in order-id order. Commit reserves the incoming order's slot before it removes
+shifts level headers only. Each price owns a contiguous run of [arena] [slot] indices in [FIFO] order, so
+the [sweep] reads that run from the head. Cancel and replace find an order
+through the open-addressed id table. A cancel of the head advances the head and
+drops leading [holes]. A cancel further along writes `no_slot` into that index
+and leaves the hole in the run. The [cursor] `tomb_at` is the earliest known
+hole, and `compact_from` is the cursor where compaction resumes. Either value
+is `no_slot` while that index is unknown. When holes outnumber live orders,
+that command rewrites at most 16 index entries and leaves the rest for a later
+command. Disconnect walks a session index chain in order-id order. Commit reserves the incoming order's [slot] before it removes
 makers, and returns that slot when the command does not rest.
 
 The [arena] holds `live_orders_total + 1` slots, and an open-addressed table
-maps an exchange Order ID to a slot. A removed id leaves a tombstone so a later
-probe can continue. The table is rebuilt when live entries and tombstones would
+maps an exchange Order ID to a [slot]. A removed id leaves a tombstone so a later
+probe can continue. A [hole] is the empty index left in a price's FIFO run.
+The table is rebuilt when live entries and tombstones would
 fill more than half of it. Its length is a power of two. The first bucket is the
 low bits of `id_hash_multiplier * order id`. That multiplier, `0x9E3779B185EBCA87`,
 is xxHash's 64-bit prime `PRIME64_1`, taken from the fractional part of the golden
@@ -446,3 +450,7 @@ output shortage halts the run. See the
 [Packet observation]: glossary.md#packet-observation
 [price levels]: glossary.md#price-level
 [sweep]: glossary.md#sweep
+[slot]: glossary.md#slot
+[hole]: glossary.md#hole
+[holes]: glossary.md#hole
+[cursor]: glossary.md#cursor

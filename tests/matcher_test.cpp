@@ -606,6 +606,70 @@ void reserved_order_ids_are_rejected_after_a_deletion() {
   CHECK(snapshot.size() == 1 && snapshot[0].order_id == *kept);
 }
 
+/// @brief A head cancel must not hide an older interior hole from a later cancel.
+/// @details Removing the head clears the hole cursor while the interior hole remains.
+/// The later cancel must not place that cursor past the hole: the debug audit rejects
+/// it, and compaction then undercounts the dead entries.
+void head_cancel_keeps_an_interior_hole() {
+  Matcher book({1}, 1, {});
+  auto plan = book.make_plan();
+  const auto cancel = [&](std::uint64_t id) {
+    execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = id});
+  };
+  const auto rest = [&] {
+    return execute(book, plan, make_order(0, Side::Sell, 100, 1));
+  };
+  const auto first = rest();
+  const auto second = rest();
+  const auto third = rest();
+  const auto fourth = rest();
+  const auto fifth = rest();
+  cancel(third);
+  cancel(first);
+  // Fifth stays at the tail, so fourth's hole is not trimmed away.
+  cancel(fourth);
+  const auto left = book.snapshot();
+  CHECK(left.size() == 2);
+  CHECK(left[0].order_id == second && left[1].order_id == fifth);
+
+  const auto posted = rest();
+  cancel(second);
+  const auto order = book.snapshot();
+  CHECK(order.size() == 2);
+  CHECK(order[0].order_id == fifth && order[1].order_id == posted);
+  cancel(fifth);
+  cancel(posted);
+  CHECK(book.snapshot().empty());
+
+  // Enough holes that the later cancel compacts. The earlier hole must still be counted.
+  Matcher crowded({1}, 1, {});
+  plan = crowded.make_plan();
+  const auto cancel_crowded = [&](std::uint64_t id) {
+    execute(crowded, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = id});
+  };
+  const auto rest_crowded = [&] {
+    return execute(crowded, plan, make_order(0, Side::Sell, 100, 1));
+  };
+  const auto lead = rest_crowded();
+  const auto kept = rest_crowded();
+  const auto early_hole = rest_crowded();
+  const auto middle = rest_crowded();
+  const auto later_hole = rest_crowded();
+  const auto tail = rest_crowded();
+  cancel_crowded(early_hole);
+  cancel_crowded(later_hole);
+  cancel_crowded(lead);
+  cancel_crowded(middle);
+  const auto crowded_left = crowded.snapshot();
+  CHECK(crowded_left.size() == 2);
+  CHECK(crowded_left[0].order_id == kept && crowded_left[1].order_id == tail);
+  cancel_crowded(kept);
+  cancel_crowded(tail);
+  CHECK(crowded.snapshot().empty());
+}
+
 } // namespace
 
 /// @brief Executes the matcher† unit cases with failures reported to CTest.
@@ -625,6 +689,7 @@ int main() {
     instrument_directory_separates_books_and_rejects_bad_lists();
     churn_reclaims_a_full_price_without_exhausting_the_slab();
     reserved_order_ids_are_rejected_after_a_deletion();
+    head_cancel_keeps_an_interior_hole();
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "matcher_test: " << error.what() << '\n';

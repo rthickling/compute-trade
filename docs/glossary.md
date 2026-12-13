@@ -17,7 +17,7 @@ the [gateway](#gateway) handles incoming orders on the [matcher](#matcher) CPU.
 
 ## Arena
 
-The matcher's pre-sized array of resting-order slots. It holds `live_orders_total + 1`
+The matcher's pre-sized array of resting-order [slots](#slot). It holds `live_orders_total + 1`
 slots, allocated when the matcher starts. Each slot stores the [exchange order ID](#exchange-order-id),
 [priority](#price-time-priority), remaining and executed quantity, [firm](#firm), and entry [session](#session).
 The extra slot is for an order that rests in the same commit that removes other orders.
@@ -114,6 +114,16 @@ An order crosses when its limit allows a trade with the opposite side. A buy cro
 [ask](#ask) at or below its limit. A sell crosses a [bid](#bid) at or above its limit.
 [`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L578) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
+## Cursor
+
+A remembered index into one price’s [FIFO](#fifo) run. `tomb_at` names the earliest known
+[hole](#hole). `compact_from` names the index where a bounded compaction continues. The
+all-ones value `no_slot` means that index is unknown. The cursor moves back when a cancel
+proves an earlier hole. An unknown cursor stays unknown: the next cancel can sit further
+along than a hole the cursor has lost. Compaction that then starts past that hole reaches
+the tail and sets the dead count to zero, so the hole leaves the count.
+[`Level::tomb_at`](../include/compute_trade/matcher.hpp#L173) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+
 ## Disconnect notice
 
 A private [Kill](#kill) reporting that the exchange cancelled a [resting order](#resting-order) when its entry
@@ -155,7 +165,8 @@ execution ID and their respective order IDs.
 ## FIFO
 
 First in, first out. At one price the matcher takes units from the order at the front of
-the queue first. An order that earns fresh priority joins the tail.
+the queue first. An order that earns fresh priority joins the tail. The queue is a run of
+[slot](#slot) indices. Removing an order from the middle of the run leaves a [hole](#hole).
 [`Matcher::Level`](../include/compute_trade/matcher.hpp#L164) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Fill
@@ -190,6 +201,16 @@ The actor that decodes order-entry frames, checks sessions and [firms](#firm), s
 and calls the matcher. It also arranges private replies and publication of the resulting
 [book changes](#book-change).
 [`Gateway`](../src/app.cpp#L299) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
+
+## Hole
+
+A [FIFO](#fifo) index that still lies in a price’s live run and stores `no_slot` instead of
+an arena [slot](#slot). The order at that index was removed. Cancelling the head drops
+leading holes by advancing the head. A hole with a live order ahead of it stays until
+compaction slides later live indices over it, or until holes at the tail are trimmed. The
+level’s `dead` count is the number of holes in the run. When holes outnumber live orders,
+the command rewrites at most 16 indices.
+[`Matcher::Level`](../include/compute_trade/matcher.hpp#L161) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## Housekeeping
 
@@ -513,6 +534,14 @@ The C++ runtime that starts the exchange’s worker threads, runs its actors and
 Events between them.
 [`tredzone::Engine`](https://github.com/rthickling/simplx/blob/afe6a481344c21dcd5f30cc3057f22e59406f695/include/trz/engine/engine.h#L316) · [Build guide](../README.md#build-and-test)
 
+## Slot
+
+One resting order in the [arena](#arena), addressed by a 32-bit index. A price’s [FIFO](#fifo)
+stores those indices in priority order. `no_slot`, with every bit set, names no order: the
+end of a free list, or a [hole](#hole) in a FIFO run. A [socket slot](#socket-slot) is the
+transport record for one accepted connection.
+[`OrderSlot`](../include/compute_trade/matcher.hpp#L143) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+
 ## SMT sibling
 
 Another logical CPU on the same physical core when simultaneous multithreading (SMT) is
@@ -523,7 +552,7 @@ enabled. A RedZone worker needs its core’s other hardware threads offline.
 
 A reusable transport record for one accepted connection. It tracks input and output in
 flight. BlueZone can reuse it after the gateway has retired the previous connection’s
-replies.
+replies. An arena [slot](#slot) is a resting order in the matcher.
 [`order_transport::Slot`](../src/order_transport.hpp#L48) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
 
 ## Subscriber

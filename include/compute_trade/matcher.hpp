@@ -122,9 +122,9 @@ struct MatchPlan {
 /// then commits the plan† while it still describes the same book† state. The
 /// instrument† directory has at most 32 entries, each an id with a buy ring† and a
 /// sell ring†, best price† first. Each price owns a contiguous run of
-/// arena† slot indices. Cancel and replace probe the id table. Disconnect walks a session
-/// index chain in order-id order. A command rewrites at most 16 dead indices
-/// when those indices outnumber the live orders on a level.
+/// arena† slot† indices. A removed order leaves a hole† in that run. Cancel and replace probe the id table. Disconnect walks a session
+/// index chain in order-id order. A command rewrites at most 16 holes†
+/// when those holes† outnumber the live orders on a level.
 /// The
 /// [exchange architecture](../../docs/architecture.md) describes the gateway† contract.
 /// @see [Order-entry† latency notes](../../docs/order-entry-latency.md) for layout and specialization findings.
@@ -138,7 +138,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   static constexpr std::uint32_t no_slot =
       std::numeric_limits<std::uint32_t>::max();
 
-  /// @brief Resting order† fields stored in the pre-sized arena†.
+  /// @brief One arena† slot†: the resting order† fields for a single order.
   /// @details Price† and side live on the level. The instrument† id lives on the directory entry.
   struct OrderSlot {
     std::uint64_t order_id{};
@@ -153,12 +153,12 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   /// @brief Open-addressed id-table entry. Zero is empty and the all-ones id is a deleted tombstone.
   struct IdEntry {
     std::uint64_t order_id{};
-    std::uint32_t slot{no_slot}; ///< Index into the arena†.
+    std::uint32_t slot{no_slot}; ///< Index of this order's arena† slot†.
     std::uint32_t level{no_slot}; ///< Level-pool index owning this order's price†.
   };
   static_assert(sizeof(IdEntry) == 16);
 
-  /// @brief One price† in a side ring†. The FIFO† is the index run `[begin + head, begin + tail)`.
+  /// @brief One price† in a side ring†. Its FIFO† run `[begin + head, begin + tail)` holds slot† indices. A `no_slot` entry still in that run is a hole†. `tomb_at` and `compact_from` are cursors†.
   struct Level {
     std::int64_t price{};
     std::uint32_t instrument_index{};
@@ -170,8 +170,8 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
     std::uint32_t live{};
     std::uint32_t dead{};
     std::uint32_t next_free{no_slot};
-    std::uint32_t tomb_at{no_slot}; ///< First dead FIFO† index, or `no_slot` when unknown.
-    std::uint32_t compact_from{no_slot}; ///< Resume point for a bounded compact.
+    std::uint32_t tomb_at{no_slot}; ///< Cursor† to the earliest hole†, or `no_slot` when that index is unknown.
+    std::uint32_t compact_from{no_slot}; ///< Cursor† where a bounded compact resumes.
     bool occupied{};
   };
 
@@ -925,6 +925,11 @@ private:
       ++examined;
     }
     if (read >= end) {
+      // The write cursor is the first hole, so the prefix holds only live indices.
+#ifndef NDEBUG
+      for (auto index = level.begin + level.head; index < write; ++index)
+        assert(fifo_[index] != no_slot);
+#endif
       level.tail = static_cast<std::uint32_t>(write - level.begin);
       level.dead = 0;
       level.tomb_at = no_slot;
@@ -1003,8 +1008,31 @@ private:
     slot_at_[slot] = no_slot;
     --level.live;
     ++level.dead;
-    if (level.tomb_at == no_slot || absolute < level.tomb_at) {
+    // tomb_at is the cursor† to the earliest hole†, or no_slot while that index
+    // is unknown. The FIFO† index of this cancel becomes that cursor only when
+    // one of the tests below proves the index is the earliest hole. A slot† is
+    // the order record that index names. Head removal first stores its own index
+    // in tomb_at. The walk below then clears tomb_at once that index falls behind
+    // head, and an interior hole can remain. A later cancel sits further along
+    // the same run. Recording that later index would leave the interior hole
+    // before the cursor. The debug audit requires every index before tomb_at to
+    // name a live slot†. Compaction starts at tomb_at and, on reaching the tail,
+    // sets dead to 0, so the interior hole leaves the dead count.
+    //
+    // This cancel created the only hole in the run.
+    const bool only_hole = level.dead == 1;
+    // The known cursor is further along, so the earliest hole moves back.
+    const bool before_known_cursor =
+        level.tomb_at != no_slot && absolute < level.tomb_at;
+    // compact_from, the resume cursor, ends a prefix already scanned as live
+    // while the earliest-hole cursor is unknown. A hole in that prefix is the
+    // earliest hole.
+    const bool before_live_prefix =
+        level.tomb_at == no_slot && level.compact_from != no_slot &&
+        absolute < level.compact_from;
+    if (only_hole || before_known_cursor || before_live_prefix) {
       level.tomb_at = absolute;
+      // Compaction starts at this hole, so drop the resume from the previous scan.
       level.compact_from = no_slot;
     }
     std::uint32_t skipped = 0;
