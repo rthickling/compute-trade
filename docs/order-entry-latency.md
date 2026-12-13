@@ -21,6 +21,7 @@ The [book] is a directory of at most 32 [instrument] ids. Each entry holds that 
 a bid [ring] and an ask [ring], best price first. Each price holds a contiguous
 run of [arena] slot indices in [FIFOs] order. The run is circular in its span, so
 the index freed by a head removal is where the next order at that price is written.
+Cancelling the newest order retreats the tail, including back across the end of the span.
 The [sweep] starts at the head of the opposite ring and skips cancel gaps. A cancel
 of the head advances the head. Emptying the best price advances that side ring's head.
 A price removed from inside the ring shifts the shorter side of the 32-bit

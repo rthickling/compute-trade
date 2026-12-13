@@ -30,7 +30,9 @@ Cancel and replace find an order through the open-addressed id table. A cancel
 of the head advances the head and drops leading [holes]. A cancel further along
 writes `no_slot` into that index and leaves the hole in the run. Hole cursors
 and bounded compaction address a linear run. When the FIFO has already reused
-the consumed prefix, an interior cancel copies that run back to the front first. The [cursor] [`tomb_at`](../include/compute_trade/matcher.hpp#L181) is the earliest known
+the consumed prefix, cancelling the newest order retreats the tail, including from
+the start of the span back to the last index. An interior cancel copies that run
+back to the front first. The [cursor] [`tomb_at`](../include/compute_trade/matcher.hpp#L181) is the earliest known
 hole, and [`compact_from`](../include/compute_trade/matcher.hpp#L182) is the cursor where compaction resumes. Either value
 is `no_slot` while that index is unknown. When holes outnumber live orders,
 that command rewrites at most 16 index entries and leaves the rest for a later

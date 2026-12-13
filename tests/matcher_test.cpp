@@ -957,6 +957,52 @@ void located_price_is_reused_on_insertion() {
   CHECK(bids[3] == bid_20 && bids[4] == bid_15 && bids[5] == bid_10);
 }
 
+/// @brief Cancelling the newest order in a wrapped FIFO† retreats the tail.
+/// @details The span starts with room for four. Two head removals and two appends
+/// leave the tail inside the consumed prefix. Cancelling the newest order retreats
+/// that tail, then one more retreat crosses back to the last index of the span.
+/// An interior order is still removed afterwards.
+/// @see [Matcher memory layout](../docs/architecture.md#matcher-memory-layout)
+void cancelling_the_newest_wrapped_order_retreats_the_tail() {
+  Matcher book({1}, 1, {});
+  auto plan = book.make_plan();
+  const auto rest = [&] {
+    return execute(book, plan, make_order(0, Side::Sell, 100, 1));
+  };
+  const auto cancel = [&](std::uint64_t id) {
+    execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = id});
+  };
+  const auto check = [&](const std::vector<std::uint64_t> &live) {
+    const auto snap = book.snapshot();
+    CHECK(snap.size() == live.size());
+    for (std::size_t index = 0; index < live.size(); ++index)
+      CHECK(snap[index].order_id == live[index]);
+  };
+  std::vector<std::uint64_t> live;
+  for (int index = 0; index < 4; ++index)
+    live.push_back(rest());
+  cancel(live[0]);
+  cancel(live[1]);
+  live.erase(live.begin(), live.begin() + 2);
+  live.push_back(rest());
+  live.push_back(rest());
+  check(live);
+
+  cancel(live.back());
+  live.pop_back();
+  check(live);
+  cancel(live.back());
+  live.pop_back();
+  check(live);
+
+  live.push_back(rest());
+  const auto interior = live[1];
+  cancel(interior);
+  live.erase(live.begin() + 1);
+  check(live);
+}
+
 } // namespace
 
 /// @brief Executes the matcher† unit cases with failures reported to CTest.
@@ -978,6 +1024,7 @@ int main() {
     reserved_order_ids_are_rejected_after_a_deletion();
     head_cancel_keeps_an_interior_hole();
     full_price_reuses_the_consumed_head();
+    cancelling_the_newest_wrapped_order_retreats_the_tail();
     removing_the_best_price_keeps_ring_order();
     located_price_is_reused_on_insertion();
     return 0;

@@ -1222,8 +1222,10 @@ private:
   /// @brief Removes one arena† slot† from its price† FIFO† and updates the hole† cursors†.
   /// @details An unknown cursor† stays unknown. Head removal can clear `tomb_at` while an
   /// interior hole† remains, and a later cancel must not be recorded in front of that hole†.
-  /// Removing the oldest order when the run has no hole† only advances `head`. A wrapped
-  /// run is copied back to a linear prefix before an interior hole† is recorded.
+  /// Removing the oldest order when the run has no hole† only advances `head`. Removing
+  /// the newest order retreats `tail`, and a tail at the start of the span moves back
+  /// to the last index. A wrapped run is copied back to a linear prefix before an
+  /// interior hole† is recorded.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void unlink_fifo(std::uint32_t level_id, std::uint32_t slot) {
     Level &level = level_pool_[level_id];
@@ -1238,6 +1240,26 @@ private:
       ++level.head;
       if (level.head == level.capacity)
         level.head = 0;
+      if (level.live == 0) {
+        level.head = 0;
+        level.tail = 0;
+      }
+      return;
+    }
+    // The newest order sits immediately before the append index. Retreating the tail
+    // leaves no hole. A tail of zero is the start of the span, so the run now ends
+    // at the last physical index.
+    if (level.dead == 0 && level.tail > 0 &&
+        slot_at_[slot] == level.begin + level.tail - 1) {
+      const auto absolute = slot_at_[slot];
+      fifo_[absolute] = no_slot;
+      slot_at_[slot] = no_slot;
+      --level.live;
+      --level.tail;
+      if (level.tail == 0) {
+        assert(level.head > 0);
+        level.tail = level.capacity;
+      }
       if (level.live == 0) {
         level.head = 0;
         level.tail = 0;

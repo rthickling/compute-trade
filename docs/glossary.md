@@ -167,8 +167,8 @@ execution ID and their respective order IDs.
 First in, first out. At one price the matcher takes units from the order at the front of
 the queue first. An order that earns fresh priority joins the tail. The queue is a run of
 [slot](#slot) indices in a fixed span. When that run reaches the end of the span, the next
-order reuses the index freed by a head removal. Removing an order from the middle of the
-run leaves a [hole](#hole).
+order reuses the index freed by a head removal. Removing the newest order retreats the
+tail. Removing an order from the middle of the run leaves a [hole](#hole).
 [`Matcher::Level`](../include/compute_trade/matcher.hpp#L172) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Fill
