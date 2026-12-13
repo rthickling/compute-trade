@@ -318,6 +318,11 @@ public:
     if (request.kind == CommandKind::New)
       return prepare_new(request, which, plan);
 
+    // Zero is an empty id-table slot. All ones is a tombstone and the Optiq null Order ID,
+    // so a request addressed only by Original Client Order ID must not probe.
+    if (request.order_id == 0 || request.order_id == null_order_id)
+      return reject(plan, "unknown_order");
+
     const auto located = find_id(request.order_id);
     if (located == ids_.size())
       return reject(plan, "unknown_order");
@@ -1028,6 +1033,8 @@ private:
   }
 
   [[nodiscard]] std::size_t find_id(std::uint64_t order_id) const noexcept {
+    if (order_id == 0 || order_id == null_order_id)
+      return ids_.size();
     auto index = mix(order_id) & (ids_.size() - 1);
     for (std::size_t steps = 0; steps < ids_.size(); ++steps) {
       const auto stored = ids_[index].order_id;

@@ -7,6 +7,7 @@
 #include <vector>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <list>
 #include <memory>
 #include <optional>
@@ -560,6 +561,51 @@ void churn_reclaims_a_full_price_without_exhausting_the_slab() {
     CHECK(found);
   }
 }
+
+/// @brief A Cancel or Replace that carries only the Optiq null Order ID is rejected.
+/// @details The all-ones id is also the id-table tombstone. The deleted order is planted in
+/// that id's first probe slot, so a lookup would otherwise return the tombstone.
+void reserved_order_ids_are_rejected_after_a_deletion() {
+  constexpr auto reserved = std::numeric_limits<std::uint64_t>::max();
+  constexpr std::size_t table = 16;
+  const auto mix = [](std::uint64_t id) {
+    return static_cast<std::size_t>(id * 0x9E3779B185EBCA87ull);
+  };
+  const auto bucket = mix(reserved) & (table - 1);
+
+  Matcher book({1}, 1, {.live_orders_total = 4, .active_prices = 4});
+  auto plan = book.make_plan();
+  std::optional<std::uint64_t> kept;
+  bool planted = false;
+  for (int attempt = 0; attempt < 128 && !(planted && kept); ++attempt) {
+    const auto id = execute(book, plan, make_order(0, Side::Buy, 10, 1));
+    const bool collision = (mix(id) & (table - 1)) == bucket;
+    if (!collision && !kept) {
+      kept = id;
+      continue;
+    }
+    MatchCommand cancel{.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Buy, .order_id = id};
+    execute(book, plan, cancel);
+    planted = planted || collision;
+  }
+  CHECK(planted && kept.has_value());
+
+  for (const auto id : {reserved, std::uint64_t{0}}) {
+    for (const auto kind : {CommandKind::Cancel, CommandKind::Replace}) {
+      MatchCommand request{.kind = kind, .session = 0, .firm = firm,
+          .instrument = 1, .side = Side::Buy, .price = 10, .quantity = 1,
+          .order_id = id};
+      book.prepare(request, plan);
+      CHECK(plan.rejection == "unknown_order");
+      CHECK(plan.changes.empty() && plan.fills.empty());
+      book.commit(plan);
+    }
+  }
+  const auto snapshot = book.snapshot();
+  CHECK(snapshot.size() == 1 && snapshot[0].order_id == *kept);
+}
+
 } // namespace
 
 /// @brief Executes the matcher† unit cases with failures reported to CTest.
@@ -578,6 +624,7 @@ int main() {
     bounded_compact_preserves_fifo_across_middle_cancels();
     instrument_directory_separates_books_and_rejects_bad_lists();
     churn_reclaims_a_full_price_without_exhausting_the_slab();
+    reserved_order_ids_are_rejected_after_a_deletion();
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "matcher_test: " << error.what() << '\n';
