@@ -29,9 +29,33 @@ makers, and returns that slot when the command does not rest.
 
 The [arena] holds `live_orders_total + 1` slots, and an open-addressed table
 maps an exchange Order ID to a slot. A removed id leaves a tombstone so a later
-probe can continue. The
-table is rebuilt when live entries and tombstones would fill more than half of
-it. A slot stores the id, priority, remaining and executed quantity, firm, and
+probe can continue. The table is rebuilt when live entries and tombstones would
+fill more than half of it. Its length is a power of two. The first bucket is the
+low bits of `id_hash_multiplier * order id`. That multiplier, `0x9E3779B185EBCA87`,
+is xxHash's 64-bit prime `PRIME64_1`, taken from the fractional part of the golden
+ratio. An odd multiplier is one-to-one on 64-bit ids, so different ids still have
+different products. Two ids share a bucket because the mask keeps the low bits,
+and the linear probe continues from that bucket.
+
+Exchange Order IDs are issued in order. Masking the id with no multiply would
+place successive ids in neighboring buckets, and linear probing would join those
+buckets into one run. A lookup that starts in the run walks every bucket in it,
+and the next id that lands in the run makes it longer. The multiply replaces that
+step of one bucket with `id_hash_multiplier` modulo the table length. The step is
+odd, so it shares no factor with the power-of-two length, and the first pass of
+ids visits every bucket once. The step is also large, so those buckets sit far
+apart and a burst of new orders stays a set of short probes. Rebuilding before
+the table is half full bounds each probe once the ids are spread out.
+
+Knuth recommends a golden-ratio multiplier because each new fractional part
+`{k/φ}` falls into a largest remaining gap, which spreads sequential keys. Malte
+Skarupke's
+[Fibonacci hashing](https://probablydance.com/2018/06/16/fibonacci-hashing-the-optimization-that-the-world-forgot-or-a-better-alternative-to-integer-modulo/)
+explains that property for a power-of-two table. His form keeps the high bits of
+the product, the bits that carry the gap. The low bits kept here are, for ids
+issued in order, the odd stride above.
+
+A slot stores the id, priority, remaining and executed quantity, firm, and
 entry session. Price and side live on the level. The extra slot holds an order
 that rests in the same commit that removes other orders. One extra level header
 is reserved for that same staged price.

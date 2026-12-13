@@ -215,6 +215,12 @@ public:
   /// @brief Largest instrument† directory a command binary-searches.
   static constexpr std::size_t max_instruments = 32;
 
+  /// @brief Odd 64-bit id-table multiplier, xxHash prime `PRIME64_1`.
+  /// @details Taken from the fractional part of the golden ratio so consecutive
+  /// exchange Order IDs† step across the power-of-two table.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
+  static constexpr std::uint64_t id_hash_multiplier = 0x9E3779B185EBCA87ull;
+
   /// @brief Initializes one directory entry and two empty rings† per instrument†.
   /// @param instruments Instrument† IDs accepted for order entry†, from one to 32.
   /// @param session_count Number of session indexes† available to commands.
@@ -1028,8 +1034,10 @@ private:
       compact_bounded(level);
   }
 
+  /// @brief Mixes an exchange Order ID† before the id table selects a bucket.
+  /// @details Multiplies by @ref id_hash_multiplier. Callers keep the low bits of the product.
   static std::size_t mix(std::uint64_t order_id) noexcept {
-    return static_cast<std::size_t>(order_id * 0x9E3779B185EBCA87ull);
+    return static_cast<std::size_t>(order_id * id_hash_multiplier);
   }
 
   [[nodiscard]] std::size_t find_id(std::uint64_t order_id) const noexcept {

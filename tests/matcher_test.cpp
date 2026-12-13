@@ -569,7 +569,7 @@ void reserved_order_ids_are_rejected_after_a_deletion() {
   constexpr auto reserved = std::numeric_limits<std::uint64_t>::max();
   constexpr std::size_t table = 16;
   const auto mix = [](std::uint64_t id) {
-    return static_cast<std::size_t>(id * 0x9E3779B185EBCA87ull);
+    return static_cast<std::size_t>(id * Matcher<>::id_hash_multiplier);
   };
   const auto bucket = mix(reserved) & (table - 1);
 
