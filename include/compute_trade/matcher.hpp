@@ -101,6 +101,12 @@ struct MatchFill {
   Side taker_side{};
 };
 
+/// @brief Ring† position of a price†, or the position where a new price level† is inserted.
+struct LevelPlace {
+  std::uint32_t logical{}; ///< Steps from the best price†. The number of levels† when the new price is the worst.
+  bool present{}; ///< A level† at this price† already exists at `logical`.
+};
+
 /// @brief Reusable result of preparation for one command. Changes and fills† are in execution order.
 /// @details Reservation deltas let the gateway† admit the full command before commit.
 /// Visit counters include inspected liquidity† even when the plan† is rejected.
@@ -114,6 +120,8 @@ struct MatchPlan {
   std::size_t reservations_released{}; ///< Resting orders† removed by the plan†.
   std::size_t maker_visits{}; ///< Makers† examined during preparation.
   std::size_t price_visits{}; ///< Eligible price levels† entered during preparation.
+  bool resting_located{}; ///< `resting` locates the price† where an order† that will rest is inserted.
+  LevelPlace resting{}; ///< That position, carried from preparation into insertion.
 };
 
 /// @brief Single-owner price-time† order book† with separate preparation and commit.
@@ -329,6 +337,8 @@ public:
     plan.reservations_released = 0;
     plan.maker_visits = 0;
     plan.price_visits = 0;
+    plan.resting_located = false;
+    plan.resting = {};
 
     if (request.session >= session_orders_.size())
       return reject(plan, "unknown_session");
@@ -374,7 +384,8 @@ public:
   /// @pre The book† has not changed since this plan† was prepared.
   /// @details The incoming slot is reserved before makers† are removed. It is linked
   /// when the order rests and returned to the free list when the command does not.
-  /// An id-table rebuild swaps the table reserved at startup.
+  /// Linking reuses the price† position recorded by prepare. An id-table rebuild
+  /// swaps the table reserved at startup.
   void commit(const MatchPlan &plan) {
     if (!plan.rejection.empty())
       return;
@@ -386,7 +397,8 @@ public:
         reserved = reserve(plan.result);
 
       if (plan.kind == CommandKind::New && plan.result.remaining != 0) {
-        link_reserved(reserved, plan.result);
+        assert(plan.resting_located);
+        link_reserved(reserved, plan.result, plan.resting);
         reserved = no_slot;
         ++next_id_;
         ++next_priority_;
@@ -398,7 +410,8 @@ public:
         assert(located < ids_.size());
         const auto slot = ids_[located].slot;
         if (orders_[slot].priority != plan.result.priority) {
-          move_to_tail(slot, ids_[located].level, plan.result);
+          assert(plan.resting_located);
+          move_to_tail(slot, ids_[located].level, plan.result, plan.resting);
           ++next_priority_;
         } else {
           write_slot(slot, plan.result);
@@ -488,29 +501,39 @@ private:
     return ring.index[(ring.head + logical) % ring.index.size()];
   }
 
-  /// @brief Logical ring† position of a price†, or `ring.count` when that price level† is absent.
-  [[nodiscard]] std::uint32_t find_level(const SideRing &ring, std::int64_t price) const {
-    for (std::uint32_t logical = 0; logical < ring.count; ++logical)
-      if (level_pool_[ring_at(ring, logical)].price == price)
-        return logical;
-    return ring.count;
+  /// @brief Whether `lhs` is a strictly better price† than `rhs` on `side`.
+  static bool better_price(Side side, std::int64_t lhs, std::int64_t rhs) noexcept {
+    return side == Side::Buy ? lhs > rhs : lhs < rhs;
   }
 
-  /// @brief First logical position at which `price` is strictly better than the stored price.
-  [[nodiscard]] std::uint32_t insertion_point(const SideRing &ring, Side side,
-                                             std::int64_t price) const {
-    for (std::uint32_t logical = 0; logical < ring.count; ++logical) {
-      const auto existing = level_pool_[ring_at(ring, logical)].price;
-      if (side == Side::Buy ? price > existing : price < existing)
-        return logical;
+  /// @brief Locates `price` in an ordered side ring†.
+  /// @details The best price† is read from the head. A better price is inserted there,
+  /// and an equal price joins that level†. Any other price is one binary search. The
+  /// result is the equal level's position, or the position where a new level is inserted.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
+  [[nodiscard]] LevelPlace locate_price(const SideRing &ring, Side side,
+                                        std::int64_t price) const {
+    if (ring.count == 0)
+      return {0, false};
+    const auto best = level_pool_[ring_at(ring, 0)].price;
+    if (best == price)
+      return {0, true};
+    if (better_price(side, price, best))
+      return {0, false};
+    // Prices before `lower` are strictly better than `price`.
+    std::uint32_t lower = 1;
+    std::uint32_t upper = ring.count;
+    while (lower < upper) {
+      const auto mid = lower + (upper - lower) / 2;
+      const auto existing = level_pool_[ring_at(ring, mid)].price;
+      if (better_price(side, existing, price))
+        lower = mid + 1;
+      else
+        upper = mid;
     }
-    return ring.count;
-  }
-
-  /// @brief Whether this instrument† and side already have a price level† at `price`.
-  [[nodiscard]] bool has_price(std::uint32_t which, Side side, std::int64_t price) const {
-    const auto &ring = books_[which].ring(side);
-    return find_level(ring, price) < ring.count;
+    const bool present =
+        lower < ring.count && level_pool_[ring_at(ring, lower)].price == price;
+    return {lower, present};
   }
 
   /// @brief Maker† or taker† side of a fill†: the order id, the quantity still resting, and the
@@ -535,6 +558,8 @@ private:
     plan.fills.clear();
     plan.needs_reservation = false;
     plan.reservations_released = 0;
+    plan.resting_located = false;
+    plan.resting = {};
   }
 
   /// @brief Appends a removal book change† and counts that resting order† as released by the plan†.
@@ -552,6 +577,7 @@ private:
 
   /// @brief Plans a new limit order†, sweeps† the opposite ring†, then rests any remainder that fits.
   /// @details An order past the live-order, session† or active-price limit is rejected after the sweep†.
+  /// A remainder locates its price† once, and commit reuses that position.
   /// @see [Order entry and ownership](../../docs/architecture.md#order-entry-and-ownership)
   void prepare_new(const MatchCommand &request, std::uint32_t which,
                    MatchPlan &plan) const {
@@ -578,10 +604,13 @@ private:
       return reject(plan, "session_live_order_capacity");
     if (live_slots_ - plan.reservations_released >= limits_.live_orders_total)
       return reject(plan, "live_order_capacity");
-    if (live_levels_ - vacated_prices >= limits_.active_prices &&
-        !has_price(which, plan.result.side, plan.result.price))
+    const LevelPlace place = locate_price(books_[which].ring(plan.result.side),
+                                          plan.result.side, plan.result.price);
+    if (live_levels_ - vacated_prices >= limits_.active_prices && !place.present)
       return reject(plan, "active_price_capacity");
 
+    plan.resting_located = true;
+    plan.resting = place;
     plan.needs_reservation = true;
     plan.changes.push_back(
         {BookChangeKind::Add, changed_order(plan.result, plan.result.remaining)});
@@ -618,13 +647,16 @@ private:
     if (plan.result.remaining == 0) {
       append_removal(plan, original);
     } else {
+      const LevelPlace place = locate_price(books_[which].ring(plan.result.side),
+                                            plan.result.side, plan.result.price);
       if (repriced) {
         if (level_pool_[level].live == 1)
           ++vacated_prices;
-        if (live_levels_ - vacated_prices >= limits_.active_prices &&
-            !has_price(which, plan.result.side, plan.result.price))
+        if (live_levels_ - vacated_prices >= limits_.active_prices && !place.present)
           return reject(plan, "active_price_capacity");
       }
+      plan.resting_located = true;
+      plan.resting = place;
       plan.changes.push_back({BookChangeKind::Modify,
                               changed_order(plan.result, plan.result.remaining)});
     }
@@ -704,16 +736,17 @@ private:
   }
 
   /// @brief Links a reserved slot into its price, the id table and the session chain.
-  /// @details On failure the slot stays reserved for the caller to recycle.
-  void link_reserved(std::uint32_t slot, const BookOrder &order) {
+  /// @details `place` is the position located while preparing. On failure the slot stays
+  /// reserved for the caller to recycle.
+  void link_reserved(std::uint32_t slot, const BookOrder &order, LevelPlace place) {
     const auto which = find_instrument(order.instrument);
     assert(which < books_.size());
-    const auto created = !has_price(which, order.side, order.price);
+    const auto created = !place.present;
     std::uint32_t level = no_slot;
     bool in_table = false;
     bool in_fifo = false;
     try {
-      level = ensure_level(which, order.side, order.price);
+      level = ensure_level(which, order.side, order.price, place);
       insert_id(order.order_id, slot, level);
       ++live_slots_;
       in_table = true;
@@ -771,15 +804,25 @@ private:
 
   /// @brief Moves one arena† slot† to the tail of the price† it now rests at.
   /// @details A cancel-replace† that takes a new priority leaves the same slot†. An emptied
-  /// price level† is dropped. The session† chain's level index and the id table record the new level.
+  /// price level† is dropped. Dropping a level nearer the best price† shifts `place` one step
+  /// toward the head. The session† chain's level index and the id table record the new level.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
-  void move_to_tail(std::uint32_t slot, std::uint32_t old, const BookOrder &replacement) {
+  void move_to_tail(std::uint32_t slot, std::uint32_t old, const BookOrder &replacement,
+                    LevelPlace place) {
     const auto which = level_pool_[old].instrument_index;
     assert(books_[which].instrument == replacement.instrument);
     unlink_fifo(old, slot);
-    if (level_pool_[old].live == 0)
-      drop_level(old);
-    const auto level = ensure_level(which, replacement.side, replacement.price);
+    if (level_pool_[old].live == 0) {
+      // The located position still counts this level. A later price moves one step
+      // toward the head. This same position is where the level is inserted again
+      // when the order was the last one at its old price.
+      const auto removed = drop_level(old);
+      if (removed < place.logical)
+        --place.logical;
+      else if (removed == place.logical)
+        place.present = false;
+    }
+    const auto level = ensure_level(which, replacement.side, replacement.price, place);
     append_fifo(level, slot);
     session_level_[slot] = level;
     write_slot(slot, replacement);
@@ -812,14 +855,23 @@ private:
     stored.executed = order.executed;
   }
 
-  /// @brief Returns the level-pool index for a price†, creating that price level† in ring†
-  /// order when it is absent.
+  /// @brief Returns the level-pool index for a price†, creating that price level† when
+  /// `place` says it is absent.
+  /// @details Insertion uses the position located while preparing the order†.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
-  std::uint32_t ensure_level(std::uint32_t which, Side side, std::int64_t price) {
+  std::uint32_t ensure_level(std::uint32_t which, Side side, std::int64_t price,
+                             LevelPlace place) {
     SideRing &ring = books_[which].ring(side);
-    const auto existing = find_level(ring, price);
-    if (existing < ring.count)
-      return ring_at(ring, existing);
+    assert(place.present || place.logical <= ring.count);
+    assert(!place.present ||
+           (place.logical < ring.count &&
+            level_pool_[ring_at(ring, place.logical)].price == price));
+    assert(place.present || place.logical == ring.count ||
+           better_price(side, price, level_pool_[ring_at(ring, place.logical)].price));
+    assert(place.present || place.logical == 0 ||
+           better_price(side, level_pool_[ring_at(ring, place.logical - 1)].price, price));
+    if (place.present)
+      return ring_at(ring, place.logical);
     assert(level_free_ != no_slot);
     assert(ring.count < ring.index.size());
     const auto id = level_free_;
@@ -842,15 +894,15 @@ private:
       throw;
     }
     ++live_levels_;
-    const auto logical = insertion_point(ring, side, price);
-    ring_insert(ring, logical, id);
+    ring_insert(ring, place.logical, id);
     return id;
   }
 
-  /// @brief Removes an empty price level† from its side ring† and returns the level header to the free list.
-  /// @details The FIFO† span stays allocated until the slab is packed.
+  /// @brief Removes an empty price level† from its side ring† and returns its logical position.
+  /// @details The FIFO† span stays allocated until the slab is packed. The returned position
+  /// is the one the erase closed, so a caller that already located a later price† can adjust it.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
-  void drop_level(std::uint32_t level_id) {
+  std::uint32_t drop_level(std::uint32_t level_id) {
     Level &level = level_pool_[level_id];
     SideRing &ring = books_[level.instrument_index].ring(level.side);
     std::uint32_t logical = 0;
@@ -862,6 +914,7 @@ private:
     level.next_free = level_free_;
     level_free_ = level_id;
     --live_levels_;
+    return logical;
   }
 
   /// @brief Inserts a level-pool index at a logical position in a side ring†.

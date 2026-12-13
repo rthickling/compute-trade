@@ -17,18 +17,20 @@ the requested CPU assignments. A CPU value of `-1` requests automatic selection.
 
 The matcher keeps one directory entry for each configured instrument, at most
 32, sorted by id. Each entry holds that id, a buy [ring], and a sell [ring].
-A command finds its entry with one binary search. The best price is the head
-of the ring. A new best price is inserted there, and removing the best price
-advances the head. A price inserted between two others shifts the later
-headers. A price removed from between them shifts the shorter side. Each price owns a span of [arena] [slot] indices.
+A command finds its entry with one binary search. A resting order locates its
+price once. The best price is the head: a new or existing best price is
+recognised there, and any other price is one binary search of the ring.
+Insertion reuses that position. Removing the best price advances the head. A
+price inserted between two others shifts the later headers. A price removed
+from between them shifts the shorter side. Each price owns a span of [arena] [slot] indices.
 The [FIFO] is circular in that span: taking the head frees its index, and the
 next order at that price is written there. The [sweep] reads from the head.
 Cancel and replace find an order through the open-addressed id table. A cancel
 of the head advances the head and drops leading [holes]. A cancel further along
 writes `no_slot` into that index and leaves the hole in the run. Hole cursors
 and bounded compaction address a linear run. When the FIFO has already reused
-the consumed prefix, an interior cancel copies that run back to the front first. The [cursor] [`tomb_at`](../include/compute_trade/matcher.hpp#L173) is the earliest known
-hole, and [`compact_from`](../include/compute_trade/matcher.hpp#L174) is the cursor where compaction resumes. Either value
+the consumed prefix, an interior cancel copies that run back to the front first. The [cursor] [`tomb_at`](../include/compute_trade/matcher.hpp#L181) is the earliest known
+hole, and [`compact_from`](../include/compute_trade/matcher.hpp#L182) is the cursor where compaction resumes. Either value
 is `no_slot` while that index is unknown. When holes outnumber live orders,
 that command rewrites at most 16 index entries and leaves the rest for a later
 command. Disconnect walks a session index chain in order-id order. Commit reserves the incoming order's [slot] before it removes

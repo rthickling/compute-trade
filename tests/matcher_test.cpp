@@ -3,6 +3,7 @@
 
 #include "compute_trade/matcher.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 #include <cstdint>
@@ -851,6 +852,111 @@ void removing_the_best_price_keeps_ring_order() {
   CHECK(bid_ids[0] == bid_mid && bid_ids[1] == bid_low);
 }
 
+/// @brief A resting order reuses the price position found while it was prepared.
+/// @details The ladder has gaps, so a price just before the worst ask is a new level.
+/// Replacing the last order at a price drops that level and inserts at the located
+/// position, including when that position has to move.
+/// @see [Matcher memory layout](../docs/architecture.md#matcher-memory-layout)
+void located_price_is_reused_on_insertion() {
+  Matcher book({1}, 2, {});
+  auto plan = book.make_plan();
+  struct Row {
+    std::int64_t price;
+    std::uint64_t id;
+  };
+  std::vector<Row> sells;
+  const auto check_sells = [&] {
+    std::vector<Row> got;
+    for (const auto &order : book.snapshot())
+      if (order.side == Side::Sell)
+        got.push_back({order.price, order.order_id});
+    CHECK(got.size() == sells.size());
+    for (std::size_t index = 0; index < got.size(); ++index) {
+      CHECK(got[index].price == sells[index].price);
+      CHECK(got[index].id == sells[index].id);
+    }
+  };
+  const auto insert_sell = [&](std::int64_t price, std::uint64_t id) {
+    const auto at = std::find_if(sells.begin(), sells.end(), [&](const Row &row) {
+      return row.price > price;
+    });
+    sells.insert(at, {price, id});
+  };
+
+  for (std::int64_t price = 100; price <= 250; price += 10) {
+    const auto id = execute(book, plan, make_order(0, Side::Sell, price, 1));
+    sells.push_back({price, id});
+  }
+  const auto worst = execute(book, plan, make_order(0, Side::Sell, 260, 1));
+  insert_sell(260, worst);
+  check_sells();
+  execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell, .order_id = worst});
+  sells.pop_back();
+  check_sells();
+
+  const auto before_worst = execute(book, plan, make_order(0, Side::Sell, 245, 1));
+  insert_sell(245, before_worst);
+  const auto best = execute(book, plan, make_order(0, Side::Sell, 90, 1));
+  insert_sell(90, best);
+  const auto joined = execute(book, plan, make_order(0, Side::Sell, 120, 1));
+  insert_sell(120, joined);
+  check_sells();
+
+  execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+      .instrument = 1, .side = Side::Sell, .order_id = before_worst});
+  sells.erase(std::find_if(sells.begin(), sells.end(), [&](const Row &row) {
+    return row.id == before_worst;
+  }));
+  check_sells();
+
+  const auto reprice = [&](std::uint64_t id, std::int64_t price, std::uint64_t quantity) {
+    execute(book, plan, {.kind = CommandKind::Replace, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .price = price, .quantity = quantity,
+        .order_id = id});
+    sells.erase(std::find_if(sells.begin(), sells.end(), [&](const Row &row) {
+      return row.id == id;
+    }));
+    insert_sell(price, id);
+    check_sells();
+  };
+  const auto at_price = [&](std::int64_t price) {
+    for (const auto &row : sells)
+      if (row.price == price)
+        return row.id;
+    CHECK(false);
+    return std::uint64_t{0};
+  };
+
+  reprice(at_price(100), 115, 1);
+  reprice(at_price(250), 80, 1);
+  reprice(at_price(110), 110, 2);
+  for (const auto &order : book.snapshot())
+    if (order.order_id == at_price(110))
+      CHECK(order.remaining == 2 && order.executed == 0);
+
+  const auto second_130 = execute(book, plan, make_order(0, Side::Sell, 130, 1));
+  insert_sell(130, second_130);
+  check_sells();
+  reprice(at_price(130), 135, 1);
+  reprice(at_price(110), 120, 1);
+
+  // Bids stay below the best ask, so each one rests.
+  const auto bid_40 = execute(book, plan, make_order(0, Side::Buy, 40, 1));
+  const auto bid_30 = execute(book, plan, make_order(0, Side::Buy, 30, 1));
+  const auto bid_20 = execute(book, plan, make_order(0, Side::Buy, 20, 1));
+  const auto bid_10 = execute(book, plan, make_order(0, Side::Buy, 10, 1));
+  const auto bid_15 = execute(book, plan, make_order(0, Side::Buy, 15, 1));
+  const auto bid_70 = execute(book, plan, make_order(0, Side::Buy, 70, 1));
+  std::vector<std::uint64_t> bids;
+  for (const auto &order : book.snapshot())
+    if (order.side == Side::Buy)
+      bids.push_back(order.order_id);
+  CHECK(bids.size() == 6);
+  CHECK(bids[0] == bid_70 && bids[1] == bid_40 && bids[2] == bid_30);
+  CHECK(bids[3] == bid_20 && bids[4] == bid_15 && bids[5] == bid_10);
+}
+
 } // namespace
 
 /// @brief Executes the matcher† unit cases with failures reported to CTest.
@@ -873,6 +979,7 @@ int main() {
     head_cancel_keeps_an_interior_hole();
     full_price_reuses_the_consumed_head();
     removing_the_best_price_keeps_ring_order();
+    located_price_is_reused_on_insertion();
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "matcher_test: " << error.what() << '\n';

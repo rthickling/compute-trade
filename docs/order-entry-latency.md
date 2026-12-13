@@ -24,6 +24,8 @@ the index freed by a head removal is where the next order at that price is writt
 The [sweep] starts at the head of the opposite ring and skips cancel gaps. A cancel
 of the head advances the head. Emptying the best price advances that side ring's head.
 A price removed from inside the ring shifts the shorter side.
+A resting order locates its price once. The best price is recognised from the head;
+any other price is one binary search, and insertion reuses that position.
 A cancel elsewhere leaves a tombstone. When dead indices outnumber live orders,
 that command rewrites at most 16 indices. `commit()` finds an order by probing
 the open-addressed id table. A resting order's `priority`

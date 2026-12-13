@@ -23,7 +23,7 @@ slots, allocated when the matcher starts. Each slot stores the [exchange order I
 The extra slot is for an order that rests in the same commit that removes other orders.
 Each price on a [ring](#ring) holds a contiguous run of these slot indices. The [sweep](#sweep)
 reads that run from the best price. Commit copies each live order into its slot.
-[`OrderSlot`](../include/compute_trade/matcher.hpp#L145) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+[`OrderSlot`](../include/compute_trade/matcher.hpp#L153) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## Ask
 
@@ -54,7 +54,7 @@ The worker on a general-purpose CPU that handles order and market sockets, copie
 
 Short for *order book*. The resting buy and sell orders for an [instrument](#instrument), grouped by side
 and price. One matcher holds the books for all configured instruments.
-[`Matcher`](../include/compute_trade/matcher.hpp#L133) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher`](../include/compute_trade/matcher.hpp#L141) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Book change
 
@@ -74,7 +74,7 @@ removals are committed.
 An amendment to an existing order that keeps its exchange order ID. The new quantity
 includes units already executed. Changing the price or increasing the remaining quantity
 gives the order fresh priority.
-[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L539) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L564) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Client order ID
 
@@ -112,7 +112,7 @@ the last byte of its frame.
 
 An order crosses when its limit allows a trade with the opposite side. A buy crosses an
 [ask](#ask) at or below its limit. A sell crosses a [bid](#bid) at or above its limit.
-[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L578) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L604) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Cursor
 
@@ -122,7 +122,7 @@ all-ones value `no_slot` means that index is unknown. The cursor moves back when
 proves an earlier hole. An unknown cursor stays unknown: the next cancel can sit further
 along than a hole the cursor has lost. Compaction that then starts past that hole reaches
 the tail and sets the dead count to zero, so the hole leaves the count.
-[`Level::tomb_at`](../include/compute_trade/matcher.hpp#L173) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+[`Level::tomb_at`](../include/compute_trade/matcher.hpp#L181) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## Disconnect notice
 
@@ -169,7 +169,7 @@ the queue first. An order that earns fresh priority joins the tail. The queue is
 [slot](#slot) indices in a fixed span. When that run reaches the end of the span, the next
 order reuses the index freed by a head removal. Removing an order from the middle of the
 run leaves a [hole](#hole).
-[`Matcher::Level`](../include/compute_trade/matcher.hpp#L164) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::Level`](../include/compute_trade/matcher.hpp#L172) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Fill
 
@@ -212,7 +212,7 @@ leading holes by advancing the head. A hole with a live order ahead of it stays 
 compaction slides later live indices over it, or until holes at the tail are trimmed. The
 level’s `dead` count is the number of holes in the run. When holes outnumber live orders,
 the command rewrites at most 16 indices.
-[`Matcher::Level`](../include/compute_trade/matcher.hpp#L161) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+[`Matcher::Level`](../include/compute_trade/matcher.hpp#L169) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## Housekeeping
 
@@ -245,7 +245,7 @@ reads private replies. On reconnect it can also process replay.
 The asset an order buys or sells. Each configured numeric ID identifies a GPU model with
 its own bids and asks. Orders for different instruments cannot match. The matcher keeps one
 directory entry per configured id, holding that id and its bid and ask rings.
-[`InstrumentBook`](../include/compute_trade/matcher.hpp#L189) · [Configured limits](architecture.md#configured-limits)
+[`InstrumentBook`](../include/compute_trade/matcher.hpp#L197) · [Configured limits](architecture.md#configured-limits)
 
 ## Kill
 
@@ -277,7 +277,7 @@ price.
 
 Units currently available to trade. For a buy order, eligible liquidity is the quantity
 resting on the sell side at prices the buyer’s limit permits.
-[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L578) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L604) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Listener
 
@@ -335,13 +335,13 @@ book.
 The matcher’s proposed result for one command, including fills, book changes and
 reservation changes, or a rejection reason. Preparation leaves the book untouched. Commit
 applies an accepted plan.
-[`MatchPlan`](../include/compute_trade/matcher.hpp#L109) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
+[`MatchPlan`](../include/compute_trade/matcher.hpp#L115) · [Sequencing and publication](architecture.md#sequencing-publication-and-memory)
 
 ## Matcher
 
 The sole writer of the order books. It finds opposite-side orders by price and time,
 prepares the result of a command and applies the accepted changes.
-[`Matcher`](../include/compute_trade/matcher.hpp#L133) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher`](../include/compute_trade/matcher.hpp#L141) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Normalized
 
@@ -361,7 +361,7 @@ confirmation.
 Capacity set aside for a future disconnect notice when an order rests. A full fill or
 explicit cancel releases it. A disconnect uses it to retain the cancellation for the
 client.
-[`MatchPlan::needs_reservation`](../include/compute_trade/matcher.hpp#L115) · [Disconnect and replay](architecture.md#disconnect-and-replay)
+[`MatchPlan::needs_reservation`](../include/compute_trade/matcher.hpp#L121) · [Disconnect and replay](architecture.md#disconnect-and-replay)
 
 ## Acceptance control
 
@@ -414,14 +414,14 @@ separating workers.
 
 All resting orders for one instrument on one side at one price. The matcher keeps a [FIFO](#fifo)
 queue there and removes the level when the queue empties.
-[`Matcher::Level`](../include/compute_trade/matcher.hpp#L164) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::Level`](../include/compute_trade/matcher.hpp#L172) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Price-time priority
 
 The matching rule that takes the best eligible price first, then the oldest queue position
 at that price. A same-price size reduction keeps the position. Repricing or increasing the
 quantity gives fresh priority.
-[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L539) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L564) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Private reply
 
@@ -445,12 +445,15 @@ its own CPU. BlueZone sends the encoded frames to the subscriber.
 
 The best-price-first sequence of [price levels](#price-level) on one side of one
 [instrument](#instrument). Each instrument has a [bid](#bid) ring and an [ask](#ask) ring. The head is the
-best price: the highest bid, or the lowest ask. A new best price is written at the head,
-and removing the best price advances the head. A price inserted between two others
-shifts the later headers. A price removed from between them shifts the shorter side. The [sweep](#sweep) reads from the
+best price: the highest bid, or the lowest ask. A resting order locates its price
+once: the head recognises a new or existing best price, and any other price is one
+binary search. Insertion reuses that position. A new best price is written at the
+head, and removing the best price advances the head. A price inserted between two
+others shifts the later headers. A price removed from between them shifts the
+shorter side. The [sweep](#sweep) reads from the
 head and stops at the first price that does not cross. Each level holds a contiguous run
 of [arena](#arena) slot indices in [price-time priority](#price-time-priority) order.
-[`SideRing`](../include/compute_trade/matcher.hpp#L181) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+[`SideRing`](../include/compute_trade/matcher.hpp#L189) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## RedZone
 
@@ -543,7 +546,7 @@ One resting order in the [arena](#arena), addressed by a 32-bit index. A price�
 stores those indices in priority order. `no_slot`, with every bit set, names no order: the
 end of a free list, or a [hole](#hole) in a FIFO run. A [socket slot](#socket-slot) is the
 transport record for one accepted connection.
-[`OrderSlot`](../include/compute_trade/matcher.hpp#L143) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+[`OrderSlot`](../include/compute_trade/matcher.hpp#L151) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## SMT sibling
 
@@ -569,7 +572,7 @@ order update to a local copy of the book.
 The matching pass that takes units from successive makers, best price first, until the
 incoming order is filled or no eligible units remain. If completing the sweep would exceed
 the configured fill limit, the matcher rejects the entire command.
-[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L578) · [Prepared-book examples](debug-scenarios.md#choose-a-starting-book)
+[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L604) · [Prepared-book examples](debug-scenarios.md#choose-a-starting-book)
 
 ## Taker
 
