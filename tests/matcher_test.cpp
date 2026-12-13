@@ -781,6 +781,76 @@ void full_price_reuses_the_consumed_head() {
     CHECK(snap[index].order_id == live[index]);
 }
 
+/// @brief Removing the best price keeps the other prices in order after the ring head wraps.
+/// @details The ring has one spare index. Taking the best ask and posting a new worst ask,
+/// more times than that length, walks the head around the ring. An interior price near the
+/// head and one near the tail are removed as well.
+/// @see [Matcher memory layout](../docs/architecture.md#matcher-memory-layout)
+void removing_the_best_price_keeps_ring_order() {
+  constexpr int depth = 8;
+  Matcher book({1}, 2, {.live_orders_total = 64, .active_prices = 16});
+  auto plan = book.make_plan();
+  const auto ask_prices = [&] {
+    std::vector<std::int64_t> prices;
+    for (const auto &order : book.snapshot())
+      if (order.side == Side::Sell)
+        prices.push_back(order.price);
+    return prices;
+  };
+  for (int index = 0; index < depth; ++index)
+    execute(book, plan, make_order(0, Side::Sell, 100 + index, 1));
+  std::int64_t worse = 100 + depth;
+  for (int turn = 0; turn < 24; ++turn) {
+    const auto before = ask_prices();
+    CHECK(before.size() == static_cast<std::size_t>(depth));
+    auto take = make_order(1, Side::Buy, before.front(), 1);
+    execute(book, plan, take);
+    auto after = ask_prices();
+    CHECK(after.size() == before.size() - 1);
+    for (std::size_t index = 0; index < after.size(); ++index)
+      CHECK(after[index] == before[index + 1]);
+    execute(book, plan, make_order(0, Side::Sell, worse, 1));
+    after = ask_prices();
+    CHECK(after.front() == before[1]);
+    CHECK(after.back() == worse);
+    ++worse;
+  }
+
+  const auto cancel_price = [&](std::int64_t price) {
+    const auto orders = book.snapshot();
+    std::uint64_t id = 0;
+    for (const auto &order : orders)
+      if (order.side == Side::Sell && order.price == price)
+        id = order.order_id;
+    CHECK(id != 0);
+    execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = id});
+  };
+  auto prices = ask_prices();
+  const auto near_head = prices[1];
+  const auto near_tail = prices[prices.size() - 2];
+  cancel_price(near_head);
+  prices.erase(prices.begin() + 1);
+  auto left = ask_prices();
+  CHECK(left == prices);
+  cancel_price(near_tail);
+  prices.erase(prices.end() - 2);
+  left = ask_prices();
+  CHECK(left == prices);
+
+  execute(book, plan, make_order(0, Side::Buy, 90, 1));
+  const auto bid_mid = execute(book, plan, make_order(0, Side::Buy, 80, 1));
+  const auto bid_low = execute(book, plan, make_order(0, Side::Buy, 70, 1));
+  execute(book, plan, make_order(1, Side::Sell, 90, 1));
+  const auto bids = book.snapshot();
+  std::vector<std::uint64_t> bid_ids;
+  for (const auto &order : bids)
+    if (order.side == Side::Buy)
+      bid_ids.push_back(order.order_id);
+  CHECK(bid_ids.size() == 2);
+  CHECK(bid_ids[0] == bid_mid && bid_ids[1] == bid_low);
+}
+
 } // namespace
 
 /// @brief Executes the matcher† unit cases with failures reported to CTest.
@@ -802,6 +872,7 @@ int main() {
     reserved_order_ids_are_rejected_after_a_deletion();
     head_cancel_keeps_an_interior_hole();
     full_price_reuses_the_consumed_head();
+    removing_the_best_price_keeps_ring_order();
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "matcher_test: " << error.what() << '\n';

@@ -445,8 +445,9 @@ its own CPU. BlueZone sends the encoded frames to the subscriber.
 
 The best-price-first sequence of [price levels](#price-level) on one side of one
 [instrument](#instrument). Each instrument has a [bid](#bid) ring and an [ask](#ask) ring. The head is the
-best price: the highest bid, or the lowest ask. A new best price is written at the head.
-A price between two others shifts level headers only. The [sweep](#sweep) reads from the
+best price: the highest bid, or the lowest ask. A new best price is written at the head,
+and removing the best price advances the head. A price inserted between two others
+shifts the later headers. A price removed from between them shifts the shorter side. The [sweep](#sweep) reads from the
 head and stops at the first price that does not cross. Each level holds a contiguous run
 of [arena](#arena) slot indices in [price-time priority](#price-time-priority) order.
 [`SideRing`](../include/compute_trade/matcher.hpp#L181) · [Matcher memory layout](architecture.md#matcher-memory-layout)

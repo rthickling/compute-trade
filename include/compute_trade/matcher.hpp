@@ -175,7 +175,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
     bool occupied{};
   };
 
-  /// @brief Best-price-first ring† of level-pool indices. A new best price is inserted at the head.
+  /// @brief Best-price-first ring† of level-pool indices. A new best price is inserted at the head, and removing it advances the head.
   struct SideRing {
     std::uint32_t head{};
     std::uint32_t count{};
@@ -881,12 +881,24 @@ private:
     ++ring.count;
   }
 
-  /// @brief Removes one price level† from a side ring† and closes the gap it leaves.
+  /// @brief Removes one price level† from a side ring†.
+  /// @details The best price is logical zero: the head advances and no other level moves.
+  /// An interior price shifts the shorter side, the levels before it or the levels after it.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void ring_erase(SideRing &ring, std::uint32_t logical) {
     const auto size = ring.index.size();
-    for (std::uint32_t index = logical; index + 1 < ring.count; ++index)
-      ring.index[(ring.head + index) % size] = ring.index[(ring.head + index + 1) % size];
+    const auto after = ring.count - logical - 1;
+    if (after < logical) {
+      // The prices after the hole are fewer. Slide those headers toward the head.
+      for (std::uint32_t index = logical; index + 1 < ring.count; ++index)
+        ring.index[(ring.head + index) % size] = ring.index[(ring.head + index + 1) % size];
+    } else {
+      // The prices before the hole are fewer, or the two sides are the same length.
+      // Removing the best price takes this path and moves no header.
+      for (std::uint32_t index = logical; index > 0; --index)
+        ring.index[(ring.head + index) % size] = ring.index[(ring.head + index - 1) % size];
+      ring.head = static_cast<std::uint32_t>((ring.head + 1) % size);
+    }
     --ring.count;
   }
 

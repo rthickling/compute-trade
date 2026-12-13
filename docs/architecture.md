@@ -18,8 +18,9 @@ the requested CPU assignments. A CPU value of `-1` requests automatic selection.
 The matcher keeps one directory entry for each configured instrument, at most
 32, sorted by id. Each entry holds that id, a buy [ring], and a sell [ring].
 A command finds its entry with one binary search. The best price is the head
-of the ring. A new best price is inserted there. A price between two others
-shifts level headers only. Each price owns a span of [arena] [slot] indices.
+of the ring. A new best price is inserted there, and removing the best price
+advances the head. A price inserted between two others shifts the later
+headers. A price removed from between them shifts the shorter side. Each price owns a span of [arena] [slot] indices.
 The [FIFO] is circular in that span: taking the head frees its index, and the
 next order at that price is written there. The [sweep] reads from the head.
 Cancel and replace find an order through the open-addressed id table. A cancel
