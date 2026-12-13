@@ -23,8 +23,8 @@ shifts level headers only. Each price owns a contiguous run of [arena] [slot] in
 the [sweep] reads that run from the head. Cancel and replace find an order
 through the open-addressed id table. A cancel of the head advances the head and
 drops leading [holes]. A cancel further along writes `no_slot` into that index
-and leaves the hole in the run. The [cursor] `tomb_at` is the earliest known
-hole, and `compact_from` is the cursor where compaction resumes. Either value
+and leaves the hole in the run. The [cursor] [`tomb_at`](../include/compute_trade/matcher.hpp#L173) is the earliest known
+hole, and [`compact_from`](../include/compute_trade/matcher.hpp#L174) is the cursor where compaction resumes. Either value
 is `no_slot` while that index is unknown. When holes outnumber live orders,
 that command rewrites at most 16 index entries and leaves the rest for a later
 command. Disconnect walks a session index chain in order-id order. Commit reserves the incoming order's [slot] before it removes
@@ -35,7 +35,7 @@ maps an exchange Order ID to a [slot]. A removed id leaves a tombstone so a late
 probe can continue. A [hole] is the empty index left in a price's FIFO run.
 The table is rebuilt when live entries and tombstones would
 fill more than half of it. Its length is a power of two. The first bucket is the
-low bits of `id_hash_multiplier * order id`. That multiplier, `0x9E3779B185EBCA87`,
+low bits of [`id_hash_multiplier`](../build/doxygen/html/classcompute__trade_1_1Matcher.html#matcher_id_hash_multiplier) times the order id. That multiplier, `0x9E3779B185EBCA87`,
 is xxHash's 64-bit prime `PRIME64_1`, taken from the fractional part of the golden
 ratio. An odd multiplier is one-to-one on 64-bit ids, so different ids still have
 different products. Two ids share a bucket because the mask keeps the low bits,
@@ -88,6 +88,9 @@ An [exchange Order ID] is unique during the run and is stable across a
 successful [amendment]. Cancel and amend look it up by [instrument], side and
 firm. When both IDs are present the exchange Order ID takes precedence.
 Requests addressed only by Original [Client Order ID] are rejected.
+A zero or all-ones [exchange Order ID] is how that request is addressed.
+[`Matcher::prepare`](../build/doxygen/html/classcompute__trade_1_1Matcher.html#matcher_prepare)
+rejects both before the id table is probed.
 
 Each [resting order] records its instrument, side, [maker] price, remaining
 quantity, executed quantity, priority, firm and original session. A [limit

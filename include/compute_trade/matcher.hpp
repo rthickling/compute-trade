@@ -190,7 +190,9 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
     SideRing sell;
     InstrumentBook(std::uint32_t id, const Rebind<std::uint32_t> &allocator)
         : instrument(id), buy(allocator), sell(allocator) {}
+    /// @brief Buy or sell ring† for this instrument†.
     SideRing &ring(Side side) noexcept { return side == Side::Buy ? buy : sell; }
+    /// @brief Buy or sell ring† for this instrument†.
     const SideRing &ring(Side side) const noexcept { return side == Side::Buy ? buy : sell; }
   };
 
@@ -213,9 +215,10 @@ public:
   /// @brief Largest instrument† directory a command binary-searches.
   static constexpr std::size_t max_instruments = 32;
 
+  /// @anchor matcher_id_hash_multiplier
   /// @brief Odd 64-bit id-table multiplier, xxHash prime `PRIME64_1`.
   /// @details Taken from the fractional part of the golden ratio so consecutive
-  /// exchange Order IDs† step across the power-of-two table.
+  /// exchange order IDs† step across the power-of-two table.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   static constexpr std::uint64_t id_hash_multiplier = 0x9E3779B185EBCA87ull;
 
@@ -296,7 +299,12 @@ public:
     return plan;
   }
 
+  /// @anchor matcher_prepare
   /// @brief Resets and fills a plan† using the current book† without mutating it.
+  /// @details Zero and the all-ones exchange order ID† are rejected before the id
+  /// table is probed. All ones is the Optiq† null order ID: a request addressed
+  /// only by the original client order ID†.
+  /// @see [Order entry and ownership](../../docs/architecture.md#order-entry-and-ownership)
   void prepare(const MatchCommand &request, MatchPlan &plan) const {
     plan.kind = request.kind;
     plan.rejection = {};
@@ -322,8 +330,9 @@ public:
     if (request.kind == CommandKind::New)
       return prepare_new(request, which, plan);
 
-    // Zero is an empty id-table slot. All ones is a tombstone and the Optiq null Order ID,
-    // so a request addressed only by Original Client Order ID must not probe.
+    // Zero is an empty id-table entry. All ones is a tombstone and the Optiq† null
+    // exchange order ID†, so a request addressed only by the original client order ID†
+    // must not probe.
     if (request.order_id == 0 || request.order_id == null_order_id)
       return reject(plan, "unknown_order");
 
@@ -411,6 +420,8 @@ public:
   }
 
   /// @return A copy of the live book† in instrument†, side, best-price and FIFO† order.
+  /// @brief Copies every resting order†, best price† first and FIFO† order within each price level†.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   [[nodiscard]] std::vector<BookOrder> snapshot() const {
     std::vector<BookOrder> orders;
     orders.reserve(live_slots_);
@@ -445,6 +456,8 @@ private:
             .session = stored.session};
   }
 
+  /// @brief Sorted-directory index of an instrument†, or one past the last entry when this
+  /// matcher† does not list it.
   [[nodiscard]] std::uint32_t find_instrument(std::uint32_t instrument) const {
     const auto found = std::lower_bound(
         books_.begin(), books_.end(), instrument,
@@ -454,10 +467,12 @@ private:
     return static_cast<std::uint32_t>(found - books_.begin());
   }
 
+  /// @brief Level-pool index of the price† `logical` steps from the best price† in a side ring†.
   [[nodiscard]] std::uint32_t ring_at(const SideRing &ring, std::uint32_t logical) const {
     return ring.index[(ring.head + logical) % ring.index.size()];
   }
 
+  /// @brief Logical ring† position of a price†, or `ring.count` when that price level† is absent.
   [[nodiscard]] std::uint32_t find_level(const SideRing &ring, std::int64_t price) const {
     for (std::uint32_t logical = 0; logical < ring.count; ++logical)
       if (level_pool_[ring_at(ring, logical)].price == price)
@@ -476,22 +491,27 @@ private:
     return ring.count;
   }
 
+  /// @brief Whether this instrument† and side already have a price level† at `price`.
   [[nodiscard]] bool has_price(std::uint32_t which, Side side, std::int64_t price) const {
     const auto &ring = books_[which].ring(side);
     return find_level(ring, price) < ring.count;
   }
 
+  /// @brief Maker† or taker† side of a fill†: the order id, the quantity still resting, and the
+  /// firm† and session†.
   static MatchFillParty fill_party(const BookOrder &order,
                                   std::uint64_t remaining) noexcept {
     return {order.order_id, remaining, order.firm, order.session};
   }
 
+  /// @brief Book change† for an order whose resting quantity is `remaining`.
   static ChangedOrder changed_order(const BookOrder &order,
                                     std::uint64_t remaining) noexcept {
     return {order.order_id, order.priority, order.price, remaining, order.instrument,
             order.firm, order.side, order.session};
   }
 
+  /// @brief Stores the reject† reason and clears the plan†'s order, book changes† and fills†.
   static void reject(MatchPlan &plan, std::string_view reason) noexcept {
     plan.rejection = reason;
     plan.result = {};
@@ -501,16 +521,22 @@ private:
     plan.reservations_released = 0;
   }
 
+  /// @brief Appends a removal book change† and counts that resting order† as released by the plan†.
   static void append_removal(MatchPlan &plan, const BookOrder &removed) {
     plan.changes.push_back({BookChangeKind::Remove, changed_order(removed, 0)});
     ++plan.reservations_released;
   }
 
+  /// @brief Appends a removal for every resting order† on one session†, from the oldest order id.
+  /// @see [Disconnect and replay](../../docs/architecture.md#disconnect-and-replay)
   void prepare_disconnect(std::size_t session, MatchPlan &plan) const {
     for (auto slot = session_orders_[session].head; slot != no_slot; slot = session_next_[slot])
       append_removal(plan, book_order(slot, session_level_[slot]));
   }
 
+  /// @brief Plans a new limit order†, sweeps† the opposite ring†, then rests any remainder that fits.
+  /// @details An order past the live-order, session† or active-price limit is rejected after the sweep†.
+  /// @see [Order entry and ownership](../../docs/architecture.md#order-entry-and-ownership)
   void prepare_new(const MatchCommand &request, std::uint32_t which,
                    MatchPlan &plan) const {
     if (request.order_type != optiq::limit_order || request.price <= 0 ||
@@ -545,6 +571,10 @@ private:
         {BookChangeKind::Add, changed_order(plan.result, plan.result.remaining)});
   }
 
+  /// @brief Plans a cancel-replace† of a resting order†.
+  /// @details The same price† and no increase in resting quantity keep price-time priority†.
+  /// A new price† or a larger remainder takes a new priority and may sweep†.
+  /// @see [Order entry and ownership](../../docs/architecture.md#order-entry-and-ownership)
   void prepare_replace(const MatchCommand &request, std::uint32_t which,
                        std::uint32_t level, MatchPlan &plan) const {
     const BookOrder original = book_order(ids_[find_id(request.order_id)].slot, level);
@@ -584,6 +614,10 @@ private:
     }
   }
 
+  /// @brief Records fills† from the best price† of the opposite ring† while the incoming order
+  /// still crosses†.
+  /// @details The return value is how many of those price levels† the sweep† would empty.
+  /// @see [Order entry and ownership](../../docs/architecture.md#order-entry-and-ownership)
   std::size_t plan_sweep(MatchPlan &plan, std::uint32_t which) const {
     BookOrder &incoming = plan.result;
     const auto opposite = incoming.side == Side::Buy ? Side::Sell : Side::Buy;
@@ -642,6 +676,8 @@ private:
     return slot;
   }
 
+  /// @brief Returns an arena† slot† to the free list.
+  /// @details The caller tombstones the exchange order ID† before this returns the slot†.
   void recycle(std::uint32_t slot) noexcept {
     orders_[slot] = {};
     session_prev_[slot] = no_slot;
@@ -680,6 +716,9 @@ private:
     }
   }
 
+  /// @brief Appends an arena† slot† to its session† chain and records the price level† that slot† rests on.
+  /// @details New exchange order IDs† are issued in order, so the chain stays in order-id order.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void session_append(SessionIndex session, std::uint32_t slot,
                       std::uint32_t level) noexcept {
     auto &list = session_orders_[session];
@@ -694,6 +733,9 @@ private:
     ++list.count;
   }
 
+  /// @brief Unlinks an arena† slot† from its session† chain.
+  /// @details Orders that remain stay in order-id order for a later disconnect.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void session_unlink(SessionIndex session, std::uint32_t slot) noexcept {
     auto &list = session_orders_[session];
     const auto previous = session_prev_[slot];
@@ -711,6 +753,10 @@ private:
     --list.count;
   }
 
+  /// @brief Moves one arena† slot† to the tail of the price† it now rests at.
+  /// @details A cancel-replace† that takes a new priority leaves the same slot†. An emptied
+  /// price level† is dropped. The session† chain's level index and the id table record the new level.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void move_to_tail(std::uint32_t slot, std::uint32_t old, const BookOrder &replacement) {
     const auto which = level_pool_[old].instrument_index;
     assert(books_[which].instrument == replacement.instrument);
@@ -724,6 +770,9 @@ private:
     set_level(replacement.order_id, level);
   }
 
+  /// @brief Drops a resting order† from its session† chain and its price† FIFO†, then releases the slot†.
+  /// @details The price level† is dropped when it has no live order left.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void remove_order(std::uint64_t id) {
     const auto located = find_id(id);
     assert(located < ids_.size());
@@ -736,6 +785,8 @@ private:
     release(id);
   }
 
+  /// @brief Writes priority, remaining quantity and executed quantity into an arena† slot†.
+  /// @details The exchange order ID†, firm† and session† stay as stored.
   void write_slot(std::uint32_t slot, const BookOrder &order) noexcept {
     auto &stored = orders_[slot];
     assert(stored.order_id == order.order_id);
@@ -745,6 +796,9 @@ private:
     stored.executed = order.executed;
   }
 
+  /// @brief Returns the level-pool index for a price†, creating that price level† in ring†
+  /// order when it is absent.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   std::uint32_t ensure_level(std::uint32_t which, Side side, std::int64_t price) {
     SideRing &ring = books_[which].ring(side);
     const auto existing = find_level(ring, price);
@@ -777,6 +831,9 @@ private:
     return id;
   }
 
+  /// @brief Removes an empty price level† from its side ring† and returns the level header to the free list.
+  /// @details The FIFO† span stays allocated until the slab is packed.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void drop_level(std::uint32_t level_id) {
     Level &level = level_pool_[level_id];
     SideRing &ring = books_[level.instrument_index].ring(level.side);
@@ -791,6 +848,10 @@ private:
     --live_levels_;
   }
 
+  /// @brief Inserts a level-pool index at a logical position in a side ring†.
+  /// @details A new best price† is written at the head. A price† further along shifts each
+  /// later header by one.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void ring_insert(SideRing &ring, std::uint32_t logical, std::uint32_t level_id) {
     const auto size = ring.index.size();
     if (logical == 0) {
@@ -804,6 +865,8 @@ private:
     ++ring.count;
   }
 
+  /// @brief Removes one price level† from a side ring† and closes the gap it leaves.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void ring_erase(SideRing &ring, std::uint32_t logical) {
     const auto size = ring.index.size();
     for (std::uint32_t index = logical; index + 1 < ring.count; ++index)
@@ -811,6 +874,9 @@ private:
     --ring.count;
   }
 
+  /// @brief Bump-allocates a contiguous run of FIFO† index entries.
+  /// @details The slab is packed first when the bump would pass the end of the buffer.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   std::uint32_t take_span(std::uint32_t capacity) {
     if (fifo_bump_ + capacity > fifo_.size())
       pack_fifo();
@@ -821,6 +887,10 @@ private:
     return begin;
   }
 
+  /// @brief Rewrites every live price† FIFO† into a fresh prefix of the slab and drops the holes†.
+  /// @details The packed buffer is swapped in, and both cursors† are cleared because each
+  /// run starts at its head.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void pack_fifo() {
     std::uint32_t bump = 0;
     for (Level &level : level_pool_) {
@@ -855,6 +925,9 @@ private:
     fifo_bump_ = bump;
   }
 
+  /// @brief Drops holes† at the tail of a price† FIFO†, up to the compact budget.
+  /// @details A cursor† that no longer names a hole† inside the live run is cleared.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void trim_trailing(Level &level) {
     std::uint32_t skipped = 0;
     while (skipped < compact_budget && level.tail > level.head &&
@@ -877,8 +950,9 @@ private:
     }
   }
 
-  /// @brief Rewrites at most `compact_budget` index entries, leaving later holes for
+  /// @brief Rewrites at most `compact_budget` index entries, leaving later holes† for
   /// a later command. Live order ids keep their FIFO† order.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void compact_bounded(Level &level) {
     trim_trailing(level);
     if (level.live == 0 || level.dead == 0)
@@ -925,7 +999,7 @@ private:
       ++examined;
     }
     if (read >= end) {
-      // The write cursor is the first hole, so the prefix holds only live indices.
+      // The write cursor† is the first hole†, so the prefix names only live slots†.
 #ifndef NDEBUG
       for (auto index = level.begin + level.head; index < write; ++index)
         assert(fifo_[index] != no_slot);
@@ -964,6 +1038,10 @@ private:
     level.compact_from = no_slot;
   }
 
+  /// @brief Places an arena† slot† at the tail of a price† FIFO†.
+  /// @details A full span is compacted, then packed to its front, and grown into a new
+  /// span when it is still full.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void append_fifo(std::uint32_t level_id, std::uint32_t slot) {
     Level &level = level_pool_[level_id];
     if (level.tail == level.capacity) {
@@ -1000,6 +1078,10 @@ private:
     ++level.live;
   }
 
+  /// @brief Removes one arena† slot† from its price† FIFO† and updates the hole† cursors†.
+  /// @details An unknown cursor† stays unknown. Head removal can clear `tomb_at` while an
+  /// interior hole† remains, and a later cancel must not be recorded in front of that hole†.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void unlink_fifo(std::uint32_t level_id, std::uint32_t slot) {
     Level &level = level_pool_[level_id];
     const auto absolute = slot_at_[slot];
@@ -1019,14 +1101,14 @@ private:
     // name a live slot†. Compaction starts at tomb_at and, on reaching the tail,
     // sets dead to 0, so the interior hole leaves the dead count.
     //
-    // This cancel created the only hole in the run.
+    // This cancel created the only hole† in the run.
     const bool only_hole = level.dead == 1;
-    // The known cursor is further along, so the earliest hole moves back.
+    // The known cursor† is further along, so the earliest hole† moves back.
     const bool before_known_cursor =
         level.tomb_at != no_slot && absolute < level.tomb_at;
-    // compact_from, the resume cursor, ends a prefix already scanned as live
-    // while the earliest-hole cursor is unknown. A hole in that prefix is the
-    // earliest hole.
+    // compact_from, the resume cursor†, ends a prefix already scanned as live
+    // while the earliest-hole cursor† is unknown. A hole† in that prefix is the
+    // earliest hole†.
     const bool before_live_prefix =
         level.tomb_at == no_slot && level.compact_from != no_slot &&
         absolute < level.compact_from;
@@ -1060,13 +1142,20 @@ private:
       compact_bounded(level);
   }
 
-  /// @brief Mixes an exchange Order ID† before the id table selects a bucket.
-  /// @details Multiplies by @ref id_hash_multiplier. Callers keep the low bits of the product.
+  /// @brief Mixes an exchange order ID† before the id table selects a bucket.
+  /// @details Multiplies by @ref matcher_id_hash_multiplier. Callers keep the low bits of the product.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   static std::size_t mix(std::uint64_t order_id) noexcept {
     return static_cast<std::size_t>(order_id * id_hash_multiplier);
   }
 
+  /// @brief Finds the id-table index of an exchange order ID†.
+  /// @details Returns `ids_.size()` for an absent id. Zero and the all-ones id return
+  /// that miss without probing: zero is an empty entry, and all ones is a tombstone
+  /// and the Optiq† null exchange order ID†.
+  /// @see [Order entry and ownership](../../docs/architecture.md#order-entry-and-ownership)
   [[nodiscard]] std::size_t find_id(std::uint64_t order_id) const noexcept {
+    // Zero is an empty entry. All ones is a tombstone, and a probe would stop on the first one.
     if (order_id == 0 || order_id == null_order_id)
       return ids_.size();
     auto index = mix(order_id) & (ids_.size() - 1);
@@ -1081,6 +1170,9 @@ private:
     return ids_.size();
   }
 
+  /// @brief Stores an exchange order ID†, reusing the first tombstone on its probe.
+  /// @details A live duplicate, or a table with no empty entry, is a logic error.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   std::size_t insert_id(std::uint64_t order_id, std::uint32_t slot, std::uint32_t level) {
     auto index = mix(order_id) & (ids_.size() - 1);
     std::size_t tombstone = ids_.size();
@@ -1103,6 +1195,8 @@ private:
     throw std::logic_error("id table is full");
   }
 
+  /// @brief Rebuilds the id table from live entries so a later probe walks those entries.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void compact_ids() {
     std::vector<IdEntry, IdAllocator> fresh(ids_.size(), {}, ids_.get_allocator());
     ids_.swap(fresh);
@@ -1113,6 +1207,9 @@ private:
     }
   }
 
+  /// @brief Replaces a live id-table entry with a tombstone.
+  /// @details The table is rebuilt once live entries and tombstones fill more than half of it.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void forget_id(std::uint64_t order_id) {
     const auto index = find_id(order_id);
     assert(index < ids_.size());
@@ -1123,12 +1220,14 @@ private:
       compact_ids();
   }
 
+  /// @brief Points a live exchange order ID† at the level-pool index that now holds its price†.
   void set_level(std::uint64_t order_id, std::uint32_t level) {
     const auto index = find_id(order_id);
     assert(index < ids_.size());
     ids_[index].level = level;
   }
 
+  /// @brief Tombstones an exchange order ID† and returns its arena† slot† to the free list.
   void release(std::uint64_t order_id) {
     const auto index = find_id(order_id);
     assert(index < ids_.size());
@@ -1137,7 +1236,12 @@ private:
     recycle(slot);
   }
 
+// The body is compiled only for debug builds. Clang treats variables that are read
+// only by assert as unused when NDEBUG removes those asserts.
 #ifndef NDEBUG
+  /// @brief Walks rings†, the id table, session† chains and the free list after a commit.
+  /// @details Debug builds check the hole† cursors† here. Release builds, including the
+  /// matcher† benchmark, omit the walk.
   void audit_arena() const {
     std::size_t seen_levels = 0;
     std::size_t seen_orders = 0;

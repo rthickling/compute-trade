@@ -562,11 +562,14 @@ void churn_reclaims_a_full_price_without_exhausting_the_slab() {
   }
 }
 
-/// @brief A Cancel or Replace that carries only the Optiq null Order ID is rejected.
-/// @details The all-ones id is also the id-table tombstone. The deleted order is planted in
-/// that id's first probe slot, so a lookup would otherwise return the tombstone.
+/// @brief A cancel or cancel-replace† carrying only the Optiq† null order ID is rejected.
+/// @details The all-ones exchange order ID† is also the id-table tombstone. The deleted
+/// order is planted in that id's first probe bucket, so a lookup would otherwise return
+/// the tombstone.
+/// @see [Order entry and ownership](../docs/architecture.md#order-entry-and-ownership)
 void reserved_order_ids_are_rejected_after_a_deletion() {
   constexpr auto reserved = std::numeric_limits<std::uint64_t>::max();
+  // The matcher† sizes this id table to 16 buckets when live_orders_total is 4.
   constexpr std::size_t table = 16;
   const auto mix = [](std::uint64_t id) {
     return static_cast<std::size_t>(id * Matcher<>::id_hash_multiplier);
@@ -606,10 +609,11 @@ void reserved_order_ids_are_rejected_after_a_deletion() {
   CHECK(snapshot.size() == 1 && snapshot[0].order_id == *kept);
 }
 
-/// @brief A head cancel must not hide an older interior hole from a later cancel.
-/// @details Removing the head clears the hole cursor while the interior hole remains.
-/// The later cancel must not place that cursor past the hole: the debug audit rejects
-/// it, and compaction then undercounts the dead entries.
+/// @brief A head cancel must not hide an older interior hole† from a later cancel.
+/// @details Removing the head clears the hole† cursor† while the interior hole† remains.
+/// The later cancel must not place that cursor† past the hole†. The debug audit rejects
+/// that cursor†, and compaction then undercounts the dead entries.
+/// @see [Matcher memory layout](../docs/architecture.md#matcher-memory-layout)
 void head_cancel_keeps_an_interior_hole() {
   Matcher book({1}, 1, {});
   auto plan = book.make_plan();
@@ -627,7 +631,7 @@ void head_cancel_keeps_an_interior_hole() {
   const auto fifth = rest();
   cancel(third);
   cancel(first);
-  // Fifth stays at the tail, so fourth's hole is not trimmed away.
+  // Fifth stays at the tail, so fourth's hole† is not trimmed away.
   cancel(fourth);
   const auto left = book.snapshot();
   CHECK(left.size() == 2);
@@ -642,7 +646,7 @@ void head_cancel_keeps_an_interior_hole() {
   cancel(posted);
   CHECK(book.snapshot().empty());
 
-  // Enough holes that the later cancel compacts. The earlier hole must still be counted.
+  // Enough holes† that the later cancel compacts. The earlier hole† must still be counted.
   Matcher crowded({1}, 1, {});
   plan = crowded.make_plan();
   const auto cancel_crowded = [&](std::uint64_t id) {
