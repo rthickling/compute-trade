@@ -21,8 +21,9 @@ A command finds its entry with one binary search. A resting order locates its
 price once. The best price is the head: a new or existing best price is
 recognised there, and any other price is one binary search of the ring.
 Insertion reuses that position. Removing the best price advances the head. A
-price inserted between two others shifts the later headers. A price removed
-from between them shifts the shorter side. Each price owns a span of [arena] [slot] indices.
+price inserted between two others shifts the later 32-bit indices into the
+level pool. A price removed from between them shifts the shorter side of those
+indices. Each price owns a span of [arena] [slot] indices.
 The [FIFO] is circular in that span: taking the head frees its index, and the
 next order at that price is written there. The [sweep] reads from the head.
 Cancel and replace find an order through the open-addressed id table. A cancel

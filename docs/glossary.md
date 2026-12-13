@@ -449,8 +449,8 @@ best price: the highest bid, or the lowest ask. A resting order locates its pric
 once: the head recognises a new or existing best price, and any other price is one
 binary search. Insertion reuses that position. A new best price is written at the
 head, and removing the best price advances the head. A price inserted between two
-others shifts the later headers. A price removed from between them shifts the
-shorter side. The [sweep](#sweep) reads from the
+others shifts the later 32-bit indices into the level pool. A price removed from
+between them shifts the shorter side of those indices. The [sweep](#sweep) reads from the
 head and stops at the first price that does not cross. Each level holds a contiguous run
 of [arena](#arena) slot indices in [price-time priority](#price-time-priority) order.
 [`SideRing`](../include/compute_trade/matcher.hpp#L189) · [Matcher memory layout](architecture.md#matcher-memory-layout)

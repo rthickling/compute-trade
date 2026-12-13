@@ -23,7 +23,8 @@ run of [arena] slot indices in [FIFOs] order. The run is circular in its span, s
 the index freed by a head removal is where the next order at that price is written.
 The [sweep] starts at the head of the opposite ring and skips cancel gaps. A cancel
 of the head advances the head. Emptying the best price advances that side ring's head.
-A price removed from inside the ring shifts the shorter side.
+A price removed from inside the ring shifts the shorter side of the 32-bit
+level-pool indices.
 A resting order locates its price once. The best price is recognised from the head;
 any other price is one binary search, and insertion reuses that position.
 A cancel elsewhere leaves a tombstone. When dead indices outnumber live orders,
