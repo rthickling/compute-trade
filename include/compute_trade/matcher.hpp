@@ -231,10 +231,14 @@ public:
   static constexpr std::uint64_t id_hash_multiplier = 0x9E3779B185EBCA87ull;
 
   /// @brief Least power-of-two id-table length strictly above twice the arena†.
-  /// @details The arena† holds `live_orders + 1` slots†. The constructor rejects a
-  /// capacity that does not fit in 32 bits.
+  /// @details The arena† holds `live_orders + 1` slots†. The count must fit in
+  /// 32 bits, the same limit the constructor enforces. On the supported target
+  /// that doubled length fits in `std::size_t`.
+  /// @throws std::invalid_argument If `live_orders` is not in that range.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
-  static constexpr std::size_t id_table_size(std::size_t live_orders) noexcept {
+  static constexpr std::size_t id_table_size(std::size_t live_orders) {
+    if (live_orders >= std::numeric_limits<std::uint32_t>::max())
+      throw std::invalid_argument("matcher capacity is too large");
     std::size_t table = 2;
     const auto slots = live_orders + 1;
     while (table <= slots * 2)

@@ -1003,6 +1003,28 @@ void cancelling_the_newest_wrapped_order_retreats_the_tail() {
   check(live);
 }
 
+/// @brief Direct id-table sizing rejects the counts the constructor rejects.
+/// @details A count past 32 bits would wrap the doubled length. The largest
+/// accepted count still returns the next power of two.
+void id_table_size_rejects_counts_outside_the_constructor_limit() {
+  const auto rejected = [](std::size_t live_orders) {
+    try {
+      Matcher<>::id_table_size(live_orders);
+    } catch (const std::invalid_argument &) {
+      return true;
+    }
+    return false;
+  };
+  CHECK(rejected(std::numeric_limits<std::uint32_t>::max()));
+  CHECK(rejected(std::numeric_limits<std::size_t>::max()));
+  constexpr auto largest_live = std::numeric_limits<std::uint32_t>::max() - 1;
+  const auto table = Matcher<>::id_table_size(largest_live);
+  const auto twice_arena = (static_cast<std::size_t>(largest_live) + 1) * 2;
+  CHECK(table > twice_arena);
+  CHECK(table / 2 <= twice_arena);
+  CHECK((table & (table - 1)) == 0);
+}
+
 } // namespace
 
 /// @brief Executes the matcher† unit cases with failures reported to CTest.
@@ -1027,6 +1049,7 @@ int main() {
     cancelling_the_newest_wrapped_order_retreats_the_tail();
     removing_the_best_price_keeps_ring_order();
     located_price_is_reused_on_insertion();
+    id_table_size_rejects_counts_outside_the_constructor_limit();
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "matcher_test: " << error.what() << '\n';
