@@ -121,8 +121,8 @@ struct MatchPlan {
 /// @details The caller sequences† and authorizes requests, reserves external output capacity,
 /// then commits the plan† while it still describes the same book† state. The
 /// instrument† directory has at most 32 entries, each an id with a buy ring† and a
-/// sell ring†, best price† first. Each price owns a contiguous run of
-/// arena† slot† indices. A removed order leaves a hole† in that run. Cancel and replace probe the id table. Disconnect walks a session
+/// sell ring†, best price† first. Each price's FIFO† is circular in its span: taking the head
+/// frees that index for the next append. An interior removal leaves a hole†. Cancel and replace probe the id table. Disconnect walks a session
 /// index chain in order-id order. A command rewrites at most 16 holes†
 /// when those holes† outnumber the live orders on a level.
 /// The
@@ -158,7 +158,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   };
   static_assert(sizeof(IdEntry) == 16);
 
-  /// @brief One price† in a side ring†. Its FIFO† run `[begin + head, begin + tail)` holds slot† indices. A `no_slot` entry still in that run is a hole†. `tomb_at` and `compact_from` are cursors†.
+  /// @brief One price† in a side ring†. Its FIFO† is circular in `[begin, begin + capacity)`. `head` is the oldest index and `tail` is the next append, or `capacity` when a linear run fills the span. A `no_slot` entry still in the run is a hole†. `tomb_at` and `compact_from` are cursors†.
   struct Level {
     std::int64_t price{};
     std::uint32_t instrument_index{};
@@ -444,8 +444,9 @@ public:
       for (const SideRing *ring : {&books_[instrument].buy, &books_[instrument].sell}) {
         for (std::uint32_t logical = 0; logical < ring->count; ++logical) {
           const Level &level = level_pool_[ring_at(*ring, logical)];
-          for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
-            const auto slot = fifo_[level.begin + offset];
+          const auto occupied = fifo_occupied(level);
+          for (std::uint32_t step = 0; step < occupied; ++step) {
+            const auto slot = fifo_[fifo_absolute(level, step)];
             if (slot != no_slot)
               orders.push_back(book_order(slot, ring_at(*ring, logical)));
           }
@@ -647,9 +648,9 @@ private:
         break;
       ++plan.price_visits;
       std::uint32_t removed_here = 0;
-      for (std::uint32_t offset = level.head;
-           offset < level.tail && incoming.remaining != 0; ++offset) {
-        const auto slot = fifo_[level.begin + offset];
+      const auto occupied = fifo_occupied(level);
+      for (std::uint32_t step = 0; step < occupied && incoming.remaining != 0; ++step) {
+        const auto slot = fifo_[fifo_absolute(level, step)];
         if (slot == no_slot)
           continue;
         if (plan.fills.size() == limits_.matching_max_fills) {
@@ -889,6 +890,48 @@ private:
     --ring.count;
   }
 
+  /// @brief Number of FIFO† indices still in the run, including holes†.
+  static std::uint32_t fifo_occupied(const Level &level) noexcept {
+    return level.live + level.dead;
+  }
+
+  /// @brief The run has reused a consumed head and continued from the start of the span.
+  /// @details A linear run keeps `tail` past `head`, or equal to `capacity` when the
+  /// orders fill the span. Interior holes† stay on that linear run.
+  static bool fifo_wrapped(const Level &level) noexcept {
+    return level.tail <= level.head && fifo_occupied(level) > 0;
+  }
+
+  /// @brief Absolute `fifo_` index of the entry `step` places from the oldest.
+  static std::uint32_t fifo_absolute(const Level &level, std::uint32_t step) noexcept {
+    if (!fifo_wrapped(level))
+      return level.begin + level.head + step;
+    const auto first = level.capacity - level.head;
+    const auto offset = step < first ? level.head + step : step - first;
+    return level.begin + offset;
+  }
+
+  /// @brief Copies a wrapped FIFO† into a linear run starting at the front of its span.
+  /// @details Hole† cursors† address a linear run. This copy runs when a cancel is about
+  /// to record an interior hole† after the run has reused its consumed prefix.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
+  void linearize_fifo(Level &level) {
+    if (!fifo_wrapped(level))
+      return;
+    assert(level.dead == 0);
+    const auto count = level.live;
+    for (std::uint32_t step = 0; step < count; ++step)
+      fifo_scratch_[step] = fifo_[fifo_absolute(level, step)];
+    for (std::uint32_t offset = 0; offset < count; ++offset) {
+      fifo_[level.begin + offset] = fifo_scratch_[offset];
+      slot_at_[fifo_scratch_[offset]] = level.begin + offset;
+    }
+    level.head = 0;
+    level.tail = count;
+    level.tomb_at = no_slot;
+    level.compact_from = no_slot;
+  }
+
   /// @brief Bump-allocates a contiguous run of FIFO† index entries.
   /// @details The slab is packed first when the bump would pass the end of the buffer.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
@@ -913,8 +956,9 @@ private:
         continue;
       const auto capacity = std::max(level.live * 2, std::uint32_t{4});
       std::uint32_t count = 0;
-      for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
-        const auto slot = fifo_[level.begin + offset];
+      const auto occupied = fifo_occupied(level);
+      for (std::uint32_t step = 0; step < occupied; ++step) {
+        const auto slot = fifo_[fifo_absolute(level, step)];
         if (slot == no_slot)
           continue;
         fifo_scratch_[bump + count] = slot;
@@ -944,6 +988,7 @@ private:
   /// @details A cursor† that no longer names a hole† inside the live run is cleared.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void trim_trailing(Level &level) {
+    assert(!fifo_wrapped(level));
     std::uint32_t skipped = 0;
     while (skipped < compact_budget && level.tail > level.head &&
            fifo_[level.begin + level.tail - 1] == no_slot) {
@@ -969,6 +1014,7 @@ private:
   /// a later command. Live order ids keep their FIFO† order.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void compact_bounded(Level &level) {
+    assert(!fifo_wrapped(level));
     trim_trailing(level);
     if (level.live == 0 || level.dead == 0)
       return;
@@ -1036,6 +1082,7 @@ private:
 
   /// @brief Packs a level's live indices to the front of its existing span.
   void reclaim_level(Level &level) {
+    assert(!fifo_wrapped(level));
     std::uint32_t count = 0;
     for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
       const auto existing = fifo_[level.begin + offset];
@@ -1054,24 +1101,26 @@ private:
   }
 
   /// @brief Places an arena† slot† at the tail of a price† FIFO†.
-  /// @details A full span is compacted, then packed to its front, and grown into a new
-  /// span when it is still full.
+  /// @details A head removal frees that index. When the linear run already fills the
+  /// span, the next append writes into the consumed prefix and leaves the other
+  /// orders where they are. Interior holes† are compacted and packed first. A span
+  /// that is still full of live orders is grown.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void append_fifo(std::uint32_t level_id, std::uint32_t slot) {
     Level &level = level_pool_[level_id];
-    if (level.tail == level.capacity) {
-      if (level.dead != 0)
+    if (fifo_occupied(level) == level.capacity) {
+      if (level.dead != 0) {
         compact_bounded(level);
-      // Head cancels leave a consumed prefix, and interior cancels leave holes.
-      // Pack the live indices to the front of this span before growing it.
-      if (level.tail == level.capacity && (level.dead != 0 || level.head != 0))
-        reclaim_level(level);
-      if (level.tail == level.capacity) {
+        if (fifo_occupied(level) == level.capacity)
+          reclaim_level(level);
+      }
+      if (fifo_occupied(level) == level.capacity) {
         const auto capacity = std::max(level.capacity * 2, std::uint32_t{4});
         const auto begin = take_span(capacity);
         std::uint32_t count = 0;
-        for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
-          const auto existing = fifo_[level.begin + offset];
+        const auto occupied = fifo_occupied(level);
+        for (std::uint32_t step = 0; step < occupied; ++step) {
+          const auto existing = fifo_[fifo_absolute(level, step)];
           if (existing == no_slot)
             continue;
           fifo_[begin + count] = existing;
@@ -1087,6 +1136,18 @@ private:
         level.compact_from = no_slot;
       }
     }
+    // Holes† still occupy a linear run that reaches the end of the span. Pack them
+    // before the append. A run with no holes† reuses the consumed prefix below.
+    if (level.tail == level.capacity && level.dead != 0) {
+      compact_bounded(level);
+      if (level.tail == level.capacity && level.dead != 0)
+        reclaim_level(level);
+    }
+    // The linear run ends at the last physical index and the prefix is free.
+    if (level.tail == level.capacity) {
+      assert(level.dead == 0 && level.head > 0);
+      level.tail = 0;
+    }
     fifo_[level.begin + level.tail] = slot;
     slot_at_[slot] = level.begin + level.tail;
     ++level.tail;
@@ -1096,9 +1157,30 @@ private:
   /// @brief Removes one arena† slot† from its price† FIFO† and updates the hole† cursors†.
   /// @details An unknown cursor† stays unknown. Head removal can clear `tomb_at` while an
   /// interior hole† remains, and a later cancel must not be recorded in front of that hole†.
+  /// Removing the oldest order when the run has no hole† only advances `head`. A wrapped
+  /// run is copied back to a linear prefix before an interior hole† is recorded.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void unlink_fifo(std::uint32_t level_id, std::uint32_t slot) {
     Level &level = level_pool_[level_id];
+    // No other hole† exists, so the oldest order is at head. Advancing head frees
+    // that index for a later append and leaves the other orders where they are.
+    if (level.dead == 0 && slot_at_[slot] == level.begin + level.head) {
+      const auto absolute = slot_at_[slot];
+      assert(absolute != no_slot);
+      fifo_[absolute] = no_slot;
+      slot_at_[slot] = no_slot;
+      --level.live;
+      ++level.head;
+      if (level.head == level.capacity)
+        level.head = 0;
+      if (level.live == 0) {
+        level.head = 0;
+        level.tail = 0;
+      }
+      return;
+    }
+    if (fifo_wrapped(level))
+      linearize_fifo(level);
     const auto absolute = slot_at_[slot];
     assert(absolute != no_slot);
     fifo_[absolute] = no_slot;
@@ -1281,18 +1363,28 @@ private:
             assert(bids ? level.price < previous_price : level.price > previous_price);
           previous_price = level.price;
           have_price = true;
-          const auto end = level.begin + level.tail;
-          if (level.tomb_at != no_slot)
-            assert(level.tomb_at >= level.begin + level.head && level.tomb_at < end &&
-                   fifo_[level.tomb_at] == no_slot);
-          if (level.compact_from != no_slot)
-            assert(level.compact_from > level.begin + level.head &&
-                   level.compact_from <= end);
+          const auto occupied = fifo_occupied(level);
           std::uint32_t live = 0;
           std::uint32_t dead = 0;
           std::uint64_t previous_priority = 0;
-          for (std::uint32_t offset = level.head; offset < level.tail; ++offset) {
-            const auto absolute = level.begin + offset;
+          if (fifo_wrapped(level)) {
+            assert(level.dead == 0);
+            assert(level.tomb_at == no_slot && level.compact_from == no_slot);
+            assert(level.head > 0 && level.tail > 0);
+            assert(occupied == (level.capacity - level.head) + level.tail);
+          } else if (occupied != 0) {
+            const auto end = level.begin + level.tail;
+            assert(level.tail > level.head);
+            assert(occupied == level.tail - level.head);
+            if (level.tomb_at != no_slot)
+              assert(level.tomb_at >= level.begin + level.head && level.tomb_at < end &&
+                     fifo_[level.tomb_at] == no_slot);
+            if (level.compact_from != no_slot)
+              assert(level.compact_from > level.begin + level.head &&
+                     level.compact_from <= end);
+          }
+          for (std::uint32_t step = 0; step < occupied; ++step) {
+            const auto absolute = fifo_absolute(level, step);
             const auto slot = fifo_[absolute];
             if (level.tomb_at != no_slot && absolute < level.tomb_at)
               assert(slot != no_slot);

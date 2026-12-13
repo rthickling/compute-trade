@@ -715,6 +715,72 @@ void head_cancel_keeps_an_interior_hole() {
   CHECK(crowded.snapshot().empty());
 }
 
+/// @brief A full price reuses the index freed by a head take for the next append.
+/// @details The level span starts with room for four orders. Taking the head and
+/// reposting must keep FIFO† order after the run wraps. An interior hole† is then
+/// recorded on that wrapped run.
+/// @see [Matcher memory layout](../docs/architecture.md#matcher-memory-layout)
+void full_price_reuses_the_consumed_head() {
+  Matcher book({1}, 2, {});
+  auto plan = book.make_plan();
+  const auto rest = [&] {
+    return execute(book, plan, make_order(0, Side::Sell, 100, 1));
+  };
+  const auto cancel = [&](std::uint64_t id) {
+    execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+        .instrument = 1, .side = Side::Sell, .order_id = id});
+  };
+  std::vector<std::uint64_t> live;
+  for (int index = 0; index < 4; ++index)
+    live.push_back(rest());
+  // Two freed prefix indices, then two appends into them.
+  cancel(live[0]);
+  cancel(live[1]);
+  live.erase(live.begin(), live.begin() + 2);
+  live.push_back(rest());
+  live.push_back(rest());
+  auto snap = book.snapshot();
+  CHECK(snap.size() == live.size());
+  for (std::size_t index = 0; index < live.size(); ++index)
+    CHECK(snap[index].order_id == live[index]);
+
+  for (int turn = 0; turn < 6; ++turn) {
+    cancel(live.front());
+    live.erase(live.begin());
+    live.push_back(rest());
+    snap = book.snapshot();
+    CHECK(snap.size() == live.size());
+    for (std::size_t index = 0; index < live.size(); ++index)
+      CHECK(snap[index].order_id == live[index]);
+  }
+
+  auto sweep = make_order(1, Side::Buy, 100, 2);
+  book.prepare(sweep, plan);
+  CHECK(plan.rejection.empty());
+  CHECK(plan.fills.size() == 2);
+  CHECK(plan.fills[0].maker.order_id == live[0]);
+  CHECK(plan.fills[1].maker.order_id == live[1]);
+  book.commit(plan);
+  live.erase(live.begin(), live.begin() + 2);
+  snap = book.snapshot();
+  CHECK(snap.size() == 2);
+  CHECK(snap[0].order_id == live[0] && snap[1].order_id == live[1]);
+
+  // Refill the span, wrap it again, then cancel an interior order.
+  while (live.size() < 4)
+    live.push_back(rest());
+  cancel(live.front());
+  live.erase(live.begin());
+  live.push_back(rest());
+  const auto interior = live[1];
+  cancel(interior);
+  live.erase(live.begin() + 1);
+  snap = book.snapshot();
+  CHECK(snap.size() == live.size());
+  for (std::size_t index = 0; index < live.size(); ++index)
+    CHECK(snap[index].order_id == live[index]);
+}
+
 } // namespace
 
 /// @brief Executes the matcher† unit cases with failures reported to CTest.
@@ -735,6 +801,7 @@ int main() {
     churn_reclaims_a_full_price_without_exhausting_the_slab();
     reserved_order_ids_are_rejected_after_a_deletion();
     head_cancel_keeps_an_interior_hole();
+    full_price_reuses_the_consumed_head();
     return 0;
   } catch (const std::exception &error) {
     std::cerr << "matcher_test: " << error.what() << '\n';

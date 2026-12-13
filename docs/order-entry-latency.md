@@ -19,8 +19,10 @@ separate elapsed-time measurements for matcher work.
 
 The [book] is a directory of at most 32 [instrument] ids. Each entry holds that id,
 a bid [ring] and an ask [ring], best price first. Each price holds a contiguous
-run of [arena] slot indices in [FIFOs] order. The [sweep] starts at the head of
-the opposite ring and skips cancel gaps. A cancel of the head advances the head.
+run of [arena] slot indices in [FIFOs] order. The run is circular in its span, so
+the index freed by a head removal is where the next order at that price is written.
+The [sweep] starts at the head of the opposite ring and skips cancel gaps. A cancel
+of the head advances the head.
 A cancel elsewhere leaves a tombstone. When dead indices outnumber live orders,
 that command rewrites at most 16 indices. `commit()` finds an order by probing
 the open-addressed id table. A resting order's `priority`
