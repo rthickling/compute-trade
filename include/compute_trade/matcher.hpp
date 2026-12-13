@@ -222,6 +222,18 @@ public:
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   static constexpr std::uint64_t id_hash_multiplier = 0x9E3779B185EBCA87ull;
 
+  /// @brief Least power-of-two id-table length strictly above twice the arena†.
+  /// @details The arena† holds `live_orders + 1` slots†. The constructor rejects a
+  /// capacity that does not fit in 32 bits.
+  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
+  static constexpr std::size_t id_table_size(std::size_t live_orders) noexcept {
+    std::size_t table = 2;
+    const auto slots = live_orders + 1;
+    while (table <= slots * 2)
+      table *= 2;
+    return table;
+  }
+
   /// @brief Initializes one directory entry and two empty rings† per instrument†.
   /// @param instruments Instrument† IDs accepted for order entry†, from one to 32.
   /// @param session_count Number of session indexes† available to commands.
@@ -234,7 +246,8 @@ public:
         session_prev_(FreeAllocator{allocator}), session_next_(FreeAllocator{allocator}),
         session_level_(FreeAllocator{allocator}), fifo_(FreeAllocator{allocator}),
         fifo_scratch_(FreeAllocator{allocator}), ids_(IdAllocator{allocator}),
-        level_pool_(LevelAllocator{allocator}), books_(BookAllocator{allocator}) {
+        ids_scratch_(IdAllocator{allocator}), level_pool_(LevelAllocator{allocator}),
+        books_(BookAllocator{allocator}) {
     if (instruments.empty() || instruments.size() > max_instruments)
       throw std::invalid_argument("configure between one and 32 instruments");
     std::sort(instruments.begin(), instruments.end());
@@ -268,10 +281,11 @@ public:
                       static_cast<std::size_t>(ring_cap_) * 4;
     fifo_.resize(span, no_slot);
     fifo_scratch_.resize(span, no_slot);
-    std::size_t table = 2;
-    while (table <= static_cast<std::size_t>(slot_count) * 2)
-      table *= 2;
+    // The second table is reserved here so a later rebuild swaps it in. By then the
+    // deleted order is already unlinked, and its slot† still has to return to the free list.
+    const auto table = id_table_size(limits.live_orders_total);
     ids_.resize(table);
+    ids_scratch_.resize(table);
     level_pool_.resize(ring_cap_);
     for (std::uint32_t index = 0; index < ring_cap_; ++index)
       level_pool_[index].next_free = index + 1;
@@ -360,6 +374,7 @@ public:
   /// @pre The book† has not changed since this plan† was prepared.
   /// @details The incoming slot is reserved before makers† are removed. It is linked
   /// when the order rests and returned to the free list when the command does not.
+  /// An id-table rebuild swaps the table reserved at startup.
   void commit(const MatchPlan &plan) {
     if (!plan.rejection.empty())
       return;
@@ -1196,19 +1211,24 @@ private:
   }
 
   /// @brief Rebuilds the id table from live entries so a later probe walks those entries.
+  /// @details Swaps in the empty table reserved at startup, reinserts live ids, and
+  /// clears the previous table for the next rebuild. The order is already unlinked
+  /// from its session† and FIFO†, so the rebuild has to finish for its slot† to be recycled.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void compact_ids() {
-    std::vector<IdEntry, IdAllocator> fresh(ids_.size(), {}, ids_.get_allocator());
-    ids_.swap(fresh);
+    ids_.swap(ids_scratch_);
     tombstones_ = 0;
-    for (const auto &entry : fresh) {
+    for (const auto &entry : ids_scratch_) {
       if (entry.order_id != 0 && entry.order_id != null_order_id)
         insert_id(entry.order_id, entry.slot, entry.level);
     }
+    for (auto &entry : ids_scratch_)
+      entry = {};
   }
 
   /// @brief Replaces a live id-table entry with a tombstone.
   /// @details The table is rebuilt once live entries and tombstones fill more than half of it.
+  /// That rebuild reuses the table reserved at startup.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   void forget_id(std::uint64_t order_id) {
     const auto index = find_id(order_id);
@@ -1333,6 +1353,9 @@ private:
       assert(free_count <= orders_.size());
     }
     assert(free_count + live_slots_ == orders_.size());
+    // The spare id table stays empty so the next rebuild can swap it in.
+    for (const auto &entry : ids_scratch_)
+      assert(entry.order_id == 0);
   }
 #endif
 
@@ -1352,6 +1375,7 @@ private:
   std::size_t live_slots_{};
   std::size_t tombstones_{};
   std::vector<IdEntry, IdAllocator> ids_;
+  std::vector<IdEntry, IdAllocator> ids_scratch_; ///< Empty id table swapped in by a rebuild.
   std::vector<Level, LevelAllocator> level_pool_;
   std::uint32_t level_free_{no_slot};
   std::size_t live_levels_{};

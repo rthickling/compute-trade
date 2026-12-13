@@ -335,9 +335,9 @@ void arena_tracks_resting_orders_through_book_changes() {
   CHECK(book.snapshot().empty());
 }
 
-/// @brief A crossing rest and a full take commit without allocating.
+/// @brief A crossing rest, a full take, and an id-table rebuild commit without allocating.
 void crossing_rest_commits_without_allocation() {
-  // Rings, the arena and the session index chain are pre-sized, so commit does not allocate.
+  // Rings, the arena, both id tables and the session index chain are pre-sized, so commit does not allocate.
   AllocationBudget budget;
   Matcher<TestAllocator<std::byte>> book({1}, 2, {},
                                          TestAllocator<std::byte>{budget});
@@ -365,6 +365,47 @@ void crossing_rest_commits_without_allocation() {
   const auto again = execute(book, plan, make_order(0, Side::Sell, 101, 1));
   CHECK(again == replacement + 2);
   CHECK(book.snapshot().size() == 1);
+
+  // live_orders_total 4 sizes the id table to 16. forget_id rebuilds once inserted
+  // ids outnumber half that table. The next commit removes two makers†. The first
+  // removal rebuilds after that order is already unlinked; the second still runs.
+  constexpr std::size_t live_cap = 4;
+  AllocationBudget rebuild_budget;
+  Matcher<TestAllocator<std::byte>> rebuilding(
+      {1}, 2, {.live_orders_total = live_cap}, TestAllocator<std::byte>{rebuild_budget});
+  auto rebuild_plan = rebuilding.make_plan();
+  const auto table = decltype(rebuilding)::id_table_size(live_cap);
+  CHECK(table == 16);
+  rebuild_budget.remaining = 0;
+  std::vector<std::uint64_t> resting;
+  const auto inserts = table / 2 + 1;
+  for (std::size_t n = 0; n < inserts; ++n) {
+    if (resting.size() == live_cap) {
+      execute(rebuilding, rebuild_plan,
+              {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+               .instrument = 1, .side = Side::Sell, .order_id = resting.front()});
+      resting.erase(resting.begin());
+    }
+    resting.push_back(execute(rebuilding, rebuild_plan, make_order(0, Side::Sell, 100, 1)));
+  }
+  CHECK(resting.size() == live_cap);
+  auto sweep = make_order(1, Side::Buy, 100, 2);
+  rebuilding.prepare(sweep, rebuild_plan);
+  CHECK(rebuild_plan.rejection.empty());
+  CHECK(rebuild_plan.result.remaining == 0);
+  CHECK(rebuild_plan.changes.size() == 2);
+  CHECK(rebuild_plan.changes[0].kind == BookChangeKind::Remove &&
+        rebuild_plan.changes[0].order.order_id == resting[0]);
+  CHECK(rebuild_plan.changes[1].kind == BookChangeKind::Remove &&
+        rebuild_plan.changes[1].order.order_id == resting[1]);
+  rebuilding.commit(rebuild_plan);
+  const auto survived = rebuilding.snapshot();
+  CHECK(survived.size() == 2);
+  CHECK(survived[0].order_id == resting[2] && survived[1].order_id == resting[3]);
+  resting.erase(resting.begin(), resting.begin() + 2);
+  while (resting.size() < live_cap)
+    resting.push_back(execute(rebuilding, rebuild_plan, make_order(0, Side::Sell, 100, 1)));
+  CHECK(rebuilding.snapshot().size() == live_cap);
 }
 
 /// @brief Snapshot, head and middle cancel, partial fill and a same-price tail replace.

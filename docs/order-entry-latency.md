@@ -36,8 +36,9 @@ session's order for the same firm.
 
 The directory, rings, [arena], id table and session index chain are sized when
 the matcher starts. Commit reserves the incoming order's slot from that arena.
-The id table is rebuilt, which can allocate, when live entries and tombstones
-would fill more than half of it. The [plan] vectors, [replay] history and socket
+The id table is rebuilt when live entries and tombstones would fill more
+than half of it. The rebuild swaps in a second table reserved at startup, and
+commit reuses that storage. The [plan] vectors, [replay] history and socket
 storage are allocated up front.
 [Ingress], [private replies] and market updates use the Simplx Event allocator.
 The [page probe](redzone.md#fresh-event-pages-during-a-stalled-notice-burst)
@@ -98,6 +99,9 @@ outside the timed interval. For attribution, measure preparation and commit
 separately and collect scoped branch and instruction-cache counters where
 available. The existing acceptance controls are disabled in RedZone, so use
 separate measurements for matcher timings. Compare one change at a time.
+Backward-shift deletion closes an id's probe cluster on each cancel.
+The current deletion leaves a tombstone and rebuilds the table later. Measure
+both on a cancel-heavy book before changing that path.
 An instrumented build can record [backpressure] [observations] for peak outstanding replies
 and market updates during RedZone runs. See the [telemetry setup](redzone.md#backpressure-observations).
 For timing runs, see the [benchmark guide](matcher-benchmark.md) and the RedZone [CPU placement] [instructions](redzone.md#launch-and-record).

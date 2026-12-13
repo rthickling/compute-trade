@@ -34,7 +34,8 @@ The [arena] holds `live_orders_total + 1` slots, and an open-addressed table
 maps an exchange Order ID to a [slot]. A removed id leaves a tombstone so a later
 probe can continue. A [hole] is the empty index left in a price's FIFO run.
 The table is rebuilt when live entries and tombstones would
-fill more than half of it. Its length is a power of two. The first bucket is the
+fill more than half of it, swapping in a second table reserved at startup.
+Its length is a power of two. The first bucket is the
 low bits of [`id_hash_multiplier`](../build/doxygen/html/classcompute__trade_1_1Matcher.html#matcher_id_hash_multiplier) times the order id. That multiplier, `0x9E3779B185EBCA87`,
 is xxHash's 64-bit prime `PRIME64_1`, taken from the fractional part of the golden
 ratio. An odd multiplier is one-to-one on 64-bit ids, so different ids still have
