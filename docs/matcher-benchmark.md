@@ -3,6 +3,21 @@
 See the [order-entry] [latency notes](order-entry-latency.md#measurements-to-run) for
 the questions these measurements can help answer.
 
+## Price directory selection
+
+For separate release benchmark binaries, use a standard library with
+`std::flat_map` and configure two build directories.
+
+```sh
+CXX=g++-16 cmake --preset release -B build/ring -DCOMPUTE_TRADE_FLAT_PRICE_DIRECTORY=OFF
+CXX=g++-16 cmake --preset release -B build/flat -DCOMPUTE_TRADE_FLAT_PRICE_DIRECTORY=ON
+cmake --build build/ring --target ct_matcher_bench
+cmake --build build/flat --target ct_matcher_bench
+```
+
+With testing enabled and `std::flat_map` available, the default build runs the
+same matcher suite against both directories as `matcher` and `matcher_flat`.
+
 ## In-process allocator benchmark
 
 Build the release preset and select one permitted CPU.

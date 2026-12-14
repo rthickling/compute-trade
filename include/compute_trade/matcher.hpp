@@ -9,6 +9,10 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#ifdef COMPUTE_TRADE_FLAT_PRICE_DIRECTORY
+#include <flat_map>
+#include <functional>
+#endif
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -125,11 +129,11 @@ struct MatchPlan {
 };
 
 /// @brief Single-owner price-time† order book† with separate preparation and commit.
-/// @tparam Allocator Allocator rebound for the arena†, level rings† and the id table.
+/// @tparam Allocator Allocator rebound for the arena†, price directories and the id table.
 /// @details The caller sequences† and authorizes requests, reserves external output capacity,
 /// then commits the plan† while it still describes the same book† state. The
-/// instrument† directory has at most 32 entries, each an id with a buy ring† and a
-/// sell ring†, best price† first. Each price's FIFO† is circular in its span: taking the head
+/// instrument† directory has at most 32 entries, each an id with buy and sell
+/// price directories, best price† first. Each price's FIFO† is circular in its span: taking the head
 /// frees that index for the next append. An interior removal leaves a hole†. Cancel and replace probe the id table. Disconnect walks a session
 /// index chain in order-id order. A command rewrites at most 16 holes†
 /// when those holes† outnumber the live orders on a level.
@@ -166,7 +170,7 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   };
   static_assert(sizeof(IdEntry) == 16);
 
-  /// @brief One price† in a side ring†. Its FIFO† is circular in `[begin, begin + capacity)`. `head` is the oldest index and `tail` is the next append, or `capacity` when a linear run fills the span. A `no_slot` entry still in the run is a hole†. `tomb_at` and `compact_from` are cursors†.
+  /// @brief One active price† on one side of an instrument†. Its FIFO† is circular in `[begin, begin + capacity)`. `head` is the oldest index and `tail` is the next append, or `capacity` when a linear run fills the span. A `no_slot` entry still in the run is a hole†. `tomb_at` and `compact_from` are cursors†.
   struct Level {
     std::int64_t price{};
     std::uint32_t instrument_index{};
@@ -188,13 +192,13 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
 
   /// @brief Orders one side's level-pool indices from best price† to worst.
   /// @details Only this class translates logical positions into physical ring† indices.
-  class PriceDirectory {
+  class RingPriceDirectory {
     std::uint32_t head_{};
     std::uint32_t count_{};
     std::vector<std::uint32_t, Rebind<std::uint32_t>> index_;
 
   public:
-    PriceDirectory(std::uint32_t capacity, const Rebind<std::uint32_t> &allocator)
+    RingPriceDirectory(std::uint32_t capacity, const Rebind<std::uint32_t> &allocator)
         : index_(capacity, no_slot, allocator) {}
 
     [[nodiscard]] std::uint32_t size() const noexcept { return count_; }
@@ -233,8 +237,17 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
       return {lower, present};
     }
 
+    /// @brief Finds an empty level† by its pool index before removal.
+    [[nodiscard]] std::uint32_t position_of(std::uint32_t level_id, const Level &) const noexcept {
+      std::uint32_t logical = 0;
+      while (logical < count_ && at(logical) != level_id)
+        ++logical;
+      assert(logical < count_);
+      return logical;
+    }
+
     /// @brief A new best price† moves the head. Other insertions shift later indices.
-    void insert(std::uint32_t logical, std::uint32_t level_id) noexcept {
+    void insert(std::uint32_t logical, std::uint32_t level_id, const Level &) noexcept {
       assert(logical <= count_ && count_ < index_.size());
       const auto capacity = index_.size();
       if (logical == 0) {
@@ -264,6 +277,86 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
       --count_;
     }
   };
+
+#ifdef COMPUTE_TRADE_FLAT_PRICE_DIRECTORY
+  /// @brief Contiguous keys and level-pool indices, physically worst to best.
+  class FlatPriceDirectory {
+    using Keys = std::vector<std::int64_t, Rebind<std::int64_t>>;
+    using Indices = std::vector<std::uint32_t, Rebind<std::uint32_t>>;
+    std::flat_map<std::int64_t, std::uint32_t, std::less<std::int64_t>, Keys, Indices> index_;
+
+    template <class Vector>
+    static Vector reserved(std::uint32_t capacity, const Rebind<std::uint32_t> &allocator) {
+      Vector entries{typename Vector::allocator_type{allocator}};
+      entries.reserve(capacity);
+      return entries;
+    }
+
+    // Accepted prices are positive, so negating asks is safe even at INT64_MAX.
+    static std::int64_t key(std::int64_t price, Side side) noexcept {
+      return side == Side::Buy ? price : -price;
+    }
+
+    [[nodiscard]] LevelPlace find_key(std::int64_t value) const noexcept {
+      if (empty())
+        return {0, false};
+      const auto best = index_.keys().back();
+      if (value >= best)
+        return {0, value == best};
+      const auto position = index_.lower_bound(value);
+      const bool present = position->first == value;
+      // Count strictly better prices, excluding the matching key when present.
+      const auto from_end = static_cast<std::uint32_t>(index_.end() - position);
+      return {from_end - static_cast<std::uint32_t>(present), present};
+    }
+
+  public:
+    FlatPriceDirectory(std::uint32_t capacity, const Rebind<std::uint32_t> &allocator)
+        : index_(std::sorted_unique, reserved<Keys>(capacity, allocator),
+                 reserved<Indices>(capacity, allocator)) {
+      if (index_.keys().capacity() < capacity || index_.values().capacity() < capacity)
+        throw std::logic_error("flat_map discarded reserved price capacity");
+    }
+
+    [[nodiscard]] std::uint32_t size() const noexcept {
+      return static_cast<std::uint32_t>(index_.size());
+    }
+    [[nodiscard]] bool empty() const noexcept { return index_.empty(); }
+
+    [[nodiscard]] std::uint32_t at(std::uint32_t logical) const noexcept {
+      assert(logical < size());
+      return index_.values()[size() - 1 - logical];
+    }
+
+    [[nodiscard]] LevelPlace locate(std::int64_t price, Side side,
+                                    const LevelPool &) const noexcept {
+      return find_key(key(price, side));
+    }
+
+    [[nodiscard]] std::uint32_t position_of([[maybe_unused]] std::uint32_t level_id,
+                                            const Level &level) const noexcept {
+      const auto place = find_key(key(level.price, level.side));
+      assert(place.present && at(place.logical) == level_id);
+      return place.logical;
+    }
+
+    void insert(std::uint32_t logical, std::uint32_t level_id, const Level &level) {
+      assert(logical <= size());
+      assert(size() < index_.keys().capacity() && size() < index_.values().capacity());
+      // A new best goes at end(). A new worst goes at begin().
+      index_.emplace_hint(index_.end() - logical, key(level.price, level.side), level_id);
+      assert(at(logical) == level_id);
+    }
+
+    void erase(std::uint32_t logical) noexcept {
+      assert(logical < size());
+      index_.erase(index_.end() - logical - 1);
+    }
+  };
+  using PriceDirectory = FlatPriceDirectory;
+#else
+  using PriceDirectory = RingPriceDirectory;
+#endif
 
   /// @brief One configured instrument† and its two price directories.
   struct InstrumentBook {
@@ -323,11 +416,11 @@ public:
     return table;
   }
 
-  /// @brief Initializes one directory entry and two empty rings† per instrument†.
+  /// @brief Initializes two empty price directories per instrument†.
   /// @param instruments Instrument† IDs accepted for order entry†, from one to 32.
   /// @param session_count Number of session indexes† available to commands.
   /// @param limits Capacity checks used during plan† preparation.
-  /// @param allocator Allocator for the arena†, rings† and id table.
+  /// @param allocator Allocator for the arena†, price directories and id table.
   Matcher(std::vector<std::uint32_t> instruments, std::size_t session_count,
           MatchLimits limits, const Allocator &allocator = {})
       : allocator_(allocator), limits_(limits), orders_(SlotAllocator{allocator}),
@@ -930,6 +1023,7 @@ private:
     level.compact_from = no_slot;
     try {
       level.begin = take_span(level.capacity);
+      directory.insert(place.logical, id, level);
     } catch (...) {
       level.occupied = false;
       level.next_free = level_free_;
@@ -937,7 +1031,6 @@ private:
       throw;
     }
     ++live_levels_;
-    directory.insert(place.logical, id);
     return id;
   }
 
@@ -948,10 +1041,7 @@ private:
   std::uint32_t drop_level(std::uint32_t level_id) {
     Level &level = level_pool_[level_id];
     PriceDirectory &directory = books_[level.instrument_index].directory(level.side);
-    std::uint32_t logical = 0;
-    while (logical < directory.size() && directory.at(logical) != level_id)
-      ++logical;
-    assert(logical < directory.size());
+    const auto logical = directory.position_of(level_id, level);
     directory.erase(logical);
     level.occupied = false;
     level.next_free = level_free_;

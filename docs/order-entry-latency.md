@@ -17,10 +17,12 @@ separate elapsed-time measurements for matcher work.
 
 ## [Resting orders] and allocation
 
-The [book] is a directory of at most 32 [instrument] ids. Each entry holds that id,
-a bid [ring] and an ask [ring], best price first. Each price holds a contiguous
-run of [arena] slot indices in [FIFOs] order. The run is circular in its span, so
-the index freed by a head removal is where the next order at that price is written.
+The [book] is a directory of at most 32 [instrument] ids. The default build uses
+a bid [ring] and an ask [ring] per instrument, best price first. See the
+[matcher memory layout](architecture.md#matcher-memory-layout) for the optional
+flat map. Each price holds a contiguous run of [arena] slot indices in [FIFO] order.
+The run is circular in its span. The next order at that price can reuse the
+index freed by a head removal.
 Cancelling the newest order retreats the tail, including back across the end of the span.
 The [sweep] starts at the head of the opposite ring and skips cancel gaps. A cancel
 of the head advances the head. Emptying the best price advances that side ring's head.
@@ -128,7 +130,7 @@ For timing runs, see the [benchmark guide](matcher-benchmark.md) and the RedZone
 [price levels]: glossary.md#price-level
 [sweep]: glossary.md#sweep
 [crossing]: glossary.md#crossing
-[FIFOs]: glossary.md#fifo
+[FIFO]: glossary.md#fifo
 [leaves]: glossary.md#leaves
 [Optiq]: glossary.md#optiq
 [firm]: glossary.md#firm

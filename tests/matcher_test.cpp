@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <vector>
 #include <cstdint>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <list>
@@ -338,7 +339,7 @@ void arena_tracks_resting_orders_through_book_changes() {
 
 /// @brief A crossing rest, a full take, and an id-table rebuild commit without allocating.
 void crossing_rest_commits_without_allocation() {
-  // Rings, the arena, both id tables and the session index chain are pre-sized, so commit does not allocate.
+  // Price directories, the arena, both id tables and the session chain are preallocated.
   AllocationBudget budget;
   Matcher<TestAllocator<std::byte>> book({1}, 2, {},
                                          TestAllocator<std::byte>{budget});
@@ -407,6 +408,91 @@ void crossing_rest_commits_without_allocation() {
   while (resting.size() < live_cap)
     resting.push_back(execute(rebuilding, rebuild_plan, make_order(0, Side::Sell, 100, 1)));
   CHECK(rebuilding.snapshot().size() == live_cap);
+}
+
+/// @brief Both directory builds must produce the same best-first ladder and FIFO† executions.
+void price_directory_edits_at_capacity() {
+  Matcher disabled({1}, 1, {.active_prices = 0});
+  auto rejected = disabled.make_plan();
+  disabled.prepare(make_order(0, Side::Buy, 1, 1), rejected);
+  CHECK(rejected.rejection == "active_price_capacity");
+  disabled.commit(rejected);
+  CHECK(disabled.snapshot().empty());
+
+  constexpr auto high = std::numeric_limits<std::int64_t>::max();
+  for (const auto side : {Side::Buy, Side::Sell}) {
+    const auto opposite = side == Side::Buy ? Side::Sell : Side::Buy;
+    // Mirror the ladder so both sides exercise prices 1 and INT64_MAX.
+    const auto price = [side](std::int64_t rank) {
+      return side == Side::Sell ? rank : high - (rank - 1);
+    };
+    AllocationBudget budget;
+    Matcher<TestAllocator<std::byte>> book(
+        {1}, 2, {.live_orders_total = 8, .active_prices = 4}, TestAllocator<std::byte>{budget});
+    auto plan = book.make_plan();
+    budget.remaining = 0;
+    const auto post = [&](std::int64_t rank) {
+      return execute(book, plan, make_order(0, side, price(rank), 2));
+    };
+    const auto cancel = [&](std::uint64_t id) {
+      execute(book, plan, {.kind = CommandKind::Cancel, .session = 0, .firm = firm,
+                           .instrument = 1, .side = side, .order_id = id});
+    };
+    const auto reprice = [&](std::uint64_t id, std::int64_t rank) {
+      execute(book, plan, {.kind = CommandKind::Replace, .session = 0, .firm = firm,
+                           .instrument = 1, .side = side, .price = price(rank),
+                           .quantity = 2, .order_id = id});
+    };
+    const auto check_order = [&](std::initializer_list<std::uint64_t> expected) {
+      const auto orders = book.snapshot();
+      CHECK(orders.size() == expected.size());
+      CHECK(std::ranges::equal(orders, expected, std::ranges::equal_to{}, &BookOrder::order_id));
+    };
+
+    const auto middle = post(10);
+    const auto worst = post(high);
+    const auto best = post(1);
+    const auto interior = post(20);
+    check_order({best, middle, interior, worst});
+    book.prepare(make_order(0, side, price(30), 2), plan);
+    CHECK(plan.rejection == "active_price_capacity");
+    book.commit(plan);
+    check_order({best, middle, interior, worst});
+
+    // Moving the only order at a price frees a level and can shift the saved position.
+    reprice(best, 30);
+    check_order({middle, interior, best, worst});
+    reprice(best, 1);
+    const auto joined = post(10);
+    check_order({best, middle, joined, interior, worst});
+    cancel(interior);
+    cancel(worst);
+    cancel(best);
+    check_order({middle, joined});
+
+    const auto last = post(high);
+    const auto first = post(1);
+    reprice(last, 10);
+    check_order({first, middle, joined, last});
+    execute(book, plan, make_order(1, opposite, price(10), 7));
+    const std::uint64_t makers[]{first, middle, joined, last};
+    CHECK(plan.fills.size() == 4 && plan.changes.size() == 4);
+    for (std::size_t i = 0; i < 4; ++i) {
+      const auto &fill = plan.fills[i];
+      CHECK(fill.maker.order_id == makers[i] && fill.taker.order_id == plan.result.order_id);
+      CHECK(fill.price == price(i == 0 ? 1 : 10));
+      CHECK(fill.quantity == (i == 3 ? 1u : 2u));
+      const auto &change = plan.changes[i];
+      CHECK(change.order.order_id == makers[i] && change.order.price == fill.price);
+      CHECK(change.kind == (i == 3 ? BookChangeKind::Modify : BookChangeKind::Remove));
+      CHECK(change.order.remaining == (i == 3 ? 1u : 0u));
+    }
+    check_order({last});
+    const auto survivor = book.snapshot().front();
+    CHECK(survivor.price == price(10) && survivor.remaining == 1 && survivor.executed == 1);
+    cancel(last);
+    CHECK(book.snapshot().empty());
+  }
 }
 
 /// @brief Snapshot, head and middle cancel, partial fill and a same-price tail replace.
@@ -1039,6 +1125,7 @@ int main() {
     arena_tracks_resting_orders_through_book_changes();
     resting_order_node_fits_one_simplx_slot();
     crossing_rest_commits_without_allocation();
+    price_directory_edits_at_capacity();
     side_ring_keeps_price_time_order();
     bounded_compact_preserves_fifo_across_middle_cancels();
     instrument_directory_separates_books_and_rejects_bad_lists();
