@@ -9,10 +9,8 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#ifdef COMPUTE_TRADE_FLAT_PRICE_DIRECTORY
 #include <flat_map>
 #include <functional>
-#endif
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -188,99 +186,10 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   };
 
   using LevelAllocator = Rebind<Level>;
-  using LevelPool = std::vector<Level, LevelAllocator>;
 
-  /// @brief Orders one side's level-pool indices from best price† to worst.
-  /// @details Only this class translates logical positions into physical ring† indices.
-  class RingPriceDirectory {
-    std::uint32_t head_{};
-    std::uint32_t count_{};
-    std::vector<std::uint32_t, Rebind<std::uint32_t>> index_;
-
-  public:
-    RingPriceDirectory(std::uint32_t capacity, const Rebind<std::uint32_t> &allocator)
-        : index_(capacity, no_slot, allocator) {}
-
-    [[nodiscard]] std::uint32_t size() const noexcept { return count_; }
-    [[nodiscard]] bool empty() const noexcept { return count_ == 0; }
-
-    /// @brief Level-pool index at a logical position, with the best price† at zero.
-    [[nodiscard]] std::uint32_t at(std::uint32_t logical) const noexcept {
-      assert(logical < count_);
-      return index_[(head_ + logical) % index_.size()];
-    }
-
-    /// @brief Finds a price† or its insertion position for commit.
-    /// @details Check the best price first, then binary-search the remaining levels†.
-    /// Prices stay in the shared level pool.
-    [[nodiscard]] LevelPlace locate(std::int64_t price, Side side,
-                                    const LevelPool &levels) const noexcept {
-      if (empty())
-        return {0, false};
-      const auto best = levels[at(0)].price;
-      if (best == price)
-        return {0, true};
-      if (better_price(side, price, best))
-        return {0, false};
-      // Prices before `lower` are strictly better than `price`.
-      std::uint32_t lower = 1;
-      std::uint32_t upper = count_;
-      while (lower < upper) {
-        const auto mid = lower + (upper - lower) / 2;
-        const auto existing = levels[at(mid)].price;
-        if (better_price(side, existing, price))
-          lower = mid + 1;
-        else
-          upper = mid;
-      }
-      const bool present = lower < count_ && levels[at(lower)].price == price;
-      return {lower, present};
-    }
-
-    /// @brief Finds an empty level† by its pool index before removal.
-    [[nodiscard]] std::uint32_t position_of(std::uint32_t level_id, const Level &) const noexcept {
-      std::uint32_t logical = 0;
-      while (logical < count_ && at(logical) != level_id)
-        ++logical;
-      assert(logical < count_);
-      return logical;
-    }
-
-    /// @brief A new best price† moves the head. Other insertions shift later indices.
-    void insert(std::uint32_t logical, std::uint32_t level_id, const Level &) noexcept {
-      assert(logical <= count_ && count_ < index_.size());
-      const auto capacity = index_.size();
-      if (logical == 0) {
-        head_ = static_cast<std::uint32_t>((head_ + capacity - 1) % capacity);
-        index_[head_] = level_id;
-      } else {
-        for (std::uint32_t index = count_; index > logical; --index)
-          index_[(head_ + index) % capacity] = index_[(head_ + index - 1) % capacity];
-        index_[(head_ + logical) % capacity] = level_id;
-      }
-      ++count_;
-    }
-
-    /// @brief Removing the best price† advances the head. Interior erases shift the shorter side.
-    void erase(std::uint32_t logical) noexcept {
-      assert(logical < count_);
-      const auto capacity = index_.size();
-      const auto after = count_ - logical - 1;
-      if (after < logical) {
-        for (std::uint32_t index = logical; index + 1 < count_; ++index)
-          index_[(head_ + index) % capacity] = index_[(head_ + index + 1) % capacity];
-      } else {
-        for (std::uint32_t index = logical; index > 0; --index)
-          index_[(head_ + index) % capacity] = index_[(head_ + index - 1) % capacity];
-        head_ = static_cast<std::uint32_t>((head_ + 1) % capacity);
-      }
-      --count_;
-    }
-  };
-
-#ifdef COMPUTE_TRADE_FLAT_PRICE_DIRECTORY
-  /// @brief Contiguous keys and level-pool indices, physically worst to best.
-  class FlatPriceDirectory {
+  /// @brief One side's prices and level-pool indices, stored worst to best.
+  /// @details Logical position zero names the best price† at the back of both vectors.
+  class PriceDirectory {
     using Keys = std::vector<std::int64_t, Rebind<std::int64_t>>;
     using Indices = std::vector<std::uint32_t, Rebind<std::uint32_t>>;
     std::flat_map<std::int64_t, std::uint32_t, std::less<std::int64_t>, Keys, Indices> index_;
@@ -297,21 +206,8 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
       return side == Side::Buy ? price : -price;
     }
 
-    [[nodiscard]] LevelPlace find_key(std::int64_t value) const noexcept {
-      if (empty())
-        return {0, false};
-      const auto best = index_.keys().back();
-      if (value >= best)
-        return {0, value == best};
-      const auto position = index_.lower_bound(value);
-      const bool present = position->first == value;
-      // Count strictly better prices, excluding the matching key when present.
-      const auto from_end = static_cast<std::uint32_t>(index_.end() - position);
-      return {from_end - static_cast<std::uint32_t>(present), present};
-    }
-
   public:
-    FlatPriceDirectory(std::uint32_t capacity, const Rebind<std::uint32_t> &allocator)
+    PriceDirectory(std::uint32_t capacity, const Rebind<std::uint32_t> &allocator)
         : index_(std::sorted_unique, reserved<Keys>(capacity, allocator),
                  reserved<Indices>(capacity, allocator)) {
       if (index_.keys().capacity() < capacity || index_.values().capacity() < capacity)
@@ -321,23 +217,25 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
     [[nodiscard]] std::uint32_t size() const noexcept {
       return static_cast<std::uint32_t>(index_.size());
     }
-    [[nodiscard]] bool empty() const noexcept { return index_.empty(); }
 
     [[nodiscard]] std::uint32_t at(std::uint32_t logical) const noexcept {
       assert(logical < size());
       return index_.values()[size() - 1 - logical];
     }
 
-    [[nodiscard]] LevelPlace locate(std::int64_t price, Side side,
-                                    const LevelPool &) const noexcept {
-      return find_key(key(price, side));
-    }
-
-    [[nodiscard]] std::uint32_t position_of([[maybe_unused]] std::uint32_t level_id,
-                                            const Level &level) const noexcept {
-      const auto place = find_key(key(level.price, level.side));
-      assert(place.present && at(place.logical) == level_id);
-      return place.logical;
+    /// @brief Find the level or count the strictly better prices for a hinted insertion.
+    [[nodiscard]] LevelPlace locate(std::int64_t price, Side side) const noexcept {
+      if (index_.empty())
+        return {0, false};
+      const auto value = key(price, side);
+      const auto best = index_.keys().back();
+      if (value >= best)
+        return {0, value == best};
+      const auto position = index_.lower_bound(value);
+      const bool present = position->first == value;
+      // Count strictly better prices, excluding the matching key when present.
+      const auto from_end = static_cast<std::uint32_t>(index_.end() - position);
+      return {from_end - static_cast<std::uint32_t>(present), present};
     }
 
     void insert(std::uint32_t logical, std::uint32_t level_id, const Level &level) {
@@ -353,10 +251,6 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
       index_.erase(index_.end() - logical - 1);
     }
   };
-  using PriceDirectory = FlatPriceDirectory;
-#else
-  using PriceDirectory = RingPriceDirectory;
-#endif
 
   /// @brief One configured instrument† and its two price directories.
   struct InstrumentBook {
@@ -743,7 +637,7 @@ private:
     if (live_slots_ - plan.reservations_released >= limits_.live_orders_total)
       return reject(plan, "live_order_capacity");
     const auto &directory = books_[which].directory(plan.result.side);
-    const LevelPlace place = directory.locate(plan.result.price, plan.result.side, level_pool_);
+    const LevelPlace place = directory.locate(plan.result.price, plan.result.side);
     if (live_levels_ - vacated_prices >= limits_.active_prices && !place.present)
       return reject(plan, "active_price_capacity");
 
@@ -786,7 +680,7 @@ private:
       append_removal(plan, original);
     } else {
       const auto &directory = books_[which].directory(plan.result.side);
-      const LevelPlace place = directory.locate(plan.result.price, plan.result.side, level_pool_);
+      const LevelPlace place = directory.locate(plan.result.price, plan.result.side);
       if (repriced) {
         if (level_pool_[level].live == 1)
           ++vacated_prices;
@@ -1041,13 +935,14 @@ private:
   std::uint32_t drop_level(std::uint32_t level_id) {
     Level &level = level_pool_[level_id];
     PriceDirectory &directory = books_[level.instrument_index].directory(level.side);
-    const auto logical = directory.position_of(level_id, level);
-    directory.erase(logical);
+    const auto place = directory.locate(level.price, level.side);
+    assert(place.present && directory.at(place.logical) == level_id);
+    directory.erase(place.logical);
     level.occupied = false;
     level.next_free = level_free_;
     level_free_ = level_id;
     --live_levels_;
-    return logical;
+    return place.logical;
   }
 
   /// @brief Number of FIFO† indices still in the run, including holes†.
@@ -1650,7 +1545,7 @@ private:
   std::size_t tombstones_{};
   std::vector<IdEntry, IdAllocator> ids_;
   std::vector<IdEntry, IdAllocator> ids_scratch_; ///< Empty id table swapped in by a rebuild.
-  LevelPool level_pool_;
+  std::vector<Level, LevelAllocator> level_pool_;
   std::uint32_t level_free_{no_slot};
   std::size_t live_levels_{};
   std::uint32_t level_capacity_{1};

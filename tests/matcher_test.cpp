@@ -410,7 +410,7 @@ void crossing_rest_commits_without_allocation() {
   CHECK(rebuilding.snapshot().size() == live_cap);
 }
 
-/// @brief Both directory builds must produce the same best-first ladder and FIFO† executions.
+/// @brief Check best-first order and FIFO† executions at the price capacity limit.
 void price_directory_edits_at_capacity() {
   Matcher disabled({1}, 1, {.active_prices = 0});
   auto rejected = disabled.make_plan();
@@ -496,7 +496,7 @@ void price_directory_edits_at_capacity() {
 }
 
 /// @brief Snapshot, head and middle cancel, partial fill and a same-price tail replace.
-void side_ring_keeps_price_time_order() {
+void price_directory_keeps_price_time_order() {
   Matcher book({1}, 1, {});
   auto plan = book.make_plan();
   const auto bid_low = execute(book, plan, make_order(0, Side::Buy, 90, 1));
@@ -868,12 +868,10 @@ void full_price_reuses_the_consumed_head() {
     CHECK(snap[index].order_id == live[index]);
 }
 
-/// @brief Removing the best price keeps the other prices in order after the ring head wraps.
-/// @details The ring has one spare index. Taking the best ask and posting a new worst ask,
-/// more times than that length, walks the head around the ring. An interior price near the
-/// head and one near the tail are removed as well.
+/// @brief Repeatedly take the best ask and replenish at a new worst price.
+/// @details Check the remaining order after removing interior prices near both ends.
 /// @see [Matcher memory layout](../docs/architecture.md#matcher-memory-layout)
-void removing_the_best_price_keeps_ring_order() {
+void removing_the_best_price_preserves_level_order() {
   constexpr int depth = 8;
   Matcher book({1}, 2, {.live_orders_total = 64, .active_prices = 16});
   auto plan = book.make_plan();
@@ -914,13 +912,13 @@ void removing_the_best_price_keeps_ring_order() {
         .instrument = 1, .side = Side::Sell, .order_id = id});
   };
   auto prices = ask_prices();
-  const auto near_head = prices[1];
-  const auto near_tail = prices[prices.size() - 2];
-  cancel_price(near_head);
+  const auto near_best = prices[1];
+  const auto near_worst = prices[prices.size() - 2];
+  cancel_price(near_best);
   prices.erase(prices.begin() + 1);
   auto left = ask_prices();
   CHECK(left == prices);
-  cancel_price(near_tail);
+  cancel_price(near_worst);
   prices.erase(prices.end() - 2);
   left = ask_prices();
   CHECK(left == prices);
@@ -1126,7 +1124,7 @@ int main() {
     resting_order_node_fits_one_simplx_slot();
     crossing_rest_commits_without_allocation();
     price_directory_edits_at_capacity();
-    side_ring_keeps_price_time_order();
+    price_directory_keeps_price_time_order();
     bounded_compact_preserves_fifo_across_middle_cancels();
     instrument_directory_separates_books_and_rejects_bad_lists();
     churn_reclaims_a_full_price_without_exhausting_the_slab();
@@ -1134,7 +1132,7 @@ int main() {
     head_cancel_keeps_an_interior_hole();
     full_price_reuses_the_consumed_head();
     cancelling_the_newest_wrapped_order_retreats_the_tail();
-    removing_the_best_price_keeps_ring_order();
+    removing_the_best_price_preserves_level_order();
     located_price_is_reused_on_insertion();
     id_table_size_rejects_counts_outside_the_constructor_limit();
     return 0;
