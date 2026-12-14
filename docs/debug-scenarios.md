@@ -1,7 +1,11 @@
 # Debugging [order entry] with a prepared [book]
 
 Each scenario starts a fresh debug exchange on temporary [loopback] ports. The
-runner logs on the clients, subscribes to [market data], submits the seed orders
+exchange records order timestamps from a packet socket, and that socket needs
+`CAP_NET_RAW`. `just scenario-start` grants that capability on the debug binary
+after the build. The runner then starts the exchange itself, so the PID on
+`SCENARIO READY` is the process the debugger attaches to.
+The runner logs on the clients, subscribes to [market data], submits the seed orders
 in file order, and verifies that each one rests. It prints the starting book
 and leaves all the connections open. This keeps the seed orders live and gives
 the exchange publication [credits] while you step.

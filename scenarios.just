@@ -12,9 +12,12 @@ _completion_scenario:
         print(path.stem)
 
 # Build a debug exchange and load a named scenario or JSON file. Leave it running for GDB.
+# The packet observer needs CAP_NET_RAW. Reapply it after the build: the link replaces the binary.
+# The runner still starts ct_exchange directly, so the PID on SCENARIO READY is the process GDB attaches to.
 [positional-arguments]
 scenario-start scenario: (configure "debug")
     cmake --build --preset debug --target ct_exchange --parallel
+    sudo setcap cap_net_raw+ep build/debug/bin/ct_exchange
     python3 tools/debug_scenario.py start "$1" build/debug/bin/ct_exchange
 
 # Run repeated sweeps† using the active exchange's placement† file to pin the client.
