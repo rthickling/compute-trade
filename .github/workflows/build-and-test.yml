@@ -30,9 +30,11 @@ jobs:
           - name: GCC 16.2
             image: gcc:16.2.0-trixie
             cxx: g++
+          # The matcher requires std::flat_map, available in libstdc++ 15.
           - name: Clang 22
-            image: silkeh/clang:22-trixie
-            cxx: clang++
+            image: ubuntu:26.04
+            cxx: clang++-22
+            packages: clang-22 libstdc++-15-dev
         include:
           - preset: sanitizers
             toolchain:
@@ -49,6 +51,15 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: 2
 
     steps:
+      - name: Install build and test tools
+        working-directory: .
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends git ca-certificates cmake ninja-build \
+            python3 pkg-config libjson-c-dev ${{ matrix.toolchain.packages }}
+
       - name: Check out Compute Trade
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -65,11 +76,6 @@ jobs:
           path: simplx
           persist-credentials: false
           submodules: false
-
-      - name: Install build and test tools
-        run: |
-          apt-get update
-          apt-get install --yes --no-install-recommends cmake ninja-build python3 pkg-config libjson-c-dev
 
       - name: Show toolchain
         run: |

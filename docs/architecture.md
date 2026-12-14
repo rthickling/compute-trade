@@ -16,31 +16,22 @@ the requested CPU assignments. A CPU value of `-1` requests automatic selection.
 ## Matcher memory layout
 
 The matcher keeps up to 32 instrument entries sorted by id. A command finds its
-entry with one binary search. Each entry owns a `PriceDirectory` for each side.
-Logical positions run from best price to worst. Sweeps, snapshots and debug
-checks use `size()` and `at(logical)` to walk the level-pool indices.
+entry with one binary search. Each entry owns a bid and an ask
+[`PriceDirectory`](../include/compute_trade/matcher.hpp#L192). Each directory
+uses a `std::flat_map` from signed 64-bit price keys to 32-bit level-pool
+indices. Bids use the price itself and asks use its negation. All legal prices
+are positive, so this covers the full price range through `INT64_MAX`.
+
+Keys sort from worst to best on both sides. Sweeps, snapshots and debug checks
+walk logical positions from best to worst. With `n` entries, logical position
+`i` reads or erases entry `n - 1 - i` and hints insertion at `n - i`. Adding or
+removing the best price touches the end of each vector. Other edits can shift
+keys and indices while the levels and orders stay in their original slots.
 
 During preparation, `locate` checks the best price first, then uses binary
 search if needed. The plan carries the resulting `LevelPlace` into commit. If
 a replacement empties an earlier level, commit adjusts the saved position
-before insertion.
-
-The [build option](matcher-benchmark.md#price-directory-selection)
-`COMPUTE_TRADE_FLAT_PRICE_DIRECTORY` selects one implementation at compile
-time for both the exchange and the matcher benchmark.
-
-- [`RingPriceDirectory`](../include/compute_trade/matcher.hpp#L195) is the default.
-  It stores a preallocated [ring] of 32-bit indices and reads prices from the
-  shared level pool. Adding or removing the best price moves the head. Interior
-  insertion shifts later indices, and interior removal shifts the shorter side.
-  Removal finds the level by scanning indices from the head.
-- [`FlatPriceDirectory`](../include/compute_trade/matcher.hpp#L283) stores one
-  `std::flat_map` entry per active price. Keys are bid prices or negated ask
-  prices. All legal prices are positive signed 64-bit integers, so both sides
-  sort worst to best and the best key is last. With `n` entries, logical
-  position `i` reads or erases entry `n - 1 - i` and hints insertion at `n - i`.
-  Removal looks up the key. Moving keys and indices leaves levels and orders
-  in their original slots.
+before insertion. Removing an empty level uses its price to locate the entry.
 
 Each side reserves `active_prices + 1` entries at startup. The spare entry
 allows a resting remainder to be linked before the sweep removes makers.
@@ -56,8 +47,8 @@ writes `no_slot` into that index and leaves the hole in the run. Hole cursors
 and bounded compaction address a linear run. When the FIFO has already reused
 the consumed prefix, cancelling the newest order retreats the tail, including from
 the start of the span back to the last index. An interior cancel copies that run
-back to the front first. The [cursor] [`tomb_at`](../include/compute_trade/matcher.hpp#L185) is the earliest known
-hole, and [`compact_from`](../include/compute_trade/matcher.hpp#L186) is the cursor where compaction resumes. Either value
+back to the front first. The [cursor] [`tomb_at`](../include/compute_trade/matcher.hpp#L183) is the earliest known
+hole, and [`compact_from`](../include/compute_trade/matcher.hpp#L184) is the cursor where compaction resumes. Either value
 is `no_slot` while that index is unknown. When holes outnumber live orders,
 that command rewrites at most 16 index entries and leaves the rest for a later
 command. Disconnect walks a session index chain in order-id order. Commit reserves the incoming order's [slot] before it removes
@@ -426,7 +417,6 @@ output shortage halts the run. See the
 [paced workload guide](workloads.md) for sizing evidence.
 
 [arena]: glossary.md#arena
-[ring]: glossary.md#ring
 [gateway]: glossary.md#gateway
 [matcher]: glossary.md#matcher
 [actors]: glossary.md#actor

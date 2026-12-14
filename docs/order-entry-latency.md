@@ -17,19 +17,16 @@ separate elapsed-time measurements for matcher work.
 
 ## [Resting orders] and allocation
 
-The [book] is a directory of at most 32 [instrument] ids. The default build uses
-a bid [ring] and an ask [ring] per instrument, best price first. See the
-[matcher memory layout](architecture.md#matcher-memory-layout) for the optional
-flat map. Each price holds a contiguous run of [arena] slot indices in [FIFO] order.
-The run is circular in its span. The next order at that price can reuse the
-index freed by a head removal.
-Cancelling the newest order retreats the tail, including back across the end of the span.
-The [sweep] starts at the head of the opposite ring and skips cancel gaps. A cancel
-of the head advances the head. Emptying the best price advances that side ring's head.
-A price removed from inside the ring shifts the shorter side of the 32-bit
-level-pool indices.
-A resting order locates its price once. The best price is recognised from the head;
-any other price is one binary search, and insertion reuses that position.
+The [book] holds up to 32 [instrument] ids. Each instrument has two
+[price directories](glossary.md#price-directory). The [sweep] starts at the
+last entry of the opposite side's flat map, the best price, and walks toward
+worse prices. Removing the best price leaves all other entries in place.
+Preparation finds the resting price and commit reuses that position for
+insertion. See the [matcher memory layout](architecture.md#matcher-memory-layout).
+
+Each price holds a circular run of [arena] slot indices in [FIFO] order.
+Taking the oldest order frees its index for a later append. Cancelling the
+newest order retreats the tail, including back across the end of the span.
 A cancel elsewhere leaves a tombstone. When dead indices outnumber live orders,
 that command rewrites at most 16 indices. `commit()` finds an order by probing
 the open-addressed id table. A resting order's `priority`
@@ -43,7 +40,7 @@ which disconnect removes the order. An authorised session can amend another
 session's order for the same firm.
 [BookOrder and matcher](../include/compute_trade/matcher.hpp)
 
-The directory, rings, [arena], id table and session index chain are sized when
+The price directories, [arena], id table and session index chains are sized when
 the matcher starts. Commit reserves the incoming order's slot from that arena.
 The id table is rebuilt when live entries and tombstones would fill more
 than half of it. The rebuild swaps in a second table reserved at startup, and
@@ -65,13 +62,12 @@ a run copies indices, not the order slots.
 The same build measured `MatchCommand` at 40 bytes, `BookChange` at 48,
 `MatchFill` at 72 and `MatchPlan` at 152, excluding the plan vectors' buffers.
 
-The release baseline for this layout is in the [benchmark guide](matcher-benchmark.md#recorded-release-runs).
-Touch and one-fill takes sit on the timer floor. Commit of a 16-fill sweep
-measured 230 ns, against 380 ns for the same command on the earlier map-of-lists book.
+The [benchmark guide](matcher-benchmark.md#price-directory-comparison) records
+the price directory comparison and earlier release measurements.
 
 ## Compile-time specialization
 
-- **Side.** The sweep is one loop from the head of the opposite ring. Side stays
+- **Side.** The sweep walks the opposite price directory best first. Side stays
   on the decoded message, the book change, the fill and the market update.
   An earlier probe that specialized the whole sweep on the map-of-lists book
   raised machine-code size from about 2.9 KB to 5.7 KB.
@@ -116,7 +112,6 @@ and market updates during RedZone runs. See the [telemetry setup](redzone.md#bac
 For timing runs, see the [benchmark guide](matcher-benchmark.md) and the RedZone [CPU placement] [instructions](redzone.md#launch-and-record).
 
 [arena]: glossary.md#arena
-[ring]: glossary.md#ring
 [Order entry]: glossary.md#order-entry
 [RedZone]: glossary.md#redzone
 [BlueZone]: glossary.md#bluezone

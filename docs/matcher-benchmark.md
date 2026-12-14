@@ -3,20 +3,33 @@
 See the [order-entry] [latency notes](order-entry-latency.md#measurements-to-run) for
 the questions these measurements can help answer.
 
-## Price directory selection
+## Price directory comparison
 
-For separate release benchmark binaries, use a standard library with
-`std::flat_map` and configure two build directories.
+The exchange and `ct_matcher_bench` both use the [flat-map price directory](architecture.md#matcher-memory-layout).
+Commit `a9c4e66` retains both implementations for historical comparisons.
 
-```sh
-CXX=g++-16 cmake --preset release -B build/ring -DCOMPUTE_TRADE_FLAT_PRICE_DIRECTORY=OFF
-CXX=g++-16 cmake --preset release -B build/flat -DCOMPUTE_TRADE_FLAT_PRICE_DIRECTORY=ON
-cmake --build build/ring --target ct_matcher_bench
-cmake --build build/flat --target ct_matcher_bench
-```
+A separate in-process replay at that commit measured preparation and commit
+for one instrument and three firms. Each trial ran on one isolated Ryzen 7 PRO
+7840U core (CPU 12 or 14) with SMT disabled and `SCHED_FIFO` priority 10.
+The book started with 512 levels per side and four orders per level. The
+dense ladder had two ticks between prices. The sparse ladder spread the same
+ranks across 128-tick bands with deterministic jitter.
 
-With testing enabled and `std::flat_map` available, the default build runs the
-same matcher suite against both directories as `matcher` and `matcher_flat`.
+The table gives the median per-run p99.9 in nanoseconds across 12 matched
+pairs per price distribution. Each run measured 950,272 commands after warm-up.
+
+| Command | Dense ring | Dense flat map | Sparse ring | Sparse flat map |
+| --- | ---: | ---: | ---: | ---: |
+| New | 1,668 | 466 | 1,693 | 420.5 |
+| Cancel | 1,743.5 | 711.5 | 1,829 | 711.5 |
+| Replace | 2,820 | 626 | 3,090.5 | 616.5 |
+| Disconnect | 416 | 406 | 731.5 | 376 |
+
+New, Cancel and Replace had lower p99.9 with the flat map in every pair.
+Disconnect results varied. The advantage depended on depth and how often
+commands opened or emptied levels. At 120 levels per side with the exchange's
+default limits, Cancel and Disconnect p99.9 rose by about 4% with the flat map.
+The allocator benchmark below exercises a different workload.
 
 ## In-process allocator benchmark
 
@@ -112,7 +125,8 @@ four interior orders behind the swept prefix. The JSON report has
 
 ### Recorded release runs
 
-Both runs used `just matcher-baseline release 4`: a release build, CPU 4,
+These historical measurements predate the flat map. Both runs used
+`just matcher-baseline release 4` with a release build, CPU 4,
 256 orders, 16 fills, 100 repetitions and 20 samples. Each sample sums those
 repetitions. The figures are the median time per timed command after subtracting
 the measured 30 ns timer overhead. Touch and take-1 sit on that clock floor.
@@ -128,8 +142,8 @@ This host had no isolated CPUs for the ring run.
 Each sweep visits 16 makers at one price. Commit of that sweep is about 24 ns
 per maker on the map-of-lists book and about 14 ns per maker on the ring book.
 On the ring book, prepare for the churned sweep matches the clean sweep.
-Instruction-cache counters were not recorded: `perf_event_paranoid` is 4, so
-this process cannot open performance counters.
+The host setting `perf_event_paranoid=4` prevented instruction-cache
+measurements during those runs.
 
 ## [RedZone] sweep scenario
 
