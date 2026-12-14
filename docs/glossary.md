@@ -74,7 +74,7 @@ removals are committed.
 An amendment to an existing order that keeps its exchange order ID. The new quantity
 includes units already executed. Changing the price or increasing the remaining quantity
 gives the order fresh priority.
-[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L564) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L668) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Client order ID
 
@@ -112,7 +112,7 @@ the last byte of its frame.
 
 An order crosses when its limit allows a trade with the opposite side. A buy crosses an
 [ask](#ask) at or below its limit. A sell crosses a [bid](#bid) at or above its limit.
-[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L604) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L713) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Cursor
 
@@ -245,7 +245,7 @@ reads private replies. On reconnect it can also process replay.
 The asset an order buys or sells. Each configured numeric ID identifies a GPU model with
 its own bids and asks. Orders for different instruments cannot match. The matcher keeps one
 directory entry per configured id, holding that id and its bid and ask rings.
-[`InstrumentBook`](../include/compute_trade/matcher.hpp#L197) · [Configured limits](architecture.md#configured-limits)
+[`InstrumentBook`](../include/compute_trade/matcher.hpp#L269) · [Configured limits](architecture.md#configured-limits)
 
 ## Kill
 
@@ -277,7 +277,7 @@ price.
 
 Units currently available to trade. For a buy order, eligible liquidity is the quantity
 resting on the sell side at prices the buyer’s limit permits.
-[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L604) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L713) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Listener
 
@@ -421,7 +421,7 @@ queue there and removes the level when the queue empties.
 The matching rule that takes the best eligible price first, then the oldest queue position
 at that price. A same-price size reduction keeps the position. Repricing or increasing the
 quantity gives fresh priority.
-[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L564) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
+[`Matcher::prepare_replace`](../include/compute_trade/matcher.hpp#L668) · [Order entry and ownership](architecture.md#order-entry-and-ownership)
 
 ## Private reply
 
@@ -453,7 +453,7 @@ others shifts the later 32-bit indices into the level pool. A price removed from
 between them shifts the shorter side of those indices. The [sweep](#sweep) reads from the
 head and stops at the first price that does not cross. Each level holds a contiguous run
 of [arena](#arena) slot indices in [price-time priority](#price-time-priority) order.
-[`SideRing`](../include/compute_trade/matcher.hpp#L189) · [Matcher memory layout](architecture.md#matcher-memory-layout)
+[`PriceDirectory`](../include/compute_trade/matcher.hpp#L191) · [Matcher memory layout](architecture.md#matcher-memory-layout)
 
 ## RedZone
 
@@ -572,7 +572,7 @@ order update to a local copy of the book.
 The matching pass that takes units from successive makers, best price first, until the
 incoming order is filled or no eligible units remain. If completing the sweep would exceed
 the configured fill limit, the matcher rejects the entire command.
-[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L604) · [Prepared-book examples](debug-scenarios.md#choose-a-starting-book)
+[`Matcher::plan_sweep`](../include/compute_trade/matcher.hpp#L713) · [Prepared-book examples](debug-scenarios.md#choose-a-starting-book)
 
 ## Taker
 

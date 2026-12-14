@@ -15,15 +15,22 @@ the requested CPU assignments. A CPU value of `-1` requests automatic selection.
 
 ## Matcher memory layout
 
-The matcher keeps one directory entry for each configured instrument, at most
-32, sorted by id. Each entry holds that id, a buy [ring], and a sell [ring].
-A command finds its entry with one binary search. A resting order locates its
-price once. The best price is the head: a new or existing best price is
-recognised there, and any other price is one binary search of the ring.
-Insertion reuses that position. Removing the best price advances the head. A
-price inserted between two others shifts the later 32-bit indices into the
-level pool. A price removed from between them shifts the shorter side of those
-indices. Each price owns a span of [arena] [slot] indices.
+The matcher keeps up to 32 instrument entries sorted by id. A command finds its
+entry with one binary search. Each entry owns a buy and a sell
+[`PriceDirectory`](../include/compute_trade/matcher.hpp#L191). Each directory
+exposes logical positions from best price to worst. Sweeps, snapshots and
+debug checks use `size()` and `at(logical)` to walk the level-pool indices.
+
+During preparation, `locate` uses the side and the shared level pool to check
+the best price first, then binary-search the remaining prices if needed.
+The plan carries the resulting `LevelPlace` into commit. If a replacement
+empties an earlier level, commit adjusts the saved position before insertion.
+
+The directory owns a preallocated [ring] of 32-bit level-pool indices.
+Inserting or erasing the best price moves the head. An interior insertion
+shifts the later indices, and an interior erase shifts the shorter side.
+
+Each price owns a span of [arena] [slot] indices.
 The [FIFO] is circular in that span: taking the head frees its index, and the
 next order at that price is written there. The [sweep] reads from the head.
 Cancel and replace find an order through the open-addressed id table. A cancel

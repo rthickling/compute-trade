@@ -101,7 +101,7 @@ struct MatchFill {
   Side taker_side{};
 };
 
-/// @brief Ring† position of a price†, or the position where a new price level† is inserted.
+/// @brief Logical position of a price†, or the position where a new price level† is inserted.
 struct LevelPlace {
   std::uint32_t logical{}; ///< Steps from the best price†. The number of levels† when the new price is the worst.
   bool present{}; ///< A level† at this price† already exists at `logical`.
@@ -183,25 +183,103 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
     bool occupied{};
   };
 
-  /// @brief Best-price-first ring† of level-pool indices. A new best price is inserted at the head, and removing it advances the head.
-  struct SideRing {
-    std::uint32_t head{};
-    std::uint32_t count{};
-    std::vector<std::uint32_t, Rebind<std::uint32_t>> index;
-    explicit SideRing(const Rebind<std::uint32_t> &allocator) : index(allocator) {}
+  using LevelAllocator = Rebind<Level>;
+  using LevelPool = std::vector<Level, LevelAllocator>;
+
+  /// @brief Orders one side's level-pool indices from best price† to worst.
+  /// @details Only this class translates logical positions into physical ring† indices.
+  class PriceDirectory {
+    std::uint32_t head_{};
+    std::uint32_t count_{};
+    std::vector<std::uint32_t, Rebind<std::uint32_t>> index_;
+
+  public:
+    PriceDirectory(std::uint32_t capacity, const Rebind<std::uint32_t> &allocator)
+        : index_(capacity, no_slot, allocator) {}
+
+    [[nodiscard]] std::uint32_t size() const noexcept { return count_; }
+    [[nodiscard]] bool empty() const noexcept { return count_ == 0; }
+
+    /// @brief Level-pool index at a logical position, with the best price† at zero.
+    [[nodiscard]] std::uint32_t at(std::uint32_t logical) const noexcept {
+      assert(logical < count_);
+      return index_[(head_ + logical) % index_.size()];
+    }
+
+    /// @brief Finds a price† or its insertion position for commit.
+    /// @details Check the best price first, then binary-search the remaining levels†.
+    /// Prices stay in the shared level pool.
+    [[nodiscard]] LevelPlace locate(std::int64_t price, Side side,
+                                    const LevelPool &levels) const noexcept {
+      if (empty())
+        return {0, false};
+      const auto best = levels[at(0)].price;
+      if (best == price)
+        return {0, true};
+      if (better_price(side, price, best))
+        return {0, false};
+      // Prices before `lower` are strictly better than `price`.
+      std::uint32_t lower = 1;
+      std::uint32_t upper = count_;
+      while (lower < upper) {
+        const auto mid = lower + (upper - lower) / 2;
+        const auto existing = levels[at(mid)].price;
+        if (better_price(side, existing, price))
+          lower = mid + 1;
+        else
+          upper = mid;
+      }
+      const bool present = lower < count_ && levels[at(lower)].price == price;
+      return {lower, present};
+    }
+
+    /// @brief A new best price† moves the head. Other insertions shift later indices.
+    void insert(std::uint32_t logical, std::uint32_t level_id) noexcept {
+      assert(logical <= count_ && count_ < index_.size());
+      const auto capacity = index_.size();
+      if (logical == 0) {
+        head_ = static_cast<std::uint32_t>((head_ + capacity - 1) % capacity);
+        index_[head_] = level_id;
+      } else {
+        for (std::uint32_t index = count_; index > logical; --index)
+          index_[(head_ + index) % capacity] = index_[(head_ + index - 1) % capacity];
+        index_[(head_ + logical) % capacity] = level_id;
+      }
+      ++count_;
+    }
+
+    /// @brief Removing the best price† advances the head. Interior erases shift the shorter side.
+    void erase(std::uint32_t logical) noexcept {
+      assert(logical < count_);
+      const auto capacity = index_.size();
+      const auto after = count_ - logical - 1;
+      if (after < logical) {
+        for (std::uint32_t index = logical; index + 1 < count_; ++index)
+          index_[(head_ + index) % capacity] = index_[(head_ + index + 1) % capacity];
+      } else {
+        for (std::uint32_t index = logical; index > 0; --index)
+          index_[(head_ + index) % capacity] = index_[(head_ + index - 1) % capacity];
+        head_ = static_cast<std::uint32_t>((head_ + 1) % capacity);
+      }
+      --count_;
+    }
   };
 
-  /// @brief One configured instrument† and its two side rings†.
+  /// @brief One configured instrument† and its two price directories.
   struct InstrumentBook {
     std::uint32_t instrument{};
-    SideRing buy;
-    SideRing sell;
-    InstrumentBook(std::uint32_t id, const Rebind<std::uint32_t> &allocator)
-        : instrument(id), buy(allocator), sell(allocator) {}
-    /// @brief Buy or sell ring† for this instrument†.
-    SideRing &ring(Side side) noexcept { return side == Side::Buy ? buy : sell; }
-    /// @brief Buy or sell ring† for this instrument†.
-    const SideRing &ring(Side side) const noexcept { return side == Side::Buy ? buy : sell; }
+    PriceDirectory buy;
+    PriceDirectory sell;
+    InstrumentBook(std::uint32_t id, std::uint32_t capacity,
+                   const Rebind<std::uint32_t> &allocator)
+        : instrument(id), buy(capacity, allocator), sell(capacity, allocator) {}
+
+    PriceDirectory &directory(Side side) noexcept {
+      return side == Side::Buy ? buy : sell;
+    }
+    const PriceDirectory &directory(Side side) const noexcept {
+      return side == Side::Buy ? buy : sell;
+    }
   };
 
   /// @brief Entry-session† index chain in increasing order ID order, used by disconnect.
@@ -216,7 +294,6 @@ template <class Allocator = std::allocator<std::byte>> class Matcher {
   using SlotAllocator = Rebind<OrderSlot>;
   using FreeAllocator = Rebind<std::uint32_t>;
   using IdAllocator = Rebind<IdEntry>;
-  using LevelAllocator = Rebind<Level>;
   using BookAllocator = Rebind<InstrumentBook>;
 
 public:
@@ -278,7 +355,7 @@ public:
       session.tail = no_slot;
     }
     const auto slot_count = static_cast<std::uint32_t>(limits.live_orders_total + 1);
-    ring_cap_ = static_cast<std::uint32_t>(limits.active_prices + 1);
+    level_capacity_ = static_cast<std::uint32_t>(limits.active_prices + 1);
     orders_.resize(slot_count);
     session_prev_.assign(slot_count, no_slot);
     session_next_.assign(slot_count, no_slot);
@@ -290,7 +367,7 @@ public:
     free_next_.back() = no_slot;
     free_head_ = 0;
     const auto span = static_cast<std::size_t>(slot_count) * 4 +
-                      static_cast<std::size_t>(ring_cap_) * 4;
+                      static_cast<std::size_t>(level_capacity_) * 4;
     fifo_.resize(span, no_slot);
     fifo_scratch_.resize(span, no_slot);
     // The second table is reserved here so a later rebuild swaps it in. By then the
@@ -298,18 +375,15 @@ public:
     const auto table = id_table_size(limits.live_orders_total);
     ids_.resize(table);
     ids_scratch_.resize(table);
-    level_pool_.resize(ring_cap_);
-    for (std::uint32_t index = 0; index < ring_cap_; ++index)
+    level_pool_.resize(level_capacity_);
+    for (std::uint32_t index = 0; index < level_capacity_; ++index)
       level_pool_[index].next_free = index + 1;
     level_pool_.back().next_free = no_slot;
     level_free_ = 0;
     const FreeAllocator indices{allocator};
     books_.reserve(instruments.size());
-    for (const auto id : instruments) {
-      books_.emplace_back(id, indices);
-      books_.back().buy.index.assign(ring_cap_, no_slot);
-      books_.back().sell.index.assign(ring_cap_, no_slot);
-    }
+    for (const auto id : instruments)
+      books_.emplace_back(id, level_capacity_, indices);
   }
 
   Matcher(const Matcher &) = delete;
@@ -458,14 +532,16 @@ public:
     std::vector<BookOrder> orders;
     orders.reserve(live_slots_);
     for (std::uint32_t instrument = 0; instrument < books_.size(); ++instrument) {
-      for (const SideRing *ring : {&books_[instrument].buy, &books_[instrument].sell}) {
-        for (std::uint32_t logical = 0; logical < ring->count; ++logical) {
-          const Level &level = level_pool_[ring_at(*ring, logical)];
+      for (const auto side : {Side::Buy, Side::Sell}) {
+        const auto &directory = books_[instrument].directory(side);
+        for (std::uint32_t logical = 0; logical < directory.size(); ++logical) {
+          const auto level_id = directory.at(logical);
+          const Level &level = level_pool_[level_id];
           const auto occupied = fifo_occupied(level);
           for (std::uint32_t step = 0; step < occupied; ++step) {
             const auto slot = fifo_[fifo_absolute(level, step)];
             if (slot != no_slot)
-              orders.push_back(book_order(slot, ring_at(*ring, logical)));
+              orders.push_back(book_order(slot, level_id));
           }
         }
       }
@@ -500,44 +576,9 @@ private:
     return static_cast<std::uint32_t>(found - books_.begin());
   }
 
-  /// @brief Level-pool index of the price† `logical` steps from the best price† in a side ring†.
-  [[nodiscard]] std::uint32_t ring_at(const SideRing &ring, std::uint32_t logical) const {
-    return ring.index[(ring.head + logical) % ring.index.size()];
-  }
-
   /// @brief Whether `lhs` is a strictly better price† than `rhs` on `side`.
   static bool better_price(Side side, std::int64_t lhs, std::int64_t rhs) noexcept {
     return side == Side::Buy ? lhs > rhs : lhs < rhs;
-  }
-
-  /// @brief Locates `price` in an ordered side ring†.
-  /// @details The best price† is read from the head. A better price is inserted there,
-  /// and an equal price joins that level†. Any other price is one binary search. The
-  /// result is the equal level's position, or the position where a new level is inserted.
-  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
-  [[nodiscard]] LevelPlace locate_price(const SideRing &ring, Side side,
-                                        std::int64_t price) const {
-    if (ring.count == 0)
-      return {0, false};
-    const auto best = level_pool_[ring_at(ring, 0)].price;
-    if (best == price)
-      return {0, true};
-    if (better_price(side, price, best))
-      return {0, false};
-    // Prices before `lower` are strictly better than `price`.
-    std::uint32_t lower = 1;
-    std::uint32_t upper = ring.count;
-    while (lower < upper) {
-      const auto mid = lower + (upper - lower) / 2;
-      const auto existing = level_pool_[ring_at(ring, mid)].price;
-      if (better_price(side, existing, price))
-        lower = mid + 1;
-      else
-        upper = mid;
-    }
-    const bool present =
-        lower < ring.count && level_pool_[ring_at(ring, lower)].price == price;
-    return {lower, present};
   }
 
   /// @brief Maker† or taker† side of a fill†: the order id, the quantity still resting, and the
@@ -579,7 +620,7 @@ private:
       append_removal(plan, book_order(slot, session_level_[slot]));
   }
 
-  /// @brief Plans a new limit order†, sweeps† the opposite ring†, then rests any remainder that fits.
+  /// @brief Plans a new limit order†, sweeps† the opposite side and rests any remainder that fits.
   /// @details An order past the live-order, session† or active-price limit is rejected after the sweep†.
   /// A remainder locates its price† once, and commit reuses that position.
   /// @see [Order entry and ownership](../../docs/architecture.md#order-entry-and-ownership)
@@ -608,8 +649,8 @@ private:
       return reject(plan, "session_live_order_capacity");
     if (live_slots_ - plan.reservations_released >= limits_.live_orders_total)
       return reject(plan, "live_order_capacity");
-    const LevelPlace place = locate_price(books_[which].ring(plan.result.side),
-                                          plan.result.side, plan.result.price);
+    const auto &directory = books_[which].directory(plan.result.side);
+    const LevelPlace place = directory.locate(plan.result.price, plan.result.side, level_pool_);
     if (live_levels_ - vacated_prices >= limits_.active_prices && !place.present)
       return reject(plan, "active_price_capacity");
 
@@ -651,8 +692,8 @@ private:
     if (plan.result.remaining == 0) {
       append_removal(plan, original);
     } else {
-      const LevelPlace place = locate_price(books_[which].ring(plan.result.side),
-                                            plan.result.side, plan.result.price);
+      const auto &directory = books_[which].directory(plan.result.side);
+      const LevelPlace place = directory.locate(plan.result.price, plan.result.side, level_pool_);
       if (repriced) {
         if (level_pool_[level].live == 1)
           ++vacated_prices;
@@ -666,19 +707,18 @@ private:
     }
   }
 
-  /// @brief Records fills† from the best price† of the opposite ring† while the incoming order
-  /// still crosses†.
+  /// @brief Records fills† from the best opposing price† while the incoming order crosses†.
   /// @details The return value is how many of those price levels† the sweep† would empty.
   /// @see [Order entry and ownership](../../docs/architecture.md#order-entry-and-ownership)
   std::size_t plan_sweep(MatchPlan &plan, std::uint32_t which) const {
     BookOrder &incoming = plan.result;
     const auto opposite = incoming.side == Side::Buy ? Side::Sell : Side::Buy;
-    const SideRing &ring = books_[which].ring(opposite);
+    const PriceDirectory &directory = books_[which].directory(opposite);
     const bool buying = incoming.side == Side::Buy;
     std::size_t vacated_prices = 0;
-    for (std::uint32_t logical = 0; logical < ring.count && incoming.remaining != 0;
+    for (std::uint32_t logical = 0; logical < directory.size() && incoming.remaining != 0;
          ++logical) {
-      const auto level_id = ring_at(ring, logical);
+      const auto level_id = directory.at(logical);
       const Level &level = level_pool_[level_id];
       if (buying ? incoming.price < level.price : incoming.price > level.price)
         break;
@@ -865,19 +905,18 @@ private:
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   std::uint32_t ensure_level(std::uint32_t which, Side side, std::int64_t price,
                              LevelPlace place) {
-    SideRing &ring = books_[which].ring(side);
-    assert(place.present || place.logical <= ring.count);
+    PriceDirectory &directory = books_[which].directory(side);
+    assert(place.present || place.logical <= directory.size());
     assert(!place.present ||
-           (place.logical < ring.count &&
-            level_pool_[ring_at(ring, place.logical)].price == price));
-    assert(place.present || place.logical == ring.count ||
-           better_price(side, price, level_pool_[ring_at(ring, place.logical)].price));
+           (place.logical < directory.size() &&
+            level_pool_[directory.at(place.logical)].price == price));
+    assert(place.present || place.logical == directory.size() ||
+           better_price(side, price, level_pool_[directory.at(place.logical)].price));
     assert(place.present || place.logical == 0 ||
-           better_price(side, level_pool_[ring_at(ring, place.logical - 1)].price, price));
+           better_price(side, level_pool_[directory.at(place.logical - 1)].price, price));
     if (place.present)
-      return ring_at(ring, place.logical);
+      return directory.at(place.logical);
     assert(level_free_ != no_slot);
-    assert(ring.count < ring.index.size());
     const auto id = level_free_;
     level_free_ = level_pool_[id].next_free;
     Level &level = level_pool_[id];
@@ -898,65 +937,27 @@ private:
       throw;
     }
     ++live_levels_;
-    ring_insert(ring, place.logical, id);
+    directory.insert(place.logical, id);
     return id;
   }
 
-  /// @brief Removes an empty price level† from its side ring† and returns its logical position.
+  /// @brief Removes an empty price level† from its price directory and returns its logical position.
   /// @details The FIFO† span stays allocated until the slab is packed. The returned position
   /// is the one the erase closed, so a caller that already located a later price† can adjust it.
   /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
   std::uint32_t drop_level(std::uint32_t level_id) {
     Level &level = level_pool_[level_id];
-    SideRing &ring = books_[level.instrument_index].ring(level.side);
+    PriceDirectory &directory = books_[level.instrument_index].directory(level.side);
     std::uint32_t logical = 0;
-    while (logical < ring.count && ring_at(ring, logical) != level_id)
+    while (logical < directory.size() && directory.at(logical) != level_id)
       ++logical;
-    assert(logical < ring.count);
-    ring_erase(ring, logical);
+    assert(logical < directory.size());
+    directory.erase(logical);
     level.occupied = false;
     level.next_free = level_free_;
     level_free_ = level_id;
     --live_levels_;
     return logical;
-  }
-
-  /// @brief Inserts a level-pool index at a logical position in a side ring†.
-  /// @details A new best price† is written at the head. A price† further along shifts each
-  /// later 32-bit level-pool index by one.
-  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
-  void ring_insert(SideRing &ring, std::uint32_t logical, std::uint32_t level_id) {
-    const auto size = ring.index.size();
-    if (logical == 0) {
-      ring.head = static_cast<std::uint32_t>((ring.head + size - 1) % size);
-      ring.index[ring.head] = level_id;
-    } else {
-      for (std::uint32_t index = ring.count; index > logical; --index)
-        ring.index[(ring.head + index) % size] = ring.index[(ring.head + index - 1) % size];
-      ring.index[(ring.head + logical) % size] = level_id;
-    }
-    ++ring.count;
-  }
-
-  /// @brief Removes one price level† from a side ring†.
-  /// @details The best price is logical zero: the head advances and no other index moves.
-  /// An interior price shifts the shorter side: the indices before the hole, or the indices after it.
-  /// @see [Matcher memory layout](../../docs/architecture.md#matcher-memory-layout)
-  void ring_erase(SideRing &ring, std::uint32_t logical) {
-    const auto size = ring.index.size();
-    const auto after = ring.count - logical - 1;
-    if (after < logical) {
-      // The indices after the hole are fewer. Slide those level-pool indices toward the head.
-      for (std::uint32_t index = logical; index + 1 < ring.count; ++index)
-        ring.index[(ring.head + index) % size] = ring.index[(ring.head + index + 1) % size];
-    } else {
-      // The indices before the hole are fewer, or the two sides are the same length.
-      // Removing the best price takes this path and moves no index.
-      for (std::uint32_t index = logical; index > 0; --index)
-        ring.index[(ring.head + index) % size] = ring.index[(ring.head + index - 1) % size];
-      ring.head = static_cast<std::uint32_t>((ring.head + 1) % size);
-    }
-    --ring.count;
   }
 
   /// @brief Number of FIFO† indices still in the run, including holes†.
@@ -1432,26 +1433,26 @@ private:
 // The body is compiled only for debug builds. Clang treats variables that are read
 // only by assert as unused when NDEBUG removes those asserts.
 #ifndef NDEBUG
-  /// @brief Walks rings†, the id table, session† chains and the free list after a commit.
+  /// @brief Walks price directories, the id table, session† chains and the free list after a commit.
   /// @details Debug builds check the hole† cursors† here. Release builds, including the
   /// matcher† benchmark, omit the walk.
   void audit_arena() const {
     std::size_t seen_levels = 0;
     std::size_t seen_orders = 0;
     for (std::uint32_t instrument = 0; instrument < books_.size(); ++instrument) {
-      for (const SideRing *ring : {&books_[instrument].buy, &books_[instrument].sell}) {
-        seen_levels += ring->count;
+      for (const auto side : {Side::Buy, Side::Sell}) {
+        const auto &directory = books_[instrument].directory(side);
+        seen_levels += directory.size();
         std::int64_t previous_price = 0;
         bool have_price = false;
-        const bool bids = ring == &books_[instrument].buy;
-        for (std::uint32_t logical = 0; logical < ring->count; ++logical) {
-          const auto level_id = ring_at(*ring, logical);
+        for (std::uint32_t logical = 0; logical < directory.size(); ++logical) {
+          const auto level_id = directory.at(logical);
           const Level &level = level_pool_[level_id];
           assert(level.occupied && level.live > 0);
           assert(level.instrument_index == instrument);
-          assert(level.side == (bids ? Side::Buy : Side::Sell));
+          assert(level.side == side);
           if (have_price)
-            assert(bids ? level.price < previous_price : level.price > previous_price);
+            assert(better_price(side, previous_price, level.price));
           previous_price = level.price;
           have_price = true;
           const auto occupied = fifo_occupied(level);
@@ -1559,10 +1560,10 @@ private:
   std::size_t tombstones_{};
   std::vector<IdEntry, IdAllocator> ids_;
   std::vector<IdEntry, IdAllocator> ids_scratch_; ///< Empty id table swapped in by a rebuild.
-  std::vector<Level, LevelAllocator> level_pool_;
+  LevelPool level_pool_;
   std::uint32_t level_free_{no_slot};
   std::size_t live_levels_{};
-  std::uint32_t ring_cap_{1};
+  std::uint32_t level_capacity_{1};
   std::vector<InstrumentBook, BookAllocator> books_;
   std::uint64_t next_id_{1};
   std::uint64_t next_priority_{1};
