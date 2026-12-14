@@ -38,7 +38,8 @@ the exchange publication [credits] while you step.
 
 1. In a terminal at the repository root, run `just scenario-start sweep`
    and wait for `SCENARIO READY`. Keep the terminal running. It shows the
-   exchange PID and the probe's [client order ID].
+   exchange PID, the scenario number, and the probe's [client order ID].
+   The runner reuses the lowest free number, starting at 1.
 2. In the Cursor editor opened by `grok-build .`, select
    **Attach to exchange (GDB)** in Run and Debug, press F5, and choose the
    printed `ct_exchange` PID. If the picker does not open, start
@@ -50,20 +51,21 @@ the exchange publication [credits] while you step.
    terminal for a superuser password prompt. Enter your password there
    to allow the attach to proceed.
 3. Set breakpoints and continue the inferior if it is paused after attach.
-   In a second terminal, run the exact `just scenario-inject /tmp/…/inject.sock`
-   command printed by the first terminal. The command sends one NewOrder
-   on an already logged-on [session] and returns after the socket accepts the
-   bytes. The first terminal prints private [Ack], Fill, and Reject messages
-   and market updates as they arrive.
-4. To repeat, stop the scenario with the printed `just scenario-stop` command
-   or press Ctrl+C in the first terminal. Detach GDB if it is still attached,
-   then start the scenario again.
+   In a second terminal, run `just scenario-inject` with the number printed
+   by the first terminal, for example `just scenario-inject 1`. The command
+   sends one NewOrder on an already logged-on [session] and returns after the
+   socket accepts the bytes. The first terminal prints private [Ack], Fill,
+   and Reject messages and market updates as they arrive.
+4. To repeat, stop that scenario with the same number, for example
+   `just scenario-stop 1`, or press Ctrl+C in the first terminal. Detach GDB
+   if it is still attached, then start the scenario again. A stopped number
+   is free for the next start.
    The runner accepts one probe per startup so an accidental second
    injection cannot change the book you're inspecting.
 
 Run `just scenario-stop` from the repository root to stop all ready scenarios
 you started from this checkout. You can also pass `--all` explicitly. To stop
-one, pass the `stop.sock` path printed for that session.
+one, pass the number printed for that session.
 
 For a path through the application, start at
 [`Gateway::service_input`](../src/app.cpp) or set a line breakpoint after

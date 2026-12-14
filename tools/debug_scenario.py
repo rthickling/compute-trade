@@ -8,7 +8,7 @@ import hashlib
 import json
 import os
 import select
-import shlex
+import shutil
 import socket
 import stat
 import subprocess
@@ -16,7 +16,6 @@ import sys
 from contextlib import ExitStack, suppress
 from itertools import repeat
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ROOT / "config" / "scenarios"
@@ -184,11 +183,67 @@ def stop_exchange(process):
             raise RuntimeError(f"exchange PID {process.pid} did not exit after SIGKILL") from error
 
 
+def slot_directory(number):
+    return RUNTIME_DIR / f"{RUNTIME_PREFIX}{number}"
+
+
+## @brief Reports whether the scenario runner that owns this slot is still alive.
+def slot_live(directory):
+    try:
+        pid = int((directory / "runner.pid").read_text())
+        command = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (FileNotFoundError, ValueError, ProcessLookupError):
+        return False
+    return b"debug_scenario.py" in command
+
+
+## @brief Removes a leftover slot directory owned by this user.
+def reclaim_slot(directory):
+    try:
+        info = directory.lstat()
+    except FileNotFoundError:
+        return
+    if info.st_uid != os.getuid() or not stat.S_ISDIR(info.st_mode) or slot_live(directory):
+        return
+    shutil.rmtree(directory)
+
+
+## @brief Takes the lowest unused scenario number and creates its runtime directory.
+def allocate_slot():
+    number = 1
+    while True:
+        directory = slot_directory(number)
+        if directory.exists():
+            reclaim_slot(directory)
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            number += 1
+            continue
+        (directory / "runner.pid").write_text(str(os.getpid()))
+        return number, directory
+
+
+## @brief Returns the runtime directory for a scenario number printed by scenario-start.
+def resolve_slot(number):
+    if not number.isdigit() or number.startswith("0"):
+        raise ValueError("use the scenario number printed by scenario-start")
+    directory = slot_directory(int(number))
+    try:
+        info = directory.lstat()
+    except FileNotFoundError as error:
+        raise ValueError(f"scenario {number} is not running") from error
+    if info.st_uid != os.getuid() or not stat.S_ISDIR(info.st_mode) or not slot_live(directory):
+        raise ValueError(f"scenario {number} is not running")
+    return directory
+
+
 ## @brief Starts an isolated loopback† exchange, verifies the seed, and prints the attach PID.
 def start(name, executable):
     scenario, config = load_scenario(name)
+    number, directory = allocate_slot()
     with ExitStack() as stop_requests:
-        with TemporaryDirectory(prefix=RUNTIME_PREFIX, dir=RUNTIME_DIR) as directory:
+        try:
             config_path = Path(directory) / "exchange.json"
             trigger_path = Path(directory) / "inject.sock"
             stop_path = Path(directory) / STOP_SOCKET
@@ -226,12 +281,12 @@ def start(name, executable):
                     print(f"Starting book ({len(book.book)} orders)")
                     for row in book.book:
                         print("  " + json.dumps(row))
-                    print(f"SCENARIO READY  exchange PID {process.pid}")
+                    print(f"SCENARIO READY  exchange PID {process.pid}  scenario {number}")
                     print(f"Probe client_order_id={cid}  {json.dumps(probe)}")
                     print(f"Attach and continue the exchange, then run\n"
-                          f"  just scenario-inject {shlex.quote(str(trigger_path))}")
+                          f"  just scenario-inject {number}")
                     print(f"To stop this scenario, run\n"
-                          f"  just scenario-stop {shlex.quote(str(stop_path))}", flush=True)
+                          f"  just scenario-stop {number}", flush=True)
                     stop_request = stop_requests.enter_context(
                         serve(process, listener, stop_listener, subscriber, sessions, book, probe, cid)
                     )
@@ -243,13 +298,16 @@ def start(name, executable):
                         exchange.close()
                     if process.stdout is not None:
                         process.stdout.close()
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
         with suppress(BrokenPipeError, ConnectionResetError):
             stop_request.sendall(STOPPED)
         print("Scenario stopped.", flush=True)
 
 
 ## @brief Signals the prepared scenario and reports whether the probe was queued to TCP.
-def inject(path):
+def inject(number):
+    path = str(resolve_slot(number) / "inject.sock")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as trigger:
         trigger.settimeout(5)
         trigger.connect(path)
@@ -261,15 +319,18 @@ def inject(path):
 
 
 ## @brief Requests shutdown and waits until the exchange and its temporary directory are gone.
-def stop(path):
-    if path.name != STOP_SOCKET:
-        raise ValueError("use the stop.sock path printed by scenario-start")
+def stop_socket(path):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as request:
         request.settimeout(8)
         request.connect(str(path))
         with request.makefile("rb") as stream:
             if stream.readline() != STOPPED:
-                raise RuntimeError(f"scenario closed before confirming shutdown at {path}")
+                raise RuntimeError("scenario closed before confirming shutdown")
+
+
+## @brief Stops the scenario whose number was printed by scenario-start.
+def stop(number):
+    stop_socket(resolve_slot(number) / STOP_SOCKET)
 
 
 ## @brief Stops the ready scenarios owned by this user in this checkout.
@@ -281,8 +342,9 @@ def stop_all():
             info = directory.lstat()
             if info.st_uid != os.getuid() or not stat.S_ISDIR(info.st_mode):
                 continue
-            stop(directory / STOP_SOCKET)
+            stop_socket(directory / STOP_SOCKET)
         except (FileNotFoundError, ConnectionRefusedError):
+            reclaim_slot(directory)
             continue
         except (OSError, RuntimeError) as error:
             failures.append(f"{directory}: {error}")
@@ -302,21 +364,21 @@ def main():
     run.add_argument("scenario")
     run.add_argument("exchange")
     send = commands.add_parser("inject")
-    send.add_argument("socket")
+    send.add_argument("number")
     shutdown = commands.add_parser("stop")
     target = shutdown.add_mutually_exclusive_group(required=True)
-    target.add_argument("socket", nargs="?", type=Path)
+    target.add_argument("number", nargs="?")
     target.add_argument("--all", action="store_true", dest="all_scenarios")
     args = parser.parse_args()
     try:
         if args.command == "start":
             start(args.scenario, args.exchange)
         elif args.command == "inject":
-            inject(args.socket)
+            inject(args.number)
         elif args.all_scenarios:
             stop_all()
         else:
-            stop(args.socket)
+            stop(args.number)
             print("Scenario stopped.")
     except KeyboardInterrupt:
         return 130

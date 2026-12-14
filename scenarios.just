@@ -38,12 +38,12 @@ matcher-baseline mode="release" cpu="" orders="256" fills="16" sweeps="100" samp
     fi
     exec "./build/$1/bin/ct_matcher_bench" system "$cpu" "$3" "$4" "$5" "$6" baseline
 
-# Send the scenario's one probe order. Use the socket path printed by scenario-start.
+# Send the scenario's one probe order. Use the number printed by scenario-start.
 [positional-arguments]
-scenario-inject socket:
+scenario-inject number:
     python3 tools/debug_scenario.py inject "$1"
 
-# Stop all scenarios from this checkout by default, or pass a printed stop socket.
+# Stop all scenarios from this checkout by default, or pass a printed scenario number.
 [positional-arguments]
 scenario-stop target="--all":
     python3 tools/debug_scenario.py stop "$1"
