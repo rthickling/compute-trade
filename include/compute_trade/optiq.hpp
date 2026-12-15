@@ -173,17 +173,13 @@ void store(std::span<std::byte> bytes, std::size_t offset, T value) {
 
 /// @brief Writes all eight bytes of a padded firm† field.
 inline void store_firm(std::span<std::byte> bytes, const Firm &firm) {
-  for (std::size_t i = 0; i < firm.size(); ++i) {
-    bytes[i] = static_cast<std::byte>(firm[i]);
-  }
+  std::memcpy(bytes.data(), firm.data(), firm.size());
 }
 
 /// @brief Copies the fixed-width venue field, including its wire padding.
 inline Firm load_firm(std::span<const std::byte> bytes) {
   Firm firm{};
-  for (std::size_t i = 0; i < firm.size(); ++i) {
-    firm[i] = static_cast<char>(bytes[i]);
-  }
+  std::memcpy(firm.data(), bytes.data(), firm.size());
   return firm;
 }
 
