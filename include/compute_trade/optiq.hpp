@@ -53,22 +53,26 @@ constexpr std::uint32_t null_sequence =
 /// Highest assignable application sequence. The next value can bound replay† and all ones denotes null.
 constexpr std::uint32_t max_application_sequence = null_sequence - 2;
 /// Wire values for the continuous, lit, day-order subset accepted by the gateway†.
-constexpr std::uint8_t continuous_trading = 1, lit_order = 1, day_order = 0;
-/// An empty instruction bitmap allows ordinary lit execution.
+constexpr std::uint8_t continuous_trading = 1; ///< Exchange market mechanism† for continuous trading.
+constexpr std::uint8_t lit_order = 1; ///< Lit order category (dark is unsupported).
+constexpr std::uint8_t day_order = 0; ///< Day time-in-force.
+/// Empty Execution Instruction / Dark Execution Instruction bitmap (ordinary lit execution).
 constexpr std::uint8_t no_execution_instructions = 0;
 /// Ack† Type codes used for entry and amendment† respectively.
-constexpr std::uint8_t new_order_ack = 0, replace_ack = 1;
+constexpr std::uint8_t new_order_ack = 0; ///< Ack† Type for a new-order acceptance.
+constexpr std::uint8_t replace_ack = 1; ///< Ack† Type for a cancel-replace† acceptance.
 /// Independent Ack† Qualifiers bits in the v354 binary schema† field bitmap.
-constexpr std::uint8_t ack_with_client_id = 1u << 2;
-constexpr std::uint8_t ack_reports_entry_execution = 1u << 6;
-constexpr std::uint8_t ack_executed_on_entry = 1u << 7;
+constexpr std::uint8_t ack_with_client_id = 1u << 2; ///< Ack† carries a client identification.
+constexpr std::uint8_t ack_reports_entry_execution = 1u << 6; ///< Ack† also reports an execution on entry.
+constexpr std::uint8_t ack_executed_on_entry = 1u << 7; ///< Order was fully or partly executed on entry.
 /// LogonReject codes emitted for an unknown access or an unsuccessful session† attachment.
-constexpr std::uint8_t unknown_access_reject = 1, session_attach_reject = 2;
+constexpr std::uint8_t unknown_access_reject = 1; ///< Logical access ID† / Partition ID† not configured.
+constexpr std::uint8_t session_attach_reject = 2; ///< Session† could not be attached (busy or ineligible).
 /// Logon† Queueing Indicator requesting that throttled messages be queued.
 constexpr std::uint8_t queue_on_throttle = 1;
 /// Kill† reasons for explicit cancellation and disconnect cleanup.
-constexpr std::uint16_t client_cancel = 1;
-constexpr std::uint16_t disconnect_cancel = 11;
+constexpr std::uint16_t client_cancel = 1; ///< Requested cancellation.
+constexpr std::uint16_t disconnect_cancel = 11; ///< Automatic cancellation on disconnect.
 
 /// Exchange-local Reject† Error Code values from the [TCP contract](../../docs/architecture.md#tcp-contract).
 namespace reject_code {
@@ -94,40 +98,42 @@ inline Firm firm_id(std::string_view text) {
 /// @brief Host-side projection of the fields used by the supported templates.
 /// @details Only fields identified by the template's layout are encoded.
 /// For Fill†, price is the maker's† execution price and quantity is executed units.
+/// See the glossary for the below terms named identically to glossary entries
+/// (firm, client_order_id, instrument).
 struct Message {
   Template type{};
   std::uint32_t sequence{}; ///< Template-specific sequence or frontier. Logon Ack carries the inbound watermark†.
   Firm firm{};
   std::int64_t client_order_id{null_client_order_id};
-  std::int64_t original_client_order_id{null_client_order_id};
-  std::uint64_t order_id{null_order_id};
+  std::int64_t original_client_order_id{null_client_order_id}; ///< Client order ID† of the prior request or resting order.
+  std::uint64_t order_id{null_order_id}; ///< Exchange order ID†.
   std::uint32_t instrument{};
   Side side{Side::Buy};
   std::int64_t price{};
   std::uint64_t quantity{};
-  std::uint64_t priority{null_order_id};
-  std::uint64_t leaves{}; ///< Private Fill† quantity remaining on this order after the execution.
-  std::uint64_t time{}; ///< First private timestamp, Trade Time† on a Fill†.
-  std::uint64_t book_in_time{null_order_id}; ///< Sampled UTC epoch nanoseconds where available.
-  std::uint8_t order_type{limit_order};
-  std::uint8_t time_in_force{day_order};
-  std::uint8_t execution_instruction{};
-  std::uint8_t ack_type{};
-  std::uint8_t ack_qualifiers{};
-  std::uint8_t logon_reject_code{unknown_access_reject};
-  std::uint8_t emm{continuous_trading}; ///< Exchange market mechanism.
-  std::uint8_t dark_execution_instruction{};
-  std::uint8_t order_category{lit_order};
-  std::uint8_t trade_qualifier{};
-  std::uint8_t queueing_indicator{queue_on_throttle};
-  std::uint16_t kill_reason{};
-  std::uint16_t error_code{};
-  std::uint16_t rejected_message_id{std::numeric_limits<std::uint16_t>::max()};
-  std::uint32_t logical_access_id{};
-  std::uint16_t partition_id{};
-  std::uint32_t last_sequence{}; ///< Client's processed watermark† on Logon† or inclusive end of a ReplayGap†.
-  std::uint32_t first_sequence{}; ///< Inclusive start of the missing range in ReplayGap†.
-  std::uint32_t execution_id{}; ///< Shared execution identifier† across the maker† and taker† fills†.
+  std::uint64_t priority{null_order_id}; ///< Price-time priority† rank.
+  std::uint64_t leaves{}; ///< Leaves†.
+  std::uint64_t time{}; ///< First private timestamp; Trade Time† on a Fill†.
+  std::uint64_t book_in_time{null_order_id}; ///< Book IN Time†.
+  std::uint8_t order_type{limit_order}; ///< Limit order† and related wire codes.
+  std::uint8_t time_in_force{day_order}; ///< Order validity period; see `day_order`.
+  std::uint8_t execution_instruction{}; ///< Execution-instruction bitmap; see `no_execution_instructions`.
+  std::uint8_t ack_type{}; ///< Entry versus replace Ack† type; see `new_order_ack` and `replace_ack`.
+  std::uint8_t ack_qualifiers{}; ///< Ack† Qualifiers bitmap; see `ack_with_client_id`, `ack_reports_entry_execution`, and `ack_executed_on_entry`.
+  std::uint8_t logon_reject_code{unknown_access_reject}; ///< LogonReject reason; see `unknown_access_reject` and `session_attach_reject`.
+  std::uint8_t emm{continuous_trading}; ///< [Exchange market mechanism](../../docs/glossary.md#exchange-market-mechanism); see `continuous_trading`.
+  std::uint8_t dark_execution_instruction{}; ///< Dark-execution instruction bitmap; see `no_execution_instructions`.
+  std::uint8_t order_category{lit_order}; ///< Lit versus dark order category; see `lit_order`.
+  std::uint8_t trade_qualifier{}; ///< Trade-qualifier flags.
+  std::uint8_t queueing_indicator{queue_on_throttle}; ///< Throttle queueing preference; see `queue_on_throttle`.
+  std::uint16_t kill_reason{}; ///< Kill† reason code; see `client_cancel` and `disconnect_cancel`.
+  std::uint16_t error_code{}; ///< Reject† Error Code; see `reject_code`.
+  std::uint16_t rejected_message_id{std::numeric_limits<std::uint16_t>::max()}; ///< Template ID of the rejected request.
+  std::uint32_t logical_access_id{}; ///< Logical access ID†.
+  std::uint16_t partition_id{}; ///< Partition ID†.
+  std::uint32_t last_sequence{}; ///< Client's processed watermark† on Logon† or inclusive end of a Replay gap†.
+  std::uint32_t first_sequence{}; ///< Inclusive start of the missing range in a Replay gap†.
+  std::uint32_t execution_id{}; ///< Execution ID†.
   bool has_optional_groups{}; ///< Set on decode when any repeating group contains entries.
 };
 
@@ -184,23 +190,27 @@ inline Firm load_firm(std::span<const std::byte> bytes) {
 }
 
 /// Values emitted by the demo for mandatory order-entry† and execution fields.
-constexpr std::int32_t execution_short_code = 1;
-constexpr std::uint8_t dealing_on_own_account = 1, house_account = 2;
-constexpr std::uint8_t continuous_phase = 1, conventional_trade = 1;
+constexpr std::int32_t execution_short_code = 1; ///< MiFID execution-decision short code placeholder.
+constexpr std::uint8_t dealing_on_own_account = 1; ///< MiFID trading capacity: dealing on own account.
+constexpr std::uint8_t house_account = 2; ///< Wire account type: house.
+constexpr std::uint8_t continuous_phase = 1; ///< Continuous trading phase code.
+constexpr std::uint8_t conventional_trade = 1; ///< Conventional trade-type code.
 
 /// Version and schema IDs for the exchange codecs.
 /// @details `oeg_version` is the SBE† version field from the v354 binary schema†.
 constexpr std::uint16_t oeg_version = 354;
-constexpr std::uint16_t replay_schema = 1, replay_version = 1;
+constexpr std::uint16_t replay_schema = 1; ///< Local schema ID for replay† control templates.
+constexpr std::uint16_t replay_version = 1; ///< Local version for replay† control templates.
 /// Each repeating group starts with a one-byte block length followed by a one-byte count.
-constexpr std::size_t group_header_size = 2, group_count_offset = 1;
+constexpr std::size_t group_header_size = 2; ///< Bytes in each repeating-group header.
+constexpr std::size_t group_count_offset = 1; ///< Offset of the entry-count byte within that header.
 
 /// @brief Fixed-block size and ordered repeating-group block widths for one template.
 struct Layout {
   std::uint16_t size; ///< SBE† fixed block length, excluding envelope and repeating groups.
   std::span<const std::uint8_t> groups{}; ///< Block width expected in each two-byte group header.
-  std::uint16_t schema{};
-  std::uint16_t version{oeg_version};
+  std::uint16_t schema{}; ///< SBE† schema ID (0 for Optiq† OEG; local for replay†).
+  std::uint16_t version{oeg_version}; ///< SBE† version (v354 binary schema† or local replay†).
 
   /// @return Inclusive wire length when all optional groups are empty.
   constexpr std::size_t encoded_size() const { return header_size + size + group_header_size * groups.size(); }
@@ -210,21 +220,21 @@ struct Layout {
 /// Each group header carries this width even when its entry count is zero.
 /// OptionalFields and ClearingFields vary by template.
 namespace group_width {
-inline constexpr std::uint8_t free_text_section = 18;
-inline constexpr std::uint8_t mifid_shortcodes = 12;
-inline constexpr std::uint8_t new_order_optional_fields = 50;
-inline constexpr std::uint8_t new_order_clearing_fields = 35;
-inline constexpr std::uint8_t not_used_group_1 = 0;
-inline constexpr std::uint8_t not_used_group_2 = 0;
-inline constexpr std::uint8_t additional_infos = 16;
-inline constexpr std::uint8_t optional_ids = 4; ///< One uint32_t LP ID in the v354 binary schema†.
-inline constexpr std::uint8_t mifid_fields = 9;
-inline constexpr std::uint8_t optional_fields_fill = 32;
-inline constexpr std::uint8_t strategy_fields = 41;
-inline constexpr std::uint8_t optional_fields_derivatives = 17;
-inline constexpr std::uint8_t replace_optional_fields = 34;
-inline constexpr std::uint8_t replace_clearing_fields = 33;
-inline constexpr std::uint8_t collar_fields = 9;
+inline constexpr std::uint8_t free_text_section = 18; ///< FreeTextSection entry width.
+inline constexpr std::uint8_t mifid_shortcodes = 12; ///< MiFIDShortcodes entry width.
+inline constexpr std::uint8_t new_order_optional_fields = 50; ///< NewOrder OptionalFields entry width.
+inline constexpr std::uint8_t new_order_clearing_fields = 35; ///< NewOrder ClearingFields entry width.
+inline constexpr std::uint8_t not_used_group_1 = 0; ///< Placeholder unused group (zero-width).
+inline constexpr std::uint8_t not_used_group_2 = 0; ///< Placeholder unused group (zero-width).
+inline constexpr std::uint8_t additional_infos = 16; ///< AdditionalInfos entry width.
+inline constexpr std::uint8_t optional_ids = 4; ///< OptionalFields / LP ID (one uint32_t).
+inline constexpr std::uint8_t mifid_fields = 9; ///< MiFIDFields entry width.
+inline constexpr std::uint8_t optional_fields_fill = 32; ///< Fill OptionalFields entry width.
+inline constexpr std::uint8_t strategy_fields = 41; ///< StrategyFields entry width.
+inline constexpr std::uint8_t optional_fields_derivatives = 17; ///< OptionalFieldsDerivatives entry width.
+inline constexpr std::uint8_t replace_optional_fields = 34; ///< CancelReplace OptionalFields entry width.
+inline constexpr std::uint8_t replace_clearing_fields = 33; ///< CancelReplace ClearingFields entry width.
+inline constexpr std::uint8_t collar_fields = 9; ///< CollarFields entry width.
 } // namespace group_width
 
 /// @name Repeating groups in v354 binary schema† wire order
@@ -243,10 +253,10 @@ inline constexpr std::uint8_t replace_groups[]{
 inline constexpr std::uint8_t reject_groups[]{group_width::collar_fields, group_width::mifid_fields};
 inline constexpr std::uint8_t cancel_groups[]{group_width::not_used_group_1, group_width::not_used_group_2};
 /// @}
-inline constexpr Firm exchange_id{'C', 'T'};
-constexpr std::uint8_t null_byte = std::numeric_limits<std::uint8_t>::max();
-constexpr std::uint16_t null_short = std::numeric_limits<std::uint16_t>::max();
-constexpr std::int32_t null_int = std::numeric_limits<std::int32_t>::min();
+inline constexpr Firm exchange_id{'C', 'T'}; ///< Demo exchange firm† identity on Logon† replies.
+constexpr std::uint8_t null_byte = std::numeric_limits<std::uint8_t>::max(); ///< Optiq† uint8 wire null.
+constexpr std::uint16_t null_short = std::numeric_limits<std::uint16_t>::max(); ///< Optiq† uint16 wire null.
+constexpr std::int32_t null_int = std::numeric_limits<std::int32_t>::min(); ///< Optiq† int32 wire null.
 
 /// Wire bytes in each template's fixed body, excluding the TCP length prefix,
 /// SBE† header and all repeating groups. This is the SBE† header's blockLength field.

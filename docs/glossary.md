@@ -150,6 +150,14 @@ A block of memory from which Simplx allocates [Events](#event) and their payload
 fresh pages even when the number of outstanding frames stays within its credit limit.
 [`Burst allocation probe`](../tools/event_page_positive_control.cpp#L27) · [Event page measurement](redzone.md#fresh-event-pages-during-a-stalled-notice-burst)
 
+## Exchange market mechanism
+
+Optiq† code for the trading model of an instrument†. This exchange admits only continuous
+trading (`continuous_trading` / EMM 1) on the lit book†. See the
+[TCP contract](architecture.md#tcp-contract).
+[`Message::emm`](../include/compute_trade/optiq.hpp) ·
+[`optiq::continuous_trading`](../include/compute_trade/optiq.hpp)
+
 ## Exchange order ID
 
 The identifier the matcher gives an accepted new order. It stays with the order through
