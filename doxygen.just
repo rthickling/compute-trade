@@ -1,6 +1,6 @@
 ## @file
 # @brief Generate API documentation with Doxygen.
-# @see Doxyfile for INPUT paths and HTML output under build/doxygen.
+# @see Doxyfile for INPUT paths (docs, include, src, README) and HTML under build/doxygen.
 
 # Build HTML API docs into build/doxygen/html.
 doxygen:
