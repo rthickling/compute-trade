@@ -21,7 +21,7 @@
 
 namespace compute_trade::optiq {
 
-/// @brief Template IDs from the Optiq† OEG v354 subset and Compute Trade session† control.
+/// @brief Template IDs from the Optiq† OEG [v354 binary schema](../../docs/glossary.md#v354-binary-schema) subset and Compute Trade session† control.
 /// @see The [order-entry† contract](../../docs/architecture.md#tcp-contract) identifies the upstream specification.
 enum class Template : std::uint16_t {
   NewOrder = 1,
@@ -58,7 +58,7 @@ constexpr std::uint8_t continuous_trading = 1, lit_order = 1, day_order = 0;
 constexpr std::uint8_t no_execution_instructions = 0;
 /// Ack† Type codes used for entry and amendment† respectively.
 constexpr std::uint8_t new_order_ack = 0, replace_ack = 1;
-/// Independent Ack† Qualifiers bits in the v354 field bitmap.
+/// Independent Ack† Qualifiers bits in the v354 binary schema† field bitmap.
 constexpr std::uint8_t ack_with_client_id = 1u << 2;
 constexpr std::uint8_t ack_reports_entry_execution = 1u << 6;
 constexpr std::uint8_t ack_executed_on_entry = 1u << 7;
@@ -189,6 +189,7 @@ constexpr std::uint8_t dealing_on_own_account = 1, house_account = 2;
 constexpr std::uint8_t continuous_phase = 1, conventional_trade = 1;
 
 /// Version and schema IDs for the exchange codecs.
+/// @details `oeg_version` is the SBE† version field from the v354 binary schema†.
 constexpr std::uint16_t oeg_version = 354;
 constexpr std::uint16_t replay_schema = 1, replay_version = 1;
 /// Each repeating group starts with a one-byte block length followed by a one-byte count.
@@ -205,8 +206,9 @@ struct Layout {
   constexpr std::size_t encoded_size() const { return header_size + size + group_header_size * groups.size(); }
 };
 
-/// Bytes per entry from the v354 binary schema. Each group header carries this width
-/// even when its entry count is zero. OptionalFields and ClearingFields vary by template.
+/// Bytes per entry from the v354 binary schema†.
+/// Each group header carries this width even when its entry count is zero.
+/// OptionalFields and ClearingFields vary by template.
 namespace group_width {
 inline constexpr std::uint8_t free_text_section = 18;
 inline constexpr std::uint8_t mifid_shortcodes = 12;
@@ -215,7 +217,7 @@ inline constexpr std::uint8_t new_order_clearing_fields = 35;
 inline constexpr std::uint8_t not_used_group_1 = 0;
 inline constexpr std::uint8_t not_used_group_2 = 0;
 inline constexpr std::uint8_t additional_infos = 16;
-inline constexpr std::uint8_t optional_ids = 4; ///< One uint32_t LP ID in the binary schema.
+inline constexpr std::uint8_t optional_ids = 4; ///< One uint32_t LP ID in the v354 binary schema†.
 inline constexpr std::uint8_t mifid_fields = 9;
 inline constexpr std::uint8_t optional_fields_fill = 32;
 inline constexpr std::uint8_t strategy_fields = 41;
@@ -225,7 +227,7 @@ inline constexpr std::uint8_t replace_clearing_fields = 33;
 inline constexpr std::uint8_t collar_fields = 9;
 } // namespace group_width
 
-/// @name Repeating groups in v354 wire order
+/// @name Repeating groups in v354 binary schema† wire order
 /// @{
 inline constexpr std::uint8_t new_order_groups[]{
     group_width::free_text_section, group_width::mifid_shortcodes, group_width::new_order_optional_fields,
@@ -249,7 +251,7 @@ constexpr std::int32_t null_int = std::numeric_limits<std::int32_t>::min();
 /// Wire bytes in each template's fixed body, excluding the TCP length prefix,
 /// SBE† header and all repeating groups. This is the SBE† header's blockLength field.
 namespace block_length {
-/// @name Optiq† OEG v354 templates
+/// @name Optiq† OEG v354 binary schema† templates
 /// @{
 inline constexpr std::uint16_t new_order = 74;
 inline constexpr std::uint16_t ack = 133;

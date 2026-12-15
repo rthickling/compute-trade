@@ -1,6 +1,7 @@
 ## @file
-# @brief Checks the independent Optiq† fixture codec against golden v354 vectors.
-"""Check the test client against fixed vectors derived from the v354 OEG XML.
+# @brief Checks the independent Optiq† fixture codec against golden [v354 binary schema](../../docs/glossary.md#v354-binary-schema) vectors.
+"""Check the test client against fixed vectors derived from the
+v354 binary schema† OEG XML.
 
 These examples were serialized field by field using the published schema
 types and offsets. Each vector has its wire header on the first line and

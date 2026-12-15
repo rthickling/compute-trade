@@ -1,5 +1,5 @@
 /// @file
-/// @brief Byte offsets shared by the encoder and decoder for the supported Optiq† v354 and local replay† templates.
+/// @brief Byte offsets shared by the encoder and decoder for the supported Optiq† [v354 binary schema](../../docs/glossary.md#v354-binary-schema) and local replay† templates.
 /// Each offset starts at the fixed body, except envelope fields (start of frame†) and instrument†
 /// fields (start of Symbol Index). See the [wire contract](../../docs/architecture.md#tcp-contract).
 #pragma once

@@ -1,10 +1,11 @@
 ## @file
-# @brief Independent Optiq† v354 fixture codec for the [order-entry† contract](../../docs/architecture.md#tcp-contract).
+# @brief Independent Optiq† [v354 binary schema](../../docs/glossary.md#v354-binary-schema) fixture codec for the [order-entry† contract](../../docs/architecture.md#tcp-contract).
 """Independent packet oracle for the supported Optiq† Cash OEG SBE† messages.
 
-Layouts use the public Euronext v354 OEG XML (schema 0, little endian) and
-the v5.354.0 interface specification, sections 4.1, 5.3 and 5.4. Only wire
-data used by the tests is named here. The production codec is never loaded.
+Layouts use the public Euronext v354 binary schema†
+XML (schema 0, little endian) and the v5.354.0 interface specification,
+sections 4.1, 5.3 and 5.4. Only wire data used by the tests is named here.
+The production codec is never loaded.
 
 https://connect.euronext.com/sites/default/files/it-documentation/oeg_binary_sbe_input_354.xml
 XML SHA-256: 00764cc43fdd89efd7bceb145ee055489d2805ff174b4654683d2f820bf70c83
@@ -177,7 +178,7 @@ def _read_groups(frame, offset, group_lengths):
 
 ## @brief Returns the decoded fixed fields and groups, with exact schema, version and size checks.
 def decode_frame(data):
-    """Decode exactly one v354 frame†, checking all block and group boundaries."""
+    """Decode exactly one frame† from the v354 binary schema†, checking all block and group boundaries."""
     if len(data) < HEADER.size:
         raise ValueError("incomplete OEG frame header")
     length, block_length, template_id, schema_id, version = HEADER.unpack_from(data)
@@ -188,7 +189,7 @@ def decode_frame(data):
     try:
         layout = _LAYOUTS[template_id]
     except KeyError as error:
-        raise ValueError(f"unsupported v354 template {template_id}") from error
+        raise ValueError(f"unsupported v354 binary schema template {template_id}") from error
     if block_length != layout.fixed.size:
         raise ValueError(f"template {template_id} has unexpected block length {block_length}")
     block_end = HEADER.size + block_length

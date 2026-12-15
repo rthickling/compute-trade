@@ -63,7 +63,7 @@ limits with deterministic packet histories.
 
 | Area | Automated check |
 | --- | --- |
-| Wire and framing | Independent golden bytes for supported v354 messages and [session]-control frames, malformed headers and groups, mandatory [logon], fragmented input, coalesced requests, ordered replies, short writes, retry and reconnect after a partial [Ack] |
+| Wire and framing | Independent golden bytes for supported [v354 binary schema](../../docs/glossary.md#v354-binary-schema) messages and [session]-control frames, malformed headers and groups, mandatory [logon], fragmented input, coalesced requests, ordered replies, short writes, retry and reconnect after a partial [Ack] |
 | Matching and ownership | Exact [price/time] order, partial fills, price [sweeps], separate [instruments], stale IDs, selected [amendment] rules, [exchange-ID] precedence, request reference echo, [firm] authorisation across sessions, and two fixed-seed tests |
 | Limits and ordering | Price and [live-order] capacity, atomic refusal above the sweep bound, immediate execution, exact-fit multi-chunk sweep, diagnosed halt on [ingress], reply or publication exhaustion |
 | Disconnect and [replay] | Command-order disconnect, original session provenance across firms, notices and reservations, saturated handoff, ordinary-reply eviction, retained fills, replay-before-new-work, interrupted replay and confirmation |
@@ -72,7 +72,8 @@ limits with deterministic packet histories.
 | Later run evidence | Verify regenerated traces, paced-run accounting, matched experimental work, and [RedZone] host and trace evidence |
 
 The [wire fixtures](test_wire.py) are fixed vectors derived from the
-[published v354 XML](https://connect.euronext.com/sites/default/files/it-documentation/oeg_binary_sbe_input_354.xml).
+v354 binary schema†
+([published XML](https://connect.euronext.com/sites/default/files/it-documentation/oeg_binary_sbe_input_354.xml)).
 The [order-entry] [codec](wire.py) and [replay extension codec](extensions.py)
 are independent of the production encoder.
 

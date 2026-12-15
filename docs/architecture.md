@@ -133,16 +133,19 @@ original live order intact. Side and order type are fixed.
 The supported Optiq [SBE] envelope contains an inclusive [frame] length followed by
 the fixed block length, template ID, schema ID and version. Each is a
 little-endian 16-bit value. Encoding and decoding share the
-[field offsets](../include/compute_trade/optiq_offsets.hpp). The Optiq subset uses schema 0 and version 354.
+[field offsets](../include/compute_trade/optiq_offsets.hpp). The Optiq subset uses schema 0 and version 354
+from the [v354 binary schema], which defines each template’s fixed block and
+repeating-group entry widths.
 [BlueZone] assembles fragmented frames and delimits coalesced frames.
 A frame with invalid length, layout, or a template unexpected in the
 connection's current state closes that connection. Supported layouts include
 NewOrder (01), [Ack] (03), [Fill] (04), [Kill] (05), CancelReplace (06), [Reject] (07),
 CancelRequest (12) and Logon
-(100 through 102). Optional groups carry their v354 headers and are empty
+(100 through 102). Optional groups carry headers from the v354 binary schema† and are empty
 in the supported workflow. The selected segment is continuous lit limit
 trading. Use instrument IDs configured for this run and prices in integer
-[ticks]. [Optiq OEG SBE specification](https://connect.euronext.com/sites/default/files/it-documentation/Optiq%20OEG%20SBE%20Messages%20-%20Interface%20Specification%20-%20Euronext%20Cash%20and%20Derivatives%20Markets%20-%20External%20-%20v5.354.0.pdf)
+[ticks]. [Optiq OEG SBE specification](https://connect.euronext.com/sites/default/files/it-documentation/Optiq%20OEG%20SBE%20Messages%20-%20Interface%20Specification%20-%20Euronext%20Cash%20and%20Derivatives%20Markets%20-%20External%20-%20v5.354.0.pdf) ·
+[v354 binary schema XML](https://connect.euronext.com/sites/default/files/it-documentation/oeg_binary_sbe_input_354.xml)
 
 Each completed application request produces one Ack, Kill
 or Reject carrying its Client Order ID. Ack Type identifies entry or replace.
@@ -436,6 +439,7 @@ output shortage halts the run. See the
 [limit order]: glossary.md#limit-order
 [crossing]: glossary.md#crossing
 [SBE]: glossary.md#sbe
+[v354 binary schema]: glossary.md#v354-binary-schema
 [frame]: glossary.md#frame
 [BlueZone]: glossary.md#bluezone
 [Ack]: glossary.md#ack

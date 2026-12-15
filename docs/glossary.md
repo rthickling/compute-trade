@@ -382,6 +382,7 @@ event history through the local acceptance-control socket.
 
 Euronext’s trading platform and the name used here for its order-entry protocol. The
 exchange implements a subset of version 354 of the Order Entry Gateway (OEG) messages.
+Wire layouts come from the [v354 binary schema](#v354-binary-schema).
 [`optiq::Template`](../include/compute_trade/optiq.hpp#L26) · [TCP contract](architecture.md#tcp-contract)
 
 ## Order entry
@@ -498,7 +499,8 @@ must supply hardware timestamps. [Loopback](#loopback) uses software timestamps 
 
 Simple Binary Encoding. An SBE header identifies the message layout (template), fixed
 block length, schema and version so the receiver can interpret the bytes. Both TCP
-interfaces use it.
+interfaces use it. Order entry selects schema 0 and version 354 from the
+v354 binary schema†.
 [`optiq::offset::envelope`](../include/compute_trade/optiq_offsets.hpp#L11) · [TCP contract](architecture.md#tcp-contract)
 
 ## SCHED_FIFO
@@ -584,6 +586,14 @@ is one tick above an ask at 100.
 The timestamp of a fill, sampled from the BlueZone clock after the matcher commits. Both
 sides of all fills from the same command receive the same time.
 [`Message::time`](../include/compute_trade/optiq.hpp#L110) · [TCP contract](architecture.md#tcp-contract)
+
+## v354 binary schema
+
+Euronext’s Optiq Order Entry Gateway SBE definition for version 354. It names each
+template’s fixed block and the byte width of every repeating-group entry. The exchange
+encodes schema ID 0 and version 354 in the SBE header and keeps optional groups empty
+while still writing those widths in the group headers.
+[`optiq::group_width`](../include/compute_trade/optiq.hpp#L211) · [TCP contract](architecture.md#tcp-contract) · [Published XML](https://connect.euronext.com/sites/default/files/it-documentation/oeg_binary_sbe_input_354.xml)
 
 ## Watermark
 
