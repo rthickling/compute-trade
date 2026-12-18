@@ -30,11 +30,10 @@ jobs:
           - name: GCC 16.2
             image: gcc:16.2.0-trixie
             cxx: g++
-          # The matcher requires std::flat_map, available in libstdc++ 15.
-          - name: Clang 22
+          - name: Clang 22 with libstdc++ 16
             image: ubuntu:26.04
             cxx: clang++-22
-            packages: clang-22 libstdc++-15-dev
+            packages: clang-22 libstdc++-16-dev
         include:
           - preset: sanitizers
             toolchain:
@@ -82,6 +81,14 @@ jobs:
           "$CXX" --version
           cmake --version
           python3 --version
+
+      - name: Verify Clang uses libstdc++ 16
+        if: matrix.toolchain.cxx == 'clang++-22'
+        run: |
+          "$CXX" -std=c++26 -x c++ -fsyntax-only - <<'CPP'
+          #include <version>
+          static_assert(_GLIBCXX_RELEASE == 16);
+          CPP
 
       - name: Configure
         run: cmake --preset "${{ matrix.preset }}"

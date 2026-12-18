@@ -15,8 +15,8 @@ The [glossary](docs/glossary.md) defines the terms marked with † in source com
 ## Build and test
 
 Use Linux, CMake 3.28 or newer, Ninja, a C++26 compiler with a standard library
-that provides `std::flat_map`, Python 3.10 or newer, and the json-c development
-package. The CI builds use GCC 16 or Clang 22 with libstdc++ 15.
+that provides `std::flat_map`, `std::indirect` and `std::polymorphic`, Python 3.10 or newer, and the json-c development
+package. The CI builds use GCC 16 or Clang 22 with libstdc++ 16.
 On Ubuntu the CMake dependencies include
 `pkg-config` and `libjson-c-dev`. The baseline [Simplx](docs/glossary.md#simplx) revision is
 `afe6a481344c21dcd5f30cc3057f22e59406f695`. It places cache-line-sized allocator slots on a cache-line boundary, and includes

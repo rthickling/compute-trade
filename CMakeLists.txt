@@ -106,6 +106,9 @@ target_link_libraries(ct_matcher_bench PRIVATE compute_trade_headers engine)
 
 ## @brief Register portable unit and integration tests and the host-dependent isolation check.
 if(BUILD_TESTING)
+    add_executable(p3019_test tests/p3019_test.cpp)
+    target_link_libraries(p3019_test PRIVATE compute_trade_headers)
+    add_test(NAME p3019 COMMAND p3019_test)
     add_executable(ingress_order_test tests/ingress_order_test.cpp)
     target_include_directories(ingress_order_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(ingress_order_test PRIVATE compute_trade_exchange)
