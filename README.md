@@ -69,48 +69,30 @@ describes the editable scenarios, GDB attachment, and injection command.
 
 ## Run
 
-Start the exchange from the repository root and pass its configuration file.
-[Order entry](docs/glossary.md#order-entry) needs packet-socket access for [frame-completion priority](docs/glossary.md#frame-completion-priority). See the [ingress rule](docs/architecture.md#order-entry-ingress).
-For a local demo without host capabilities, start a shell with
-`unshare --user --map-root-user --net sh -c 'ip link set lo up && exec bash'`.
-Run the exchange, subscriber and [injector](docs/glossary.md#injector) inside that same namespace
-(for example, as background and foreground jobs in that shell).
-See the [configuration reference](docs/architecture.md#configured-limits)
-for instruments, sessions and capacity overrides.
+From the repository root, use a separate terminal for each long-lived program:
 
 ```sh
-./build/acceptance/bin/ct_exchange --config config/local.json
+just demo-setup
+just exchange
+just subscribe
+just inject 10
 ```
 
-The READY line reports the TCP ports, the worker CPUs and the scheduling
-mode. The defaults are loopback ports 9000 for order entry and 9001 for
-market data. Start the subscriber in another terminal and wait for its
-ready message, then select a configured injector session with `--logical-access`.
-A [book change](docs/glossary.md#book-change) without a ready subscriber triggers the
-[capacity halt](docs/architecture.md#sequencing-publication-and-memory).
+`just demo-setup` prepares a loopback the exchange can observe. `just exchange`
+builds the release exchange and prints READY with the ports, worker CPUs and
+scheduling mode. Wait for the subscriber's ready record before injecting.
+Orders match or rest, and the subscriber prints the updates.
 
-```sh
-python3 tools/market_subscriber.py --port 9001
-```
+Stop the exchange with Ctrl-C, then stop the subscriber. Run `just demo-stop`
+when the demo loopback is no longer needed.
 
-```sh
-./build/acceptance/bin/ct_injector --port 9000 \
-  --logical-access 1 --partition 1 --firm FIRM1 --count 10
-```
-
-`just exchange` and `just inject` build and run the release exchange and
-injector with the sample configuration and session.
-
-Orders match or rest and the subscriber prints the resulting updates.
-An injector disconnect cancels its [live orders](docs/glossary.md#resting-order) and publishes those removals.
-Stop the exchange with Ctrl-C and then stop the subscriber. A stream gap or
-subscriber loss requires a fresh run with an empty book.
-
-See [Exchange architecture and limits](docs/architecture.md) for matching,
-request correlation, recovery and overload handling. The
-[order-entry codec](include/compute_trade/optiq.hpp) documents supported
-fields and validation, and the [market schema](schema/market-data.xml)
-defines the public feed. For reproducible measurements, see the [workload guide](docs/workloads.md)
+The [local demo guide](docs/local-demo.md) explains the packet-socket setup,
+ports, configuration and recovery after a stream gap. See
+[Exchange architecture and limits](docs/architecture.md) for matching, request
+correlation, recovery and overload handling. The
+[order-entry codec](include/compute_trade/optiq.hpp) documents supported fields
+and validation, and the [market schema](schema/market-data.xml) defines the
+public feed. For reproducible measurements, see the [workload guide](docs/workloads.md)
 and the [matcher](docs/glossary.md#matcher) [benchmark guide](docs/matcher-benchmark.md).
 
 ### RedZone
