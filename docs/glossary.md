@@ -541,7 +541,7 @@ matcher uses it to track an order’s entry session across connections.
 
 The C++ runtime that starts the exchange’s worker threads, runs its actors and transfers
 Events between them.
-[`tredzone::Engine`](https://github.com/rthickling/simplx/blob/afe6a481344c21dcd5f30cc3057f22e59406f695/include/trz/engine/engine.h#L316) · [Build guide](../README.md#build-and-test)
+[`tredzone::Engine`](https://github.com/rthickling/simplx/blob/afe6a481344c21dcd5f30cc3057f22e59406f695/include/trz/engine/engine.h#L316) · [Build guide](build.md)
 
 ## Slot
 

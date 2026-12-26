@@ -10,7 +10,7 @@ reconstructs a [Level 3] book from the ordered updates.
 
 ## Build and run
 
-Follow [Build and test](../../README.md#build-and-test) for the pinned
+Follow the [build guide](../../docs/build.md) for the pinned
 Simplx dependency, compiler requirements and sanitizer setup. The harness uses
 bounded socket I/O, sends SIGTERM at teardown and includes child output if
 shutdown fails. See the [fixture driver](driver.py).

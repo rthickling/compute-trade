@@ -1,6 +1,6 @@
 ## @file
 # @brief Local build and test recipes.
-# @see README.md for the equivalent CMake and CLI commands.
+# @see docs/build.md for the toolchain, presets and equivalent CMake commands.
 
 export CXX := env("CXX", "g++-16")
 export CMAKE_BUILD_PARALLEL_LEVEL := env("CMAKE_BUILD_PARALLEL_LEVEL", "2")

@@ -14,58 +14,21 @@ The [glossary](docs/glossary.md) defines the terms marked with † in source com
 
 ## Build and test
 
-Use Linux, CMake 3.28 or newer, Ninja, a C++26 compiler with a standard library
-that provides `std::flat_map`, Python 3.10 or newer, and the json-c development
-package. The CI builds use GCC 16 or Clang 22 with libstdc++ 16.
-On Ubuntu the CMake dependencies include
-`pkg-config` and `libjson-c-dev`. The baseline [Simplx](docs/glossary.md#simplx) revision is
-`afe6a481344c21dcd5f30cc3057f22e59406f695`. It places cache-line-sized allocator slots on a cache-line boundary, and includes
-the startup fixes for sparse Linux CPU IDs on [RedZone](docs/glossary.md#redzone) boots. Keep a sibling
-checkout or point at one with `-DSIMPLX_SOURCE_DIR=/path/to/simplx`.
+Use Linux and the toolchain in the [build guide](docs/build.md), including the
+pinned [Simplx](docs/glossary.md#simplx) checkout beside this repository.
 
 ```sh
-git clone https://github.com/rthickling/simplx.git ../simplx
-git -C ../simplx switch --detach afe6a481344c21dcd5f30cc3057f22e59406f695
-CXX=g++-16 cmake --preset acceptance
-cmake --build --preset acceptance --parallel
-ctest --test-dir build/acceptance --output-on-failure
+just build
+just test
 ```
 
-The application needs three allowed CPUs. Automatic ordinary [placement](docs/glossary.md#cpu-placement)
-prefers distinct [physical cores](docs/glossary.md#physical-core) and can fall back to [logical CPUs](docs/glossary.md#logical-cpu). The
-tests launch ordinary pinned workers and [ephemeral loopback sockets](docs/glossary.md#ephemeral-port). The
-`acceptance` preset adds live Optiq scenarios. Use the
-[acceptance guide](tests/acceptance/README.md) to select individual cases
-and validate run evidence. For live tests, CTest uses a private loopback
-namespace if the caller lacks packet-socket permission. This requires
-`unshare`, `ip`, and enabled unprivileged user namespaces, or a test
-environment with `CAP_NET_RAW`.
+`just build` configures and builds the debug preset. `just test` runs that
+suite. `just check` runs the debug and release suites.
 
-ASan and UBSan use the same Simplx revision. The focused `simplx_alignment`
-test exercises startup, handler registration and actual Simplx [Event](docs/glossary.md#event) delivery.
-
-```sh
-CXX=g++-16 cmake --preset sanitizers \
-  -DCOMPUTE_TRADE_ACCEPTANCE_LIVE=ON
-cmake --build --preset sanitizers --parallel
-UBSAN_OPTIONS=print_stacktrace=1 ctest --preset sanitizers
-```
-
-The [CMake build](CMakeLists.txt) defines targets and test registration.
-[CMakePresets.json](CMakePresets.json) defines the Ninja build directories,
-build types and test selections. The acceptance test preset selects the
-live cases, while the `ctest --test-dir` command above runs the whole suite.
-
-For editor setup, [clangd](.clangd) uses the debug compile database and
-[Pyright](pyrightconfig.json) resolves the Python acceptance helpers under
-`tests`. The [VS Code launch profiles](.vscode/launch.json) start the debug
-exchange with the local config or attach GDB to a running process. The launch
-profile uses the debug [build tasks](.vscode/tasks.json). The
-[workspace settings](.vscode/settings.json) include machine-specific tool paths.
-
-Use `just scenario-start sweep` to start a debug exchange with a prepared
-book and wait for a single order. The [debugging guide](docs/debug-scenarios.md)
-describes the editable scenarios, GDB attachment, and injection command.
+The build guide covers the other presets, sanitizers, live acceptance tests
+and editor setup. Use `just scenario-start sweep` to start a debug exchange
+with a prepared book. The [debugging guide](docs/debug-scenarios.md) describes
+the scenarios and debugger attachment.
 
 ## Run
 
