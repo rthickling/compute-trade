@@ -16,6 +16,7 @@ MARKDOWN_ID_STYLE      = GITHUB
 FILTER_PATTERNS        = "*.md=tools/doxygen_md_filter.py"
 EXTENSION_MAPPING      =
 USE_MDFILE_AS_MAINPAGE = README.md
+IMAGE_PATH             = docs
 
 EXTRACT_ALL            = YES
 EXTRACT_PRIVATE        = NO

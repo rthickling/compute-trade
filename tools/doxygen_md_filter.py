@@ -53,6 +53,8 @@ def main() -> None:
 
     def replace(match: re.Match[str]) -> str:
         label, href = match.group(1), match.group(2)
+        if match.start() > 0 and text[match.start() - 1] == "!":
+            return match.group(0)
         return f"[{label}]({rewrite_href(href, source)})"
 
     sys.stdout.write(LINK.sub(replace, text))

@@ -18,6 +18,8 @@ The [glossary](docs/glossary.md) defines the terms marked with † in source com
 The [documentation site](https://rthickling.github.io/compute-trade/) publishes
 these guides and the API pages.
 
+![The Compute Trade web demo after signing in](docs/web-demo.png)
+
 ## Run this now
 
 A signed-in GitHub user can start this demo in a Codespace.
