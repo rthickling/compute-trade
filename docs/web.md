@@ -33,19 +33,22 @@ namespace and a host forwarder publishes the same port on `127.0.0.1`.
 
 ## GitHub Codespaces
 
-The [dev container](../.devcontainer/devcontainer.json) uses the default
+A signed-in GitHub user can start this demo in a Codespace. The
+[dev container](../.devcontainer/devcontainer.json) uses the default
 Codespaces image, so the container itself stays outside the free storage
 quota. Creation installs GCC 16, checks out the pinned
 [Simplx](glossary.md#simplx) sibling, and builds the release exchange.
 The configuration has to be on the GitHub branch before a codespace can use
 it.
 
-1. Open the repository on GitHub, choose **Code**, then **Codespaces**, and
-   create a codespace on the 4-core machine. The exchange places three workers
-   on distinct CPUs, so the 2-core machine cannot start it.
-2. Wait for setup to finish, then run `just web-demo` in the codespace
-   terminal.
-3. Open the forwarded port 8080. The forwarded URL stays private to the
+1. Open [codespaces.new/rthickling/compute-trade](https://codespaces.new/rthickling/compute-trade),
+   or open the repository on GitHub, choose **Code**, then **Codespaces**,
+   and create a codespace. The repository asks for the 4-core machine.
+   The exchange places three workers on distinct CPUs.
+2. Wait for creation and setup to finish, then run `just web-demo` in the
+   codespace terminal.
+3. Open the forwarded port 8080. Sign up with an email and password, choose
+   or create a firm, then trade. The forwarded URL stays private to the
    GitHub account that created the codespace.
 4. To share the page, set that port's visibility to Public. The public URL
    looks like `https://CODESPACENAME-8080.app.github.dev`. Anyone with the

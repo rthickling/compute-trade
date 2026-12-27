@@ -15,6 +15,32 @@ the trust boundary.
 
 The [glossary](docs/glossary.md) defines the terms marked with † in source comments.
 
+## Run this now
+
+A signed-in GitHub user can start this demo in a Codespace.
+
+1. Open [codespaces.new/rthickling/compute-trade](https://codespaces.new/rthickling/compute-trade),
+   or open the repository on GitHub, choose **Code**, then **Codespaces**,
+   and create a codespace. The repository asks for the 4-core machine.
+2. Wait for creation and setup to finish. Setup installs the compiler,
+   checks out [Simplx](docs/glossary.md#simplx), and builds the release exchange.
+3. In the codespace terminal, run:
+
+```sh
+just web-demo
+```
+
+4. Open the forwarded port 8080. Sign up with an email and password, choose
+   or create a [firm](docs/glossary.md#firm), then trade.
+5. The forwarded page stays private to the GitHub account that created the
+   codespace. To share it, set that port's visibility to Public. The public
+   URL looks like `https://CODESPACENAME-8080.app.github.dev`.
+6. Stop the codespace when the demo is idle.
+
+Each codespace uses that GitHub account's own monthly Codespaces allowance.
+The [web guide](docs/web.md) covers the page, the free quota, and a
+loopback-backed server deploy.
+
 ## Build and test
 
 Use Linux and the toolchain in the [build guide](docs/build.md), including the
@@ -53,9 +79,9 @@ Stop the exchange with Ctrl-C, then stop the subscriber. Run `just demo-stop`
 when the demo loopback is no longer needed.
 
 `just web-demo` starts the same exchange with a browser page. Sign up,
-choose or create a firm, then trade. The [web guide](docs/web.md) covers that
-page, a GitHub Codespace on the 4-core machine, and a loopback-backed
-server deploy.
+choose or create a firm, then trade. To run that page in a GitHub
+Codespace, follow [Run this now](#run-this-now). The [web guide](docs/web.md)
+covers the page and a loopback-backed server deploy.
 The [local demo guide](docs/local-demo.md) explains the packet-socket setup,
 ports, configuration and recovery after a stream gap. See
 [Exchange architecture and limits](docs/architecture.md) for matching, request
