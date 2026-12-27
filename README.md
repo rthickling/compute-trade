@@ -1,7 +1,10 @@
 # Compute Trade
 
-Compute Trade is a local demonstration exchange for physical GPUs. [Instrument](docs/glossary.md#instrument)
-IDs identify separate GPU models. The exchange supports visible [limit orders](docs/glossary.md#limit-order),
+Compute Trade is a local demonstration exchange. Trading physical GPUs is an
+arbitrary demo choice: the same exchange could trade most tradable entities,
+such as stocks, bonds, commodities, currencies and their derivatives.
+[Instrument](docs/glossary.md#instrument) IDs identify separate GPU models in this demo.
+The exchange supports visible [limit orders](docs/glossary.md#limit-order),
 cancellation, and [cancel-replace](docs/glossary.md#cancel-replace) over TCP using a subset of [Optiq](docs/glossary.md#optiq) OEG [SBE](docs/glossary.md#sbe) [v354](docs/glossary.md#v354-binary-schema).
 The [market data](docs/glossary.md#market-data) stream publishes order-level changes over TCP so a [subscriber](docs/glossary.md#subscriber)
 can reconstruct the [Level 3](docs/glossary.md#level-3) [book](docs/glossary.md#book). [Demo SBE schema](schema/market-data.xml)
