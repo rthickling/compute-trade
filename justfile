@@ -6,6 +6,7 @@ export CXX := env("CXX", "g++-16")
 export CMAKE_BUILD_PARALLEL_LEVEL := env("CMAKE_BUILD_PARALLEL_LEVEL", "2")
 
 import 'demo.just'
+import 'web.just'
 import 'redzone.just'
 import 'scenarios.just'
 import 'doxygen.just'

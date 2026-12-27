@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import select
 import signal
 import socket
 import subprocess
@@ -202,9 +203,56 @@ def exec_in_demo(command: list[str]) -> int:
     return 1
 
 
+def relay(left: socket.socket, right: socket.socket) -> None:
+    sockets = [left, right]
+    try:
+        while True:
+            readable, _, _ = select.select(sockets, [], [])
+            for source in readable:
+                data = source.recv(65536)
+                if not data:
+                    return
+                target = right if source is left else left
+                target.sendall(data)
+    except OSError:
+        return
+    finally:
+        left.close()
+        right.close()
+
+
+def forward(listen_host: str, listen_port: int, target_port: int) -> int:
+    """Publish a namespace TCP port on the host. setns is process-wide, so each client is forked."""
+    pid = holder_pid()
+    if pid is None:
+        print("The demo namespace is not running.", file=sys.stderr)
+        return 1
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind((listen_host, listen_port))
+    server.listen(16)
+    print(f"Forwarding {listen_host}:{listen_port} to the demo namespace port {target_port}.", flush=True)
+    while True:
+        client, _ = server.accept()
+        child = os.fork()
+        if child == 0:
+            server.close()
+            try:
+                enter_holder(pid)
+                upstream = socket.create_connection(("127.0.0.1", target_port), timeout=5)
+                upstream.settimeout(None)
+                relay(client, upstream)
+            except OSError as error:
+                print(f"demo forward: {error}", file=sys.stderr)
+                client.close()
+            os._exit(0)
+        client.close()
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] in {"-h", "--help"}:
-        print("usage: demo_namespace.py setup|stop|exec -- command...", file=sys.stderr)
+        print("usage: demo_namespace.py setup|stop|exec|forward -- command...", file=sys.stderr)
         return 2
     action = argv[1]
     if action == "setup":
@@ -216,6 +264,28 @@ def main(argv: list[str]) -> int:
         if command[:1] == ["--"]:
             command = command[1:]
         return exec_in_demo(command)
+    if action == "forward":
+        parser_host = "127.0.0.1"
+        parser_port = 8080
+        target = 8080
+        args = argv[2:]
+        if args[:1] == ["--"]:
+            args = args[1:]
+        index = 0
+        while index < len(args):
+            if args[index] == "--listen" and index + 1 < len(args):
+                parser_host = args[index + 1]
+                index += 2
+            elif args[index] == "--port" and index + 1 < len(args):
+                parser_port = int(args[index + 1])
+                index += 2
+            elif args[index] == "--target" and index + 1 < len(args):
+                target = int(args[index + 1])
+                index += 2
+            else:
+                print(f"unknown forward argument: {args[index]}", file=sys.stderr)
+                return 2
+        return forward(parser_host, parser_port, target)
     print(f"unknown action: {action}", file=sys.stderr)
     return 2
 

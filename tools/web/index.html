@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compute Trade</title>
+  <style>
+    :root {
+      --ink: #1c1915;
+      --paper: #f4efe6;
+      --panel: #fffaf3;
+      --line: #d9d0c1;
+      --bid: #1f6b45;
+      --ask: #9b3a2f;
+      --muted: #6d655b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font: 15px/1.45 "Iowan Old Style", "Palatino Linotype", Palatino, serif;
+    }
+    header, main, .auth { width: min(1100px, calc(100% - 32px)); margin: 0 auto; }
+    header { padding: 28px 0 12px; display: flex; justify-content: space-between; gap: 16px; align-items: end; }
+    h1 { margin: 0; font-size: 28px; font-weight: 600; }
+    h2 { margin: 0 0 10px; font-size: 16px; font-weight: 600; }
+    p { margin: 0; color: var(--muted); }
+    .status { text-align: right; }
+    .status strong { display: block; color: var(--ink); }
+    main { display: grid; grid-template-columns: 1.3fr 0.9fr; gap: 16px; padding-bottom: 32px; }
+    section { background: var(--panel); border: 1px solid var(--line); padding: 16px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    button, select, input { font: inherit; }
+    button { border: 1px solid var(--ink); background: var(--ink); color: var(--paper); padding: 6px 10px; cursor: pointer; }
+    button.secondary { background: transparent; color: var(--ink); }
+    button.tab[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+    th:first-child, td:first-child { text-align: left; }
+    .bid { color: var(--bid); }
+    .ask { color: var(--ask); }
+    form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+    form button { grid-column: 1 / -1; }
+    .wide { grid-column: 1 / -1; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+    .events { max-height: 220px; overflow: auto; }
+    .events li { display: block; color: var(--muted); }
+    .error { color: var(--ask); min-height: 1.4em; }
+    .auth { max-width: 420px; padding: 12px 0 32px; }
+    .account { display: flex; gap: 8px; justify-content: end; align-items: center; }
+    .hidden { display: none; }
+    @media (max-width: 800px) { main, header { display: block; } header { padding-bottom: 16px; } section { margin-bottom: 12px; } .status, .account { text-align: left; justify-content: start; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Compute Trade</h1>
+      <p>Local demonstration book. Prices are integer ticks.</p>
+    </div>
+    <div class="status">
+      <strong id="status">Sign in</strong>
+      <span id="detail"></span>
+      <div class="account hidden" id="account">
+        <span id="who"></span>
+        <button type="button" class="secondary" id="logout">Log out</button>
+      </div>
+    </div>
+  </header>
+  <div class="auth" id="auth">
+    <section>
+      <h2>Sign up or log in</h2>
+      <form id="auth-form">
+        <label class="wide">Email
+          <input name="email" type="email" autocomplete="username" required>
+        </label>
+        <label class="wide">Password
+          <input name="password" type="password" autocomplete="current-password" minlength="8" required>
+        </label>
+        <label class="wide">Firm
+          <select name="firm" id="firm"></select>
+        </label>
+        <label class="wide hidden" id="new-firm-wrap">New firm
+          <input name="new_firm" id="new-firm" maxlength="8" placeholder="1 to 8 characters">
+        </label>
+        <button type="submit" id="signup">Sign up</button>
+        <button type="button" class="secondary" id="login">Log in</button>
+      </form>
+      <p class="error" id="auth-error"></p>
+    </section>
+  </div>
+  <main id="trade" class="hidden">
+    <section>
+      <h2>Book</h2>
+      <div class="tabs" id="instruments"></div>
+      <table>
+        <thead><tr><th>Side</th><th>Price</th><th>Leaves</th><th>Order</th></tr></thead>
+        <tbody id="book"></tbody>
+      </table>
+    </section>
+    <div>
+      <section>
+        <h2>Order</h2>
+        <form id="ticket">
+          <label>Side
+            <select name="side"><option value="1">Buy</option><option value="2">Sell</option></select>
+          </label>
+          <label>Instrument
+            <select name="instrument" id="instrument"></select>
+          </label>
+          <label>Price
+            <input name="price" type="number" min="1" value="10000" required>
+          </label>
+          <label>Quantity
+            <input name="quantity" type="number" min="1" value="10" required>
+          </label>
+          <button type="submit">Send limit order</button>
+        </form>
+        <p class="error" id="error"></p>
+      </section>
+      <section style="margin-top:16px">
+        <h2>Working orders</h2>
+        <ul id="working"></ul>
+      </section>
+      <section style="margin-top:16px">
+        <h2>Session</h2>
+        <ul class="events" id="events"></ul>
+      </section>
+    </div>
+  </main>
+  <script>
+    const state = { instrument: null, data: null, user: null, source: null };
+    const statusEl = document.getElementById("status");
+    const detailEl = document.getElementById("detail");
+    const errorEl = document.getElementById("error");
+    const authErrorEl = document.getElementById("auth-error");
+    const firmSelect = document.getElementById("firm");
+    const newFirmWrap = document.getElementById("new-firm-wrap");
+
+    function sideName(side) { return side === 1 ? "Buy" : "Sell"; }
+
+    function showAuth() {
+      state.user = null;
+      if (state.source) { state.source.close(); state.source = null; }
+      document.getElementById("auth").classList.remove("hidden");
+      document.getElementById("trade").classList.add("hidden");
+      document.getElementById("account").classList.add("hidden");
+      statusEl.textContent = "Sign in";
+      detailEl.textContent = "Choose a firm or create one when you sign up.";
+    }
+
+    function showTrade(user) {
+      state.user = user;
+      document.getElementById("auth").classList.add("hidden");
+      document.getElementById("trade").classList.remove("hidden");
+      document.getElementById("account").classList.remove("hidden");
+      document.getElementById("who").textContent = user.email + " · " + user.firm;
+      statusEl.textContent = "Connecting";
+      detailEl.textContent = "";
+      if (!state.source) {
+        state.source = new EventSource("/api/events");
+        state.source.onmessage = (event) => {
+          if (event.data === state.lastPayload) return;
+          state.lastPayload = event.data;
+          render(JSON.parse(event.data));
+        };
+        state.source.onerror = () => { statusEl.textContent = "Disconnected"; };
+      }
+    }
+
+    function render(data) {
+      state.data = data;
+      statusEl.textContent = data.status;
+      detailEl.textContent = data.detail || "";
+      if (state.instrument === null) state.instrument = data.instruments[0];
+      const tabs = document.getElementById("instruments");
+      tabs.replaceChildren(...data.instruments.map((id) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary tab";
+        button.textContent = "Instrument " + id;
+        button.setAttribute("aria-pressed", String(id === state.instrument));
+        button.onclick = () => { state.instrument = id; render(state.data); };
+        return button;
+      }));
+      const instrument = document.getElementById("instrument");
+      if (instrument.options.length !== data.instruments.length) {
+        instrument.replaceChildren(...data.instruments.map((id) => {
+          const option = document.createElement("option");
+          option.value = id;
+          option.textContent = "Instrument " + id;
+          return option;
+        }));
+      }
+      const rows = data.book.filter((row) => row.instrument === state.instrument);
+      document.getElementById("book").replaceChildren(...rows.map((row) => {
+        const tr = document.createElement("tr");
+        tr.className = row.side === 1 ? "bid" : "ask";
+        tr.innerHTML = `<td>${sideName(row.side)}</td><td>${row.price}</td><td>${row.remaining}</td><td>${row.order_id}</td>`;
+        return tr;
+      }));
+      document.getElementById("working").replaceChildren(...data.working.map((order) => {
+        const item = document.createElement("li");
+        item.innerHTML = `<span>${sideName(order.side)} ${order.quantity} @ ${order.price} · ${order.order_id}</span>`;
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "secondary";
+        cancel.textContent = "Cancel";
+        cancel.onclick = () => post("/api/cancel", { order_id: order.order_id });
+        item.append(cancel);
+        return item;
+      }));
+      document.getElementById("events").replaceChildren(...data.events.map((event) => {
+        const item = document.createElement("li");
+        item.textContent = `${event.time}  ${event.text}`;
+        return item;
+      }));
+    }
+
+    async function post(path, body) {
+      errorEl.textContent = "";
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (response.status === 401) { showAuth(); return { ok: false }; }
+      const result = await response.json();
+      if (!result.ok) errorEl.textContent = result.error || "Request failed";
+      return result;
+    }
+
+    async function loadFirms() {
+      const response = await fetch("/api/firms");
+      const result = await response.json();
+      const options = result.firms.map((firm) => {
+        const option = document.createElement("option");
+        option.value = firm;
+        option.textContent = firm;
+        return option;
+      });
+      const create = document.createElement("option");
+      create.value = "__new__";
+      create.textContent = "Create a new firm";
+      firmSelect.replaceChildren(...options, create);
+      newFirmWrap.classList.toggle("hidden", firmSelect.value !== "__new__");
+    }
+
+    firmSelect.onchange = () => {
+      newFirmWrap.classList.toggle("hidden", firmSelect.value !== "__new__");
+    };
+
+    async function submitAuth(path) {
+      authErrorEl.textContent = "";
+      const form = new FormData(document.getElementById("auth-form"));
+      const creating = path === "/api/signup" && firmSelect.value === "__new__";
+      const body = {
+        email: form.get("email"),
+        password: form.get("password"),
+      };
+      if (path === "/api/signup") {
+        body.firm = creating ? form.get("new_firm") : firmSelect.value;
+        body.create_firm = creating;
+      }
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const result = await response.json();
+      if (!result.ok) {
+        authErrorEl.textContent = result.error || "Request failed";
+        return;
+      }
+      if (result.restart) {
+        statusEl.textContent = "Restarting";
+        detailEl.textContent = "Creating the firm and restarting the exchange.";
+        await waitForReady();
+      }
+      showTrade(result);
+    }
+
+    async function waitForReady() {
+      for (let attempt = 0; attempt < 80; attempt += 1) {
+        try {
+          const response = await fetch("/api/me");
+          if (response.ok) return;
+        } catch (error) {}
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+
+    document.getElementById("auth-form").onsubmit = (event) => {
+      event.preventDefault();
+      submitAuth("/api/signup");
+    };
+    document.getElementById("login").onclick = () => submitAuth("/api/login");
+    document.getElementById("logout").onclick = async () => {
+      await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      showAuth();
+      loadFirms();
+    };
+    document.getElementById("ticket").onsubmit = (event) => {
+      event.preventDefault();
+      const form = new FormData(event.target);
+      post("/api/orders", {
+        instrument: Number(form.get("instrument")),
+        side: Number(form.get("side")),
+        price: Number(form.get("price")),
+        quantity: Number(form.get("quantity")),
+      });
+    };
+
+    async function boot() {
+      await loadFirms();
+      const response = await fetch("/api/me");
+      if (response.ok) showTrade(await response.json());
+      else showAuth();
+    }
+    boot();
+  </script>
+</body>
+</html>
