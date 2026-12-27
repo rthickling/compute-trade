@@ -13,7 +13,7 @@ FILE_PATTERNS          = *.hpp *.h *.cpp *.md
 # Resolve repository Markdown links from the generated HTML directory.
 MARKDOWN_ID_STYLE      = GITHUB
 # Markdown pages rewrite peer .md links to generated HTML and ../ paths to the repo.
-FILTER_PATTERNS        = "*.md=tools/doxygen_md_filter.sh"
+FILTER_PATTERNS        = "*.md=tools/doxygen_md_filter.py"
 EXTENSION_MAPPING      =
 USE_MDFILE_AS_MAINPAGE = README.md
 

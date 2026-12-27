@@ -1,4 +1,4 @@
-# [RedZone] operation on Linux
+# RedZone operation on Linux
 
 RedZone reserves two [physical cores]. [Simplx] runs the [matcher] and market
 [publisher] on those cores with [`SCHED_FIFO`](glossary.md#sched_fifo) priority 10. The [BlueZone]
@@ -207,7 +207,7 @@ so collect timing separately under equivalent placement. Shared last-level
 cache, memory bandwidth, power management, firmware and kernel work can
 still affect timing. Keep the evidence with the run and build IDs.
 
-## [Backpressure] [observations]
+## Backpressure observations
 
 Backpressure telemetry is compiled out by default. Build an instrumented
 exchange separately and use its executable in the
@@ -232,7 +232,7 @@ credits. Use the [configuration reference](architecture.md#configured-limits)
 to size for bursts and the [notes](architecture.md#sequencing-publication-and-memory) on [sequencing]
 to interpret the last committed, published and sent positions.
 
-## Fresh [Event pages] during a stalled notice burst
+## Fresh Event pages during a stalled notice burst
 
 Use a dedicated GCC build to measure fresh [Event] backing allocations during
 a stalled notice burst. The tool verifies the probe with a

@@ -15,6 +15,9 @@ the trust boundary.
 
 The [glossary](docs/glossary.md) defines the terms marked with † in source comments.
 
+The [documentation site](https://rthickling.github.io/compute-trade/) publishes
+these guides and the API pages.
+
 ## Run this now
 
 A signed-in GitHub user can start this demo in a Codespace.

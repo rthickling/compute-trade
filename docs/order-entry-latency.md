@@ -1,4 +1,4 @@
-# [Order entry] and matching latency
+# Order entry and matching latency
 
 This note records the findings from the order-entry review and the experiments
 they suggest. The size and instruction findings came from source inspection and
@@ -15,7 +15,7 @@ transfer, and the first output can wait for the rest of the turn.
 separate elapsed-time measurements for matcher work.
 [Gateway flow](../src/app.cpp) · [Exchange architecture](architecture.md#sequencing-publication-and-memory)
 
-## [Resting orders] and allocation
+## Resting orders and allocation
 
 The [book] holds up to 32 [instrument] ids. Each instrument has two
 [price directories](glossary.md#price-directory). The [sweep] starts at the

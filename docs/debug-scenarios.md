@@ -1,4 +1,4 @@
-# Debugging [order entry] with a prepared [book]
+# Debugging order entry with a prepared book
 
 Each scenario starts a fresh debug exchange on temporary [loopback] ports. The
 exchange records order timestamps from a packet socket, and that socket needs

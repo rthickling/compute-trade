@@ -103,7 +103,7 @@ both sides once per sweep. Dropping both side fields alone would still leave
 Benchmark fill storage separately from the live book, including a layout
 that groups both parties' 64-bit fields together to avoid padding per party.
 
-## [Order entry] and ownership
+## Order entry and ownership
 
 An [Optiq] [session] is identified by the [Logical Access ID] and [OE Partition ID]
 in [Logon]. The access has an allowlist of [executing firms]. A firm owns the
@@ -174,7 +174,7 @@ capacity limit, and invalid [inbound sequence], respectively. Reject carries
 the request template and its supplied Order ID field. Transport errors may
 close the stream without a reply.
 
-## [Sequencing], publication and memory
+## Sequencing, publication and memory
 
 See [order-entry latency notes](order-entry-latency.md) for the hot-path review
 and the layout and specialization experiments.

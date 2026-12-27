@@ -1,4 +1,4 @@
-# [Matcher] benchmarks
+# Matcher benchmarks
 
 See the [order-entry] [latency notes](order-entry-latency.md#measurements-to-run) for
 the questions these measurements can help answer.
@@ -145,7 +145,7 @@ On the ring book, prepare for the churned sweep matches the clean sweep.
 The host setting `perf_event_paranoid=4` prevented instruction-cache
 measurements during those runs.
 
-## [RedZone] sweep scenario
+## RedZone sweep scenario
 
 Use [sweep-churn](../config/scenarios/sweep-churn.json) to compare end-to-end
 order-entry latency on a pinned RedZone exchange. Three maker [sessions] seed

@@ -12,6 +12,7 @@ doxygen:
     fi
     mkdir -p build/doxygen
     doxygen Doxyfile
+    python3 tools/doxygen_html_links.py
     echo "Wrote $PWD/build/doxygen/html/index.html"
 
 # Build the docs and open them in the default browser.
