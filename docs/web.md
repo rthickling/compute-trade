@@ -41,7 +41,8 @@ The configuration has to be on the GitHub branch before a codespace can use
 it.
 
 1. Open the repository on GitHub, choose **Code**, then **Codespaces**, and
-   create a codespace on the 2-core machine.
+   create a codespace on the 4-core machine. The exchange places three workers
+   on distinct CPUs, so the 2-core machine cannot start it.
 2. Wait for setup to finish, then run `just web-demo` in the codespace
    terminal.
 3. Open the forwarded port 8080. The forwarded URL stays private to the
@@ -53,10 +54,10 @@ it.
    longer needed.
 
 A personal GitHub account includes 120 core-hours and 15 GB-month of
-Codespaces storage each month. The 2-core machine uses that allowance at
-about 60 hours of runtime. Keep the machine on 2 cores. The codespace stops
-after the idle timeout, 30 minutes by default, and after 12 hours of
-runtime. Closing the browser tab leaves it running until that timeout.
+Codespaces storage each month. The 4-core machine uses that allowance at
+about 30 hours of runtime. The codespace stops after the idle timeout,
+30 minutes by default, and after 12 hours of runtime. Closing the browser
+tab leaves it running until that timeout.
 
 ## Server
 

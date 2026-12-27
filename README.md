@@ -54,7 +54,7 @@ when the demo loopback is no longer needed.
 
 `just web-demo` starts the same exchange with a browser page. Sign up,
 choose or create a firm, then trade. The [web guide](docs/web.md) covers that
-page, a GitHub Codespace on the free 2-core machine, and a loopback-backed
+page, a GitHub Codespace on the 4-core machine, and a loopback-backed
 server deploy.
 The [local demo guide](docs/local-demo.md) explains the packet-socket setup,
 ports, configuration and recovery after a stream gap. See

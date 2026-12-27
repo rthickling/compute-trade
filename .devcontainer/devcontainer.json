@@ -1,7 +1,7 @@
 {
   "name": "Compute Trade",
   "hostRequirements": {
-    "cpus": 2
+    "cpus": 4
   },
   "capAdd": ["NET_RAW", "SYS_PTRACE"],
   "forwardPorts": [8080],
