@@ -1,0 +1,24 @@
+{
+  "name": "Compute Trade",
+  "hostRequirements": {
+    "cpus": 2
+  },
+  "capAdd": ["NET_RAW", "SYS_PTRACE"],
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": {
+      "label": "Compute Trade",
+      "onAutoForward": "notify"
+    }
+  },
+  "containerEnv": {
+    "CXX": "g++-16",
+    "CMAKE_BUILD_PARALLEL_LEVEL": "2"
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "customizations": {
+    "codespaces": {
+      "disableAutomaticConfiguration": true
+    }
+  }
+}

@@ -31,6 +31,33 @@ are stored in `build/web/users.db`.
 When the demo uses a private network namespace, the page listens inside that
 namespace and a host forwarder publishes the same port on `127.0.0.1`.
 
+## GitHub Codespaces
+
+The [dev container](../.devcontainer/devcontainer.json) uses the default
+Codespaces image, so the container itself stays outside the free storage
+quota. Creation installs GCC 16, checks out the pinned
+[Simplx](glossary.md#simplx) sibling, and builds the release exchange.
+The configuration has to be on the GitHub branch before a codespace can use
+it.
+
+1. Open the repository on GitHub, choose **Code**, then **Codespaces**, and
+   create a codespace on the 2-core machine.
+2. Wait for setup to finish, then run `just web-demo` in the codespace
+   terminal.
+3. Open the forwarded port 8080. The forwarded URL stays private to the
+   GitHub account that created the codespace.
+4. To share the page, set that port's visibility to Public. The public URL
+   looks like `https://CODESPACENAME-8080.app.github.dev`. Anyone with the
+   link can sign up. Public visibility returns to private after a restart.
+5. Stop the codespace when the demo is idle, and delete it when it is no
+   longer needed.
+
+A personal GitHub account includes 120 core-hours and 15 GB-month of
+Codespaces storage each month. The 2-core machine uses that allowance at
+about 60 hours of runtime. Keep the machine on 2 cores. The codespace stops
+after the idle timeout, 30 minutes by default, and after 12 hours of
+runtime. Closing the browser tab leaves it running until that timeout.
+
 ## Server
 
 The exchange listeners stay on loopback. That remains the trust boundary.
