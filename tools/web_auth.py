@@ -38,6 +38,8 @@ def normalize_password(value: object) -> str:
 
 
 HOUSE_FIRM = "HOUSE"
+MAKE_FIRM = "MAKE"
+RESERVED_FIRMS = {HOUSE_FIRM, MAKE_FIRM}
 
 
 def normalize_firm(value: object) -> str:
@@ -141,7 +143,7 @@ class Accounts:
         email = normalize_email(email)
         password = normalize_password(password)
         firm = normalize_firm(firm)
-        if firm == HOUSE_FIRM:
+        if firm in RESERVED_FIRMS:
             raise ValueError("that firm is reserved")
         creating = bool(create_firm)
         salt = secrets.token_bytes(16)

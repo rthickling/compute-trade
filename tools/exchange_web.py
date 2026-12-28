@@ -27,7 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from acceptance import extensions, wire  # noqa: E402
 from book_sweep import HOUSE_FIRM, plan_sweep  # noqa: E402
 from candles import CandleBook  # noqa: E402
-from web_auth import COOKIE, Accounts, cookie_value, firms_from_config  # noqa: E402
+from market_maker import MAKE_FIRM, plan_make  # noqa: E402
+from web_auth import COOKIE, RESERVED_FIRMS, Accounts, cookie_value, firms_from_config  # noqa: E402
 
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 MARKET_HEADER = struct.Struct("<5H")
@@ -95,6 +96,11 @@ class ExchangeWeb:
         self.sweep_active = False
         self.sweep_busy = False
         self.sweep_client_id = 0
+        self.make_firm = getattr(args, "make_firm", MAKE_FIRM)
+        self.make_busy = False
+        self.make_client_id = 0
+        self.last_trade: dict[int, int] = {}
+        self.make_announced = False
         config = json.loads(Path(args.config).read_text())
         limits = config.get("limits") or {}
         self.sweep_max_fills = int(limits.get("matching_max_fills", 16))
@@ -251,24 +257,29 @@ class ExchangeWeb:
                 "quantity": previous["quantity"] if previous is not None else int(fields["quantity"]),
                 "firm": firm if isinstance(firm, str) else previous["firm"] if previous else "",
             }
-            self.note("ack", f"{self.working[order_id]['firm']} order {order_id} accepted at {fields['price']} for {fields['quantity']}.")
+            if self.working[order_id]["firm"] != self.make_firm:
+                self.note("ack", f"{self.working[order_id]['firm']} order {order_id} accepted at {fields['price']} for {fields['quantity']}.")
             self.finish_pending(session, int(fields["client_order_id"]), {"ok": True, "order_id": order_id})
         elif message.template_id == wire.FILL:
             order_id = int(fields["order_id"])
             leaves = int(fields["leaves_quantity"])
             trade_time = fields.get("trade_time")
             when = int(trade_time) / 1_000_000_000 if isinstance(trade_time, int) and trade_time > 0 else None
-            self.candles.add_fill(
+            instrument = int(fields["symbol_index"])
+            price = int(fields["execution_price"])
+            if self.candles.add_fill(
                 int(fields["execution_id"]),
-                int(fields["symbol_index"]),
-                int(fields["execution_price"]),
+                instrument,
+                price,
                 int(fields["execution_quantity"]),
                 when,
-            )
-            self.note(
-                "fill",
-                f"Order {order_id} filled {fields['execution_quantity']} at {fields['execution_price']}, leaves {leaves}.",
-            )
+            ):
+                self.last_trade[instrument] = price
+            if firm != self.make_firm:
+                self.note(
+                    "fill",
+                    f"Order {order_id} filled {fields['execution_quantity']} at {fields['execution_price']}, leaves {leaves}.",
+                )
             if leaves == 0:
                 self.working.pop(order_id, None)
             elif order_id in self.working:
@@ -276,24 +287,24 @@ class ExchangeWeb:
         elif message.template_id == wire.KILL:
             order_id = int(fields["order_id"])
             self.working.pop(order_id, None)
-            self.note("kill", f"Order {order_id} cancelled.")
+            if firm != self.make_firm:
+                self.note("kill", f"Order {order_id} cancelled.")
             cid = int(fields["client_order_id"])
             if cid in session.pending:
                 self.finish_pending(session, cid, {"ok": True, "order_id": order_id})
         elif message.template_id == wire.REJECT:
             code = int(fields["error_code"])
             text = REJECT_TEXT.get(code, f"reject {code}")
-            if self.sweep_firm not in session.firms:
+            if firm not in {self.sweep_firm, self.make_firm}:
                 self.note("reject", text)
             self.finish_pending(session, int(fields["client_order_id"]), {"ok": False, "error": text})
         cid = fields.get("client_order_id")
-        if (
-            self.sweep_firm in session.firms
-            and isinstance(cid, int)
-            and cid == self.sweep_client_id
-        ):
+        if isinstance(cid, int) and cid == self.sweep_client_id and firm == self.sweep_firm:
             self.sweep_busy = False
             self.sweep_client_id = 0
+        if isinstance(cid, int) and cid == self.make_client_id and firm == self.make_firm:
+            self.make_busy = False
+            self.make_client_id = 0
 
     def finish_pending(self, session: OrderSession, client_order_id: int, result: dict) -> None:
         slot = session.pending.get(client_order_id)
@@ -309,6 +320,7 @@ class ExchangeWeb:
                     self.apply_market(record)
                     self.publish()
                 self.maybe_sweep()
+                self.maybe_make()
         except Exception as error:
             with self.lock:
                 self.status = "stopped"
@@ -328,6 +340,7 @@ class ExchangeWeb:
                 if sequence:
                     self.confirm(session, sequence)
                 self.maybe_sweep()
+                self.maybe_make()
         except Exception as error:
             with self.lock:
                 self.status = "stopped"
@@ -398,6 +411,70 @@ class ExchangeWeb:
                 f"House {side} {plan['quantity']} @ {plan['price']} on instrument {plan['instrument']} to reduce the book.",
             )
             self.send_house("order", plan)
+            self.publish()
+
+    def make_orders(self) -> list[dict]:
+        return [order for order in self.working.values() if order["firm"] == self.make_firm]
+
+    def send_make(self, kind: str, body: dict) -> None:
+        session = self.firm_session.get(self.make_firm)
+        if session is None or session.socket is None:
+            return
+        client_id = session.next_client_id
+        session.next_client_id += 1
+        sequence = session.next_request_sequence
+        session.next_request_sequence += 1
+        if kind == "order":
+            frame = wire.new_order(
+                client_id,
+                self.make_firm,
+                int(body["instrument"]),
+                int(body["side"]),
+                int(body["price"]),
+                int(body["quantity"]),
+                sequence=sequence,
+            )
+        else:
+            order = body["order"]
+            frame = wire.cancel(
+                client_id,
+                self.make_firm,
+                order["instrument"],
+                order["side"],
+                order["order_id"],
+                sequence=sequence,
+            )
+        self.make_busy = True
+        self.make_client_id = client_id
+        try:
+            self.send_order(session, frame)
+        except OSError as error:
+            self.make_busy = False
+            self.make_client_id = 0
+            self.note("error", f"Market maker failed: {error}")
+
+    def maybe_make(self) -> None:
+        with self.lock:
+            if (
+                self.status != "ready"
+                or self.make_busy
+                or self.sweep_busy
+                or self.make_firm not in self.firm_session
+            ):
+                return
+            live = self.make_orders()
+            if self.sweep_active:
+                if live:
+                    self.send_make("cancel", {"order": live[0]})
+                return
+            plan = plan_make(self.instruments, self.orders_by_id, live, self.last_trade)
+            if plan is None:
+                if live and not self.make_announced:
+                    self.note("make", "Market maker quotes are open.")
+                    self.make_announced = True
+                    self.publish()
+                return
+            self.send_make(plan["action"], plan)
             self.publish()
 
     def submit(self, firm: str, kind: str, body: dict) -> dict:
@@ -507,7 +584,7 @@ def make_handler(app: ExchangeWeb, accounts: Accounts, server_holder: dict):
                 self.wfile.write(page)
                 return
             if path == "/api/firms":
-                firms = [firm for firm in accounts.firms() if firm != HOUSE_FIRM]
+                firms = [firm for firm in accounts.firms() if firm not in RESERVED_FIRMS]
                 self.send_json({"ok": True, "firms": firms})
                 return
             if path == "/api/me":
@@ -616,6 +693,7 @@ def main() -> int:
     parser.add_argument("--accounts", default=str(ROOT / "build" / "web" / "users.db"))
     parser.add_argument("--seed-config", default=str(ROOT / "config" / "local.json"))
     parser.add_argument("--sweep-firm", default=HOUSE_FIRM)
+    parser.add_argument("--make-firm", default=MAKE_FIRM)
     args = parser.parse_args()
     accounts = Accounts(Path(args.accounts), firms_from_config(Path(args.seed_config)))
     app = ExchangeWeb(args)
@@ -623,6 +701,7 @@ def main() -> int:
     threading.Thread(target=app.market_loop, daemon=True).start()
     for session in app.sessions:
         threading.Thread(target=app.private_loop, args=(session,), daemon=True).start()
+    app.maybe_make()
     server_holder: dict = {}
     server = ThreadingHTTPServer((args.bind, args.port), make_handler(app, accounts, server_holder))
     server_holder["server"] = server

@@ -5,7 +5,7 @@
     {"logical_access_id": 2, "partition_id": 1, "firms": ["FIRM1"]},
     {"logical_access_id": 3, "partition_id": 1, "firms": ["FIRM2"]},
     {"logical_access_id": 4, "partition_id": 1, "firms": ["FIRM3"]},
-    {"logical_access_id": 5, "partition_id": 1, "firms": ["HOUSE"]}
+    {"logical_access_id": 5, "partition_id": 1, "firms": ["HOUSE", "MAKE"]}
   ],
   "limits": {}
 }

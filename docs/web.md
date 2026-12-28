@@ -37,6 +37,11 @@ buy and sell orders until each instrument is back to 8 orders and the book is
 back to 12. Those orders take the resting liquidity instead of leaving the
 book to grow toward the exchange live-order limit.
 
+`MAKE` is reserved for the market maker. It keeps three bid levels and three
+ask levels on each instrument, replenishes a quote after a fill, and moves
+those quotes with the last trade. A buy at the default ticket price of 10000
+can take the inside offer.
+
 When the demo uses a private network namespace, the page listens inside that
 namespace and a host forwarder publishes the same port on `127.0.0.1`.
 
