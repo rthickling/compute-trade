@@ -34,7 +34,10 @@
     .chart-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
     .chart-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
     #chart { display: block; width: 100%; height: 240px; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
+    .chart-tools { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+    .chart-tools .tabs { margin-bottom: 0; }
+    #scales { margin-left: auto; }
     button, select, input { font: inherit; }
     button { border: 1px solid var(--ink); background: var(--ink); color: var(--paper); padding: 6px 10px; cursor: pointer; }
     button.secondary { background: transparent; color: var(--ink); }
@@ -102,7 +105,10 @@
         <h2 id="chart-title">Chart</h2>
         <p class="chart-meta" id="chart-meta">Five-second candles</p>
       </div>
-      <div class="tabs" id="instruments"></div>
+      <div class="chart-tools">
+        <div class="tabs" id="instruments"></div>
+        <div class="tabs" id="scales"></div>
+      </div>
       <canvas id="chart" width="1000" height="240"></canvas>
     </section>
     <section>
@@ -143,7 +149,7 @@
     </div>
   </main>
   <script>
-    const state = { instrument: null, data: null, user: null, source: null };
+    const state = { instrument: null, scale: 5, data: null, user: null, source: null };
     const statusEl = document.getElementById("status");
     const detailEl = document.getElementById("detail");
     const errorEl = document.getElementById("error");
@@ -183,8 +189,24 @@
       }
     }
 
+    function scaleRows(data) {
+      if (!data || !data.candle_scales || !data.candle_scales.length) {
+        return [{ interval: 5, limit: 48, label: "5s" }];
+      }
+      return data.candle_scales;
+    }
+
+    function scaleLabel(interval) {
+      if (interval === 60) return "One-minute candles";
+      if (interval === 15) return "Fifteen-second candles";
+      return "Five-second candles";
+    }
+
     function candlesFor(data, instrument) {
       if (!data || !data.candles) return [];
+      const byScale = data.candles[state.scale] || data.candles[String(state.scale)];
+      const series = byScale && (byScale[instrument] || byScale[String(instrument)]);
+      if (series) return series;
       return data.candles[instrument] || data.candles[String(instrument)] || [];
     }
 
@@ -201,16 +223,16 @@
       const candles = candlesFor(data, state.instrument);
       const traded = candles.filter((candle) => candle.v > 0);
       document.getElementById("chart-title").textContent = "Instrument " + state.instrument;
-      if (!traded.length) {
-        document.getElementById("chart-meta").textContent = "Five-second candles";
+      if (!candles.length) {
+        document.getElementById("chart-meta").textContent = scaleLabel(state.scale);
         ctx.fillStyle = "#6d655b";
         ctx.font = "15px Palatino, serif";
         ctx.fillText("No trades on this instrument yet.", 8, 28);
         return;
       }
-      const last = traded[traded.length - 1];
+      const last = traded.length ? traded[traded.length - 1] : candles[candles.length - 1];
       document.getElementById("chart-meta").textContent =
-        `O ${last.o}  H ${last.h}  L ${last.l}  C ${last.c}  V ${last.v}`;
+        `${scaleLabel(state.scale)}   O ${last.o}  H ${last.h}  L ${last.l}  C ${last.c}  V ${last.v}`;
       const pad = { left: 52, right: 12, top: 12, bottom: 28 };
       const plotW = width - pad.left - pad.right;
       const plotH = height - pad.top - pad.bottom;
@@ -268,6 +290,10 @@
       statusEl.textContent = data.status;
       detailEl.textContent = data.detail || "";
       if (state.instrument === null) state.instrument = data.instruments[0];
+      const scales = scaleRows(data);
+      if (!scales.some((scale) => Number(scale.interval) === Number(state.scale))) {
+        state.scale = Number(scales[0].interval);
+      }
       const tabs = document.getElementById("instruments");
       tabs.replaceChildren(...data.instruments.map((id) => {
         const button = document.createElement("button");
@@ -276,6 +302,15 @@
         button.textContent = "Instrument " + id;
         button.setAttribute("aria-pressed", String(id === state.instrument));
         button.onclick = () => { state.instrument = id; render(state.data); };
+        return button;
+      }));
+      document.getElementById("scales").replaceChildren(...scales.map((scale) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary tab";
+        button.textContent = scale.label;
+        button.setAttribute("aria-pressed", String(Number(scale.interval) === Number(state.scale)));
+        button.onclick = () => { state.scale = Number(scale.interval); render(state.data); };
         return button;
       }));
       const instrument = document.getElementById("instrument");

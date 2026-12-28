@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from acceptance import extensions, wire  # noqa: E402
 from book_sweep import HOUSE_FIRM, plan_sweep  # noqa: E402
-from candles import CandleBook  # noqa: E402
+from candles import CANDLE_SCALES, CandleScales  # noqa: E402
 from market_maker import MAKE_FIRM, plan_make  # noqa: E402
 from web_auth import COOKIE, RESERVED_FIRMS, Accounts, cookie_value, firms_from_config  # noqa: E402
 
@@ -105,7 +105,7 @@ class ExchangeWeb:
         limits = config.get("limits") or {}
         self.sweep_max_fills = int(limits.get("matching_max_fills", 16))
         self.instruments = list(config["instruments"])
-        self.candles = CandleBook(self.instruments)
+        self.candles = CandleScales(self.instruments)
         self.configured_firms = firms_from_config(Path(args.config))
         for row in config["sessions"]:
             session = OrderSession(int(row["logical_access_id"]), int(row["partition_id"]), list(row["firms"]))
@@ -139,6 +139,7 @@ class ExchangeWeb:
             "events": list(self.events),
             "candles": self.candles.snapshot(),
             "candle_interval": self.candles.interval,
+            "candle_scales": list(CANDLE_SCALES),
             "market_sequence": self.market_sequence,
         }
 

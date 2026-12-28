@@ -25,7 +25,7 @@ A signed-in user trades as that firm: the page shows each configured
 [instrument](glossary.md#instrument), a candle chart of recent fills, accepts a
 limit order, and cancels that firm's working orders. Prices are integer
 [ticks](glossary.md#tick). Users who join the same firm share its working
-orders. Each candle covers five seconds of trades.
+orders. The chart can show five-second, fifteen-second or one-minute candles.
 
 The exchange reads firms from its startup configuration. Creating a new firm
 therefore restarts the exchange and clears the live book. Accounts and firms

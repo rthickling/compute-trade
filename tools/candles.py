@@ -6,6 +6,14 @@ import time
 from collections import deque
 
 
+# Interval seconds, candle count, and the button label for each live scale.
+CANDLE_SCALES = (
+    {"interval": 5, "limit": 48, "label": "5s"},
+    {"interval": 15, "limit": 48, "label": "15s"},
+    {"interval": 60, "limit": 60, "label": "1m"},
+)
+
+
 class CandleBook:
     """Keep a rolling candle series for each configured instrument."""
 
@@ -122,3 +130,36 @@ class CandleBook:
                 )
             stamp += self.interval
         return rows[-self.limit :]
+
+
+class CandleScales:
+    """Keep the same fills on each selectable candle scale."""
+
+    def __init__(self, instruments: list[int], scales: tuple[dict, ...] = CANDLE_SCALES):
+        if not scales:
+            raise ValueError("at least one candle scale is required")
+        self.scales = tuple(dict(scale) for scale in scales)
+        self.books = {
+            int(scale["interval"]): CandleBook(
+                instruments, interval=int(scale["interval"]), limit=int(scale["limit"])
+            )
+            for scale in self.scales
+        }
+        self.interval = min(self.books)
+
+    def add_fill(
+        self,
+        execution_id: int,
+        instrument: int,
+        price: int,
+        quantity: int,
+        when: float | None = None,
+    ) -> bool:
+        added = False
+        for book in self.books.values():
+            if book.add_fill(execution_id, instrument, price, quantity, when):
+                added = True
+        return added
+
+    def snapshot(self, now: float | None = None) -> dict[int, dict[int, list[dict]]]:
+        return {interval: book.snapshot(now) for interval, book in self.books.items()}

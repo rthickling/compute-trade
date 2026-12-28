@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-from candles import CandleBook  # noqa: E402
+from candles import CandleBook, CandleScales  # noqa: E402
 
 
 class CandleBookTest(unittest.TestCase):
@@ -50,6 +50,37 @@ class CandleBookTest(unittest.TestCase):
         book = CandleBook([1], interval=5, limit=8)
         book.add_fill(1, 2, 100, 4, when=12)
         self.assertEqual(book.snapshot(now=12)[1], [])
+
+
+class CandleScalesTest(unittest.TestCase):
+    def test_one_fill_updates_every_scale(self):
+        scales = CandleScales([1])
+        self.assertTrue(scales.add_fill(1, 1, 100, 4, when=12))
+        snap = scales.snapshot(now=12)
+        self.assertEqual(snap[5][1][0]["t"], 10)
+        self.assertEqual(snap[15][1][0]["t"], 0)
+        self.assertEqual(snap[60][1][0]["t"], 0)
+        self.assertEqual(snap[5][1][0]["c"], 100)
+        self.assertEqual(snap[60][1][0]["v"], 4)
+
+    def test_duplicate_execution_is_ignored_on_every_scale(self):
+        scales = CandleScales([1])
+        self.assertTrue(scales.add_fill(7, 1, 100, 4, when=12))
+        self.assertFalse(scales.add_fill(7, 1, 100, 4, when=12))
+        snap = scales.snapshot(now=12)
+        self.assertEqual(snap[5][1][0]["v"], 4)
+        self.assertEqual(snap[15][1][0]["v"], 4)
+        self.assertEqual(snap[60][1][0]["v"], 4)
+
+    def test_minute_scale_keeps_an_older_trade_in_view(self):
+        scales = CandleScales([1])
+        scales.add_fill(1, 1, 100, 4, when=12)
+        five = scales.snapshot(now=12 + 10 * 60)[5][1]
+        minute = scales.snapshot(now=12 + 10 * 60)[60][1]
+        self.assertTrue(five)
+        self.assertTrue(all(candle["v"] == 0 for candle in five))
+        self.assertTrue(any(candle["v"] > 0 for candle in minute))
+        self.assertEqual(minute[0]["c"], 100)
 
 
 if __name__ == "__main__":
