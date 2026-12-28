@@ -37,6 +37,9 @@ def normalize_password(value: object) -> str:
     return value
 
 
+HOUSE_FIRM = "HOUSE"
+
+
 def normalize_firm(value: object) -> str:
     if not isinstance(value, str):
         raise ValueError("firm is required")
@@ -138,6 +141,8 @@ class Accounts:
         email = normalize_email(email)
         password = normalize_password(password)
         firm = normalize_firm(firm)
+        if firm == HOUSE_FIRM:
+            raise ValueError("that firm is reserved")
         creating = bool(create_firm)
         salt = secrets.token_bytes(16)
         digest = hash_password(password, salt)

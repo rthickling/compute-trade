@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from acceptance import extensions, wire  # noqa: E402
+from book_sweep import HOUSE_FIRM, plan_sweep  # noqa: E402
 from web_auth import COOKIE, Accounts, cookie_value, firms_from_config  # noqa: E402
 
 WEB_ROOT = Path(__file__).resolve().parent / "web"
@@ -89,7 +90,13 @@ class ExchangeWeb:
         self.sessions: list[OrderSession] = []
         self.firm_session: dict[str, OrderSession] = {}
         self.restart_requested = False
+        self.sweep_firm = getattr(args, "sweep_firm", HOUSE_FIRM)
+        self.sweep_active = False
+        self.sweep_busy = False
+        self.sweep_client_id = 0
         config = json.loads(Path(args.config).read_text())
+        limits = config.get("limits") or {}
+        self.sweep_max_fills = int(limits.get("matching_max_fills", 16))
         self.instruments = list(config["instruments"])
         self.configured_firms = firms_from_config(Path(args.config))
         for row in config["sessions"]:
@@ -263,8 +270,17 @@ class ExchangeWeb:
         elif message.template_id == wire.REJECT:
             code = int(fields["error_code"])
             text = REJECT_TEXT.get(code, f"reject {code}")
-            self.note("reject", text)
+            if self.sweep_firm not in session.firms:
+                self.note("reject", text)
             self.finish_pending(session, int(fields["client_order_id"]), {"ok": False, "error": text})
+        cid = fields.get("client_order_id")
+        if (
+            self.sweep_firm in session.firms
+            and isinstance(cid, int)
+            and cid == self.sweep_client_id
+        ):
+            self.sweep_busy = False
+            self.sweep_client_id = 0
 
     def finish_pending(self, session: OrderSession, client_order_id: int, result: dict) -> None:
         slot = session.pending.get(client_order_id)
@@ -279,6 +295,7 @@ class ExchangeWeb:
                 with self.lock:
                     self.apply_market(record)
                     self.publish()
+                self.maybe_sweep()
         except Exception as error:
             with self.lock:
                 self.status = "stopped"
@@ -297,12 +314,78 @@ class ExchangeWeb:
                     self.publish()
                 if sequence:
                     self.confirm(session, sequence)
+                self.maybe_sweep()
         except Exception as error:
             with self.lock:
                 self.status = "stopped"
                 self.detail = f"Order session ended: {error}"
                 self.note("error", self.detail)
                 self.publish()
+
+    def house_orders(self) -> list[dict]:
+        return [order for order in self.working.values() if order["firm"] == self.sweep_firm]
+
+    def send_house(self, kind: str, body: dict) -> None:
+        session = self.firm_session.get(self.sweep_firm)
+        if session is None or session.socket is None:
+            return
+        client_id = session.next_client_id
+        session.next_client_id += 1
+        sequence = session.next_request_sequence
+        session.next_request_sequence += 1
+        if kind == "order":
+            frame = wire.new_order(
+                client_id,
+                self.sweep_firm,
+                int(body["instrument"]),
+                int(body["side"]),
+                int(body["price"]),
+                int(body["quantity"]),
+                sequence=sequence,
+            )
+        else:
+            order = body["order"]
+            frame = wire.cancel(
+                client_id,
+                self.sweep_firm,
+                order["instrument"],
+                order["side"],
+                order["order_id"],
+                sequence=sequence,
+            )
+        self.sweep_busy = True
+        self.sweep_client_id = client_id
+        try:
+            self.send_order(session, frame)
+        except OSError as error:
+            self.sweep_busy = False
+            self.sweep_client_id = 0
+            self.note("error", f"House sweep failed: {error}")
+
+    def maybe_sweep(self) -> None:
+        with self.lock:
+            if self.status != "ready" or self.sweep_busy or self.sweep_firm not in self.firm_session:
+                return
+            leftovers = [order for order in self.house_orders() if order["order_id"] in self.orders_by_id]
+            if leftovers:
+                self.send_house("cancel", {"order": leftovers[0]})
+                return
+            plan = plan_sweep(
+                self.orders_by_id,
+                active=self.sweep_active,
+                max_fills=self.sweep_max_fills,
+            )
+            if plan is None:
+                self.sweep_active = False
+                return
+            self.sweep_active = True
+            side = "buy" if plan["side"] == 1 else "sell"
+            self.note(
+                "sweep",
+                f"House {side} {plan['quantity']} @ {plan['price']} on instrument {plan['instrument']} to reduce the book.",
+            )
+            self.send_house("order", plan)
+            self.publish()
 
     def submit(self, firm: str, kind: str, body: dict) -> dict:
         with self.lock:
@@ -411,7 +494,8 @@ def make_handler(app: ExchangeWeb, accounts: Accounts, server_holder: dict):
                 self.wfile.write(page)
                 return
             if path == "/api/firms":
-                self.send_json({"ok": True, "firms": accounts.firms()})
+                firms = [firm for firm in accounts.firms() if firm != HOUSE_FIRM]
+                self.send_json({"ok": True, "firms": firms})
                 return
             if path == "/api/me":
                 user = self.current_user()
@@ -518,6 +602,7 @@ def main() -> int:
     parser.add_argument("--config", default=str(ROOT / "config" / "local.json"))
     parser.add_argument("--accounts", default=str(ROOT / "build" / "web" / "users.db"))
     parser.add_argument("--seed-config", default=str(ROOT / "config" / "local.json"))
+    parser.add_argument("--sweep-firm", default=HOUSE_FIRM)
     args = parser.parse_args()
     accounts = Accounts(Path(args.accounts), firms_from_config(Path(args.seed_config)))
     app = ExchangeWeb(args)

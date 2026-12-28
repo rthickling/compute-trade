@@ -8,6 +8,11 @@ web-demo port="8080":
     just build release
     python3 tools/web_runtime.py demo --port "{{ port }}"
 
+# Keep the web page on loopback in the foreground for a service manager.
+web-serve port="8082":
+    just build release
+    python3 tools/web_runtime.py serve --bind 127.0.0.1 --port "{{ port }}"
+
 # Stop a web demo or deployment started from this checkout.
 web-stop:
     python3 tools/web_runtime.py stop

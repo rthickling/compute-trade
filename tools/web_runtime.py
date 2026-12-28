@@ -108,7 +108,7 @@ def prepare_config() -> None:
 def launch_exchange_and_web(mode: str, bind: str, port: int) -> list[subprocess.Popen]:
     exchange_bin = ROOT / "build" / "release" / "bin" / "ct_exchange"
     exchange_cmd = [str(exchange_bin), "--config", str(EXCHANGE_CONFIG), "--bind", "127.0.0.1"]
-    web_bind = "127.0.0.1" if mode == "demo" else bind
+    web_bind = "127.0.0.1" if mode in {"demo", "serve"} else bind
     web_cmd = [
         sys.executable,
         str(ROOT / "tools" / "exchange_web.py"),
@@ -141,7 +141,7 @@ def start(mode: str, bind: str, port: int) -> int:
     if not exchange_bin.exists():
         print("Release exchange is not built. Run just build release.", file=sys.stderr)
         return 1
-    if mode == "deploy" and not packet_socket_allowed():
+    if mode in {"deploy", "serve"} and not packet_socket_allowed():
         print(
             "Deployment needs packet-socket permission on this host.\n"
             "After the release build: sudo setcap cap_net_raw+ep build/release/bin/ct_exchange",
@@ -176,6 +176,9 @@ def start(mode: str, bind: str, port: int) -> int:
                     # Keep supervising firm-creation restarts after the recipe returns.
                     if os.fork() > 0:
                         return 0
+                elif mode == "serve":
+                    print("The exchange stays on loopback. Use HTTPS in front of the page on an untrusted network.")
+                    print("This process stays in the foreground for a service manager.")
                 else:
                     print("Press Ctrl-C to stop the exchange and the web page.")
                 announced = True
@@ -207,13 +210,14 @@ def start(mode: str, bind: str, port: int) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("demo", "deploy", "stop"))
+    parser.add_argument("action", choices=("demo", "deploy", "serve", "stop"))
     parser.add_argument("--bind", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()
     if args.action == "stop":
         return stop()
-    return start(args.action, args.bind, args.port)
+    bind = "127.0.0.1" if args.action == "serve" and args.bind == "0.0.0.0" else args.bind
+    return start(args.action, bind, args.port)
 
 
 if __name__ == "__main__":

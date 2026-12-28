@@ -161,7 +161,7 @@
       statusEl.textContent = "Connecting";
       detailEl.textContent = "";
       if (!state.source) {
-        state.source = new EventSource("/api/events");
+        state.source = new EventSource("api/events");
         state.source.onmessage = (event) => {
           if (event.data === state.lastPayload) return;
           state.lastPayload = event.data;
@@ -209,7 +209,7 @@
         cancel.type = "button";
         cancel.className = "secondary";
         cancel.textContent = "Cancel";
-        cancel.onclick = () => post("/api/cancel", { order_id: order.order_id });
+        cancel.onclick = () => post("api/cancel", { order_id: order.order_id });
         item.append(cancel);
         return item;
       }));
@@ -234,7 +234,7 @@
     }
 
     async function loadFirms() {
-      const response = await fetch("/api/firms");
+      const response = await fetch("api/firms");
       const result = await response.json();
       const options = result.firms.map((firm) => {
         const option = document.createElement("option");
@@ -256,12 +256,12 @@
     async function submitAuth(path) {
       authErrorEl.textContent = "";
       const form = new FormData(document.getElementById("auth-form"));
-      const creating = path === "/api/signup" && firmSelect.value === "__new__";
+      const creating = path === "api/signup" && firmSelect.value === "__new__";
       const body = {
         email: form.get("email"),
         password: form.get("password"),
       };
-      if (path === "/api/signup") {
+      if (path === "api/signup") {
         body.firm = creating ? form.get("new_firm") : firmSelect.value;
         body.create_firm = creating;
       }
@@ -286,7 +286,7 @@
     async function waitForReady() {
       for (let attempt = 0; attempt < 80; attempt += 1) {
         try {
-          const response = await fetch("/api/me");
+          const response = await fetch("api/me");
           if (response.ok) return;
         } catch (error) {}
         await new Promise((resolve) => setTimeout(resolve, 250));
@@ -295,18 +295,18 @@
 
     document.getElementById("auth-form").onsubmit = (event) => {
       event.preventDefault();
-      submitAuth("/api/signup");
+      submitAuth("api/signup");
     };
-    document.getElementById("login").onclick = () => submitAuth("/api/login");
+    document.getElementById("login").onclick = () => submitAuth("api/login");
     document.getElementById("logout").onclick = async () => {
-      await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      await fetch("api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       showAuth();
       loadFirms();
     };
     document.getElementById("ticket").onsubmit = (event) => {
       event.preventDefault();
       const form = new FormData(event.target);
-      post("/api/orders", {
+      post("api/orders", {
         instrument: Number(form.get("instrument")),
         side: Number(form.get("side")),
         price: Number(form.get("price")),
@@ -316,7 +316,7 @@
 
     async function boot() {
       await loadFirms();
-      const response = await fetch("/api/me");
+      const response = await fetch("api/me");
       if (response.ok) showTrade(await response.json());
       else showAuth();
     }

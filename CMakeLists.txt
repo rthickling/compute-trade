@@ -141,6 +141,9 @@ if(BUILD_TESTING)
     set_tests_properties(acceptance_framework PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tests"
         LABELS framework TIMEOUT 30)
+    add_test(NAME book_sweep COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/book_sweep_test.py")
+    set_tests_properties(book_sweep PROPERTIES TIMEOUT 15)
 
     ## @brief Register serial groups that drive a fresh live exchange for each case.
     if(COMPUTE_TRADE_ACCEPTANCE_LIVE)

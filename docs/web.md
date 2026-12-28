@@ -30,6 +30,12 @@ The exchange reads firms from its startup configuration. Creating a new firm
 therefore restarts the exchange and clears the live book. Accounts and firms
 are stored in `build/web/users.db`.
 
+`HOUSE` is reserved for the page itself. When an instrument has more than 16
+resting orders, or the whole book has more than 32, that firm sends crossing
+buy and sell orders until each instrument is back to 8 orders and the book is
+back to 12. Those orders take the resting liquidity instead of leaving the
+book to grow toward the exchange live-order limit.
+
 When the demo uses a private network namespace, the page listens inside that
 namespace and a host forwarder publishes the same port on `127.0.0.1`.
 
@@ -82,3 +88,7 @@ just web-stop
 `just web-deploy` binds the page to `0.0.0.0:8080` by default. Pass another
 address or port as `just web-deploy 127.0.0.1 8080`. Deployment does not use
 the demo namespace, because that namespace would hide the public listener.
+
+`just web-serve` keeps the same host deployment in the foreground on
+`127.0.0.1:8082`, which a service manager can restart. Put the HTTPS proxy in
+front of that loopback port.
