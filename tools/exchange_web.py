@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from acceptance import extensions, wire  # noqa: E402
 from book_sweep import HOUSE_FIRM, plan_sweep  # noqa: E402
+from candles import CandleBook  # noqa: E402
 from web_auth import COOKIE, Accounts, cookie_value, firms_from_config  # noqa: E402
 
 WEB_ROOT = Path(__file__).resolve().parent / "web"
@@ -98,6 +99,7 @@ class ExchangeWeb:
         limits = config.get("limits") or {}
         self.sweep_max_fills = int(limits.get("matching_max_fills", 16))
         self.instruments = list(config["instruments"])
+        self.candles = CandleBook(self.instruments)
         self.configured_firms = firms_from_config(Path(args.config))
         for row in config["sessions"]:
             session = OrderSession(int(row["logical_access_id"]), int(row["partition_id"]), list(row["firms"]))
@@ -129,6 +131,8 @@ class ExchangeWeb:
             "book": book,
             "working": [order for order in self.working.values() if order["firm"] == firm],
             "events": list(self.events),
+            "candles": self.candles.snapshot(),
+            "candle_interval": self.candles.interval,
             "market_sequence": self.market_sequence,
         }
 
@@ -252,6 +256,15 @@ class ExchangeWeb:
         elif message.template_id == wire.FILL:
             order_id = int(fields["order_id"])
             leaves = int(fields["leaves_quantity"])
+            trade_time = fields.get("trade_time")
+            when = int(trade_time) / 1_000_000_000 if isinstance(trade_time, int) and trade_time > 0 else None
+            self.candles.add_fill(
+                int(fields["execution_id"]),
+                int(fields["symbol_index"]),
+                int(fields["execution_price"]),
+                int(fields["execution_quantity"]),
+                when,
+            )
             self.note(
                 "fill",
                 f"Order {order_id} filled {fields['execution_quantity']} at {fields['execution_price']}, leaves {leaves}.",
@@ -526,7 +539,7 @@ def make_handler(app: ExchangeWeb, accounts: Accounts, server_holder: dict):
                         with app.lock:
                             payload = json.dumps(app.snapshot(user["firm"]))
                             if payload == previous:
-                                app.changed.wait(15)
+                                app.changed.wait(app.candles.interval)
                                 payload = json.dumps(app.snapshot(user["firm"]))
                         if payload == previous:
                             self.wfile.write(b": keepalive\n\n")

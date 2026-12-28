@@ -22,9 +22,10 @@ Sign up with an email and password, then choose an existing
 [firm](glossary.md#firm) or create a new one. Firm names are one to eight ASCII
 characters. The sample configuration starts with `FIRM1`, `FIRM2` and `FIRM3`.
 A signed-in user trades as that firm: the page shows each configured
-[instrument](glossary.md#instrument), accepts a limit order, and cancels that
-firm's working orders. Prices are integer [ticks](glossary.md#tick). Users who
-join the same firm share its working orders.
+[instrument](glossary.md#instrument), a candle chart of recent fills, accepts a
+limit order, and cancels that firm's working orders. Prices are integer
+[ticks](glossary.md#tick). Users who join the same firm share its working
+orders. Each candle covers five seconds of trades.
 
 The exchange reads firms from its startup configuration. Creating a new firm
 therefore restarts the exchange and clears the live book. Accounts and firms

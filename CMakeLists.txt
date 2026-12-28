@@ -144,6 +144,9 @@ if(BUILD_TESTING)
     add_test(NAME book_sweep COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/book_sweep_test.py")
     set_tests_properties(book_sweep PROPERTIES TIMEOUT 15)
+    add_test(NAME candles COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/candles_test.py")
+    set_tests_properties(candles PROPERTIES TIMEOUT 15)
 
     ## @brief Register serial groups that drive a fresh live exchange for each case.
     if(COMPUTE_TRADE_ACCEPTANCE_LIVE)

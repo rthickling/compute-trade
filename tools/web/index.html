@@ -30,6 +30,10 @@
     .status strong { display: block; color: var(--ink); }
     main { display: grid; grid-template-columns: 1.3fr 0.9fr; gap: 16px; padding-bottom: 32px; }
     section { background: var(--panel); border: 1px solid var(--line); padding: 16px; }
+    .span { grid-column: 1 / -1; }
+    .chart-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+    .chart-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+    #chart { display: block; width: 100%; height: 240px; }
     .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
     button, select, input { font: inherit; }
     button { border: 1px solid var(--ink); background: var(--ink); color: var(--paper); padding: 6px 10px; cursor: pointer; }
@@ -93,9 +97,16 @@
     </section>
   </div>
   <main id="trade" class="hidden">
+    <section class="span">
+      <div class="chart-head">
+        <h2 id="chart-title">Chart</h2>
+        <p class="chart-meta" id="chart-meta">Five-second candles</p>
+      </div>
+      <div class="tabs" id="instruments"></div>
+      <canvas id="chart" width="1000" height="240"></canvas>
+    </section>
     <section>
       <h2>Book</h2>
-      <div class="tabs" id="instruments"></div>
       <table>
         <thead><tr><th>Side</th><th>Price</th><th>Leaves</th><th>Order</th></tr></thead>
         <tbody id="book"></tbody>
@@ -139,6 +150,7 @@
     const authErrorEl = document.getElementById("auth-error");
     const firmSelect = document.getElementById("firm");
     const newFirmWrap = document.getElementById("new-firm-wrap");
+    const chartEl = document.getElementById("chart");
 
     function sideName(side) { return side === 1 ? "Buy" : "Sell"; }
 
@@ -169,6 +181,86 @@
         };
         state.source.onerror = () => { statusEl.textContent = "Disconnected"; };
       }
+    }
+
+    function candlesFor(data, instrument) {
+      if (!data || !data.candles) return [];
+      return data.candles[instrument] || data.candles[String(instrument)] || [];
+    }
+
+    function drawChart(data) {
+      const canvas = chartEl;
+      const width = canvas.clientWidth || 1000;
+      const height = canvas.clientHeight || 240;
+      const ratio = window.devicePixelRatio || 1;
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      const candles = candlesFor(data, state.instrument);
+      const traded = candles.filter((candle) => candle.v > 0);
+      document.getElementById("chart-title").textContent = "Instrument " + state.instrument;
+      if (!traded.length) {
+        document.getElementById("chart-meta").textContent = "Five-second candles";
+        ctx.fillStyle = "#6d655b";
+        ctx.font = "15px Palatino, serif";
+        ctx.fillText("No trades on this instrument yet.", 8, 28);
+        return;
+      }
+      const last = traded[traded.length - 1];
+      document.getElementById("chart-meta").textContent =
+        `O ${last.o}  H ${last.h}  L ${last.l}  C ${last.c}  V ${last.v}`;
+      const pad = { left: 52, right: 12, top: 12, bottom: 28 };
+      const plotW = width - pad.left - pad.right;
+      const plotH = height - pad.top - pad.bottom;
+      const volumeH = Math.max(28, Math.round(plotH * 0.22));
+      const priceH = plotH - volumeH - 8;
+      let low = Math.min(...candles.map((candle) => candle.l));
+      let high = Math.max(...candles.map((candle) => candle.h));
+      if (low === high) { low -= 1; high += 1; }
+      const maxVolume = Math.max(...candles.map((candle) => candle.v), 1);
+      const slot = plotW / candles.length;
+      const bodyW = Math.max(3, Math.min(14, slot * 0.6));
+      const yPrice = (price) => pad.top + (high - price) * priceH / (high - low);
+      ctx.strokeStyle = "#d9d0c1";
+      ctx.fillStyle = "#6d655b";
+      ctx.font = "12px Palatino, serif";
+      ctx.textAlign = "right";
+      [high, Math.round((high + low) / 2), low].forEach((price) => {
+        const y = yPrice(price);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(width - pad.right, y);
+        ctx.stroke();
+        ctx.fillText(String(price), pad.left - 6, y + 4);
+      });
+      candles.forEach((candle, index) => {
+        const x = pad.left + slot * index + slot / 2;
+        const up = candle.c >= candle.o;
+        const color = candle.v === 0 ? "#b3aa9c" : up ? "#1f6b45" : "#9b3a2f";
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x, yPrice(candle.h));
+        ctx.lineTo(x, yPrice(candle.l));
+        ctx.stroke();
+        const top = yPrice(Math.max(candle.o, candle.c));
+        const bottom = yPrice(Math.min(candle.o, candle.c));
+        const bodyH = Math.max(1, bottom - top);
+        ctx.fillRect(x - bodyW / 2, top, bodyW, bodyH);
+        const volH = candle.v * volumeH / maxVolume;
+        ctx.globalAlpha = candle.v === 0 ? 0.25 : 0.55;
+        ctx.fillRect(x - bodyW / 2, height - pad.bottom - volH, bodyW, volH);
+        ctx.globalAlpha = 1;
+      });
+      ctx.fillStyle = "#6d655b";
+      ctx.textAlign = "left";
+      const first = candles[0];
+      const stamp = (value) => new Date(value * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      ctx.fillText(stamp(first.t), pad.left, height - 8);
+      ctx.textAlign = "right";
+      ctx.fillText(stamp(candles[candles.length - 1].t), width - pad.right, height - 8);
     }
 
     function render(data) {
@@ -218,6 +310,7 @@
         item.textContent = `${event.time}  ${event.text}`;
         return item;
       }));
+      drawChart(data);
     }
 
     async function post(path, body) {
@@ -313,6 +406,7 @@
         quantity: Number(form.get("quantity")),
       });
     };
+    window.addEventListener("resize", () => { if (state.data) drawChart(state.data); });
 
     async function boot() {
       await loadFirms();
