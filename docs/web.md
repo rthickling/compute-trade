@@ -72,6 +72,11 @@ tab leaves it running until that timeout.
 
 ## Server
 
+A public instance is running at
+[https://kennel.hopto.org/compute-trade/](https://kennel.hopto.org/compute-trade/).
+Sign up with an email and password, choose or create a firm, then trade.
+If the books grow too large, the page sends buy and sell orders to reduce them.
+
 The exchange listeners stay on loopback. That remains the trust boundary.
 The web process is the public face. Sign-up is open, and the page is served
 over HTTP. Put HTTPS in front of it on an untrusted network.
