@@ -5,7 +5,7 @@ live [book](glossary.md#book). The page is the exchange's single
 [market-data](glossary.md#market-data) [subscriber](glossary.md#subscriber), so
 it cannot run beside `just subscribe`.
 
-![The Compute Trade web demo after signing in](web-demo.png)
+![The Compute Trade web demo with the candle chart after signing in](web-demo.png)
 
 ## Local demo
 
