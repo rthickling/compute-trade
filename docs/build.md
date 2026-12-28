@@ -6,10 +6,13 @@ checkout, and the other presets.
 
 ## Requirements
 
-Use Linux, CMake 3.28 or newer, Ninja, `just`, a C++26 compiler with a standard
-library that provides `std::flat_map`, Python 3.10 or newer, and the json-c
-development package. The CI builds use GCC 16 or Clang 22 with libstdc++ 16.
-On Ubuntu the packages include `pkg-config` and `libjson-c-dev`.
+Use Linux on x86-64 or AArch64, CMake 3.28 or newer, Ninja, `just`, a C++26
+compiler with a standard library that provides `std::flat_map`, Python 3.10 or
+newer, and the json-c development package. The CI builds use GCC 16 or Clang 22
+with libstdc++ 16. On Ubuntu the packages include `pkg-config` and
+`libjson-c-dev`. An AArch64 host needs a [Simplx](glossary.md#simplx) checkout
+whose `getTSC` helper reads `CNTVCT_EL0`; the pinned revision still uses the
+32-bit ARM cycle-counter instruction.
 
 The recipes default to `g++-16`. Set `CXX` to select another compiler, for
 example `CXX=clang++-22 just build`.

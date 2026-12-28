@@ -29,7 +29,8 @@ test mode="debug": (build mode)
     set -euo pipefail
     # The isolation test needs SCHED_FIFO†. Ask for that permission here, in the
     # terminal, instead of letting ctest skip the test inside a captured process.
-    if [[ -s /sys/devices/system/cpu/isolated ]]; then
+    isolated="$(tr -d '[:space:]' < /sys/devices/system/cpu/isolated 2>/dev/null || true)"
+    if [[ -n "$isolated" ]]; then
         ctest --preset "{{ mode }}" -E '^redzone_isolation$'
         sudo systemd-run --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
             -p PrivateNetwork=yes -p AmbientCapabilities=CAP_NET_RAW -p LimitRTPRIO=10 -p TimeoutStopSec=5s --working-directory="$PWD" \

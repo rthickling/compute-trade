@@ -90,7 +90,7 @@ that rests in the same commit that removes other orders. One extra level header
 is reserved for that same staged price.
 
 The alignment test still builds a `std::list<BookOrder>` node on a Simplx actor.
-On x86-64 with GCC 16 that node is 64 bytes: the 48-byte `BookOrder` plus two
+On 64-bit Linux with GCC 16 that node is 64 bytes: the 48-byte `BookOrder` plus two
 links. It needs 8-byte alignment, and Simplx places it at cache-line offset 0.
 
 Each `MatchFillParty` uses 19 bytes of fields and 5 bytes of trailing padding.
