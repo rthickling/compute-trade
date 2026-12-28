@@ -62,6 +62,9 @@ class CandleScalesTest(unittest.TestCase):
         self.assertEqual(snap[60][1][0]["t"], 0)
         self.assertEqual(snap[5][1][0]["c"], 100)
         self.assertEqual(snap[60][1][0]["v"], 4)
+        for interval in (900, 3600, 14400, 86400, 604800, 2592000):
+            self.assertEqual(snap[interval][1][0]["v"], 4)
+            self.assertEqual(snap[interval][1][0]["c"], 100)
 
     def test_duplicate_execution_is_ignored_on_every_scale(self):
         scales = CandleScales([1])
@@ -71,6 +74,7 @@ class CandleScalesTest(unittest.TestCase):
         self.assertEqual(snap[5][1][0]["v"], 4)
         self.assertEqual(snap[15][1][0]["v"], 4)
         self.assertEqual(snap[60][1][0]["v"], 4)
+        self.assertEqual(snap[2592000][1][0]["v"], 4)
 
     def test_minute_scale_keeps_an_older_trade_in_view(self):
         scales = CandleScales([1])
@@ -81,6 +85,26 @@ class CandleScalesTest(unittest.TestCase):
         self.assertTrue(all(candle["v"] == 0 for candle in five))
         self.assertTrue(any(candle["v"] > 0 for candle in minute))
         self.assertEqual(minute[0]["c"], 100)
+
+    def test_longer_scales_keep_a_trade_after_the_minute_window(self):
+        scales = CandleScales([1])
+        scales.add_fill(1, 1, 100, 4, when=12)
+        later = 12 + 2 * 60 * 60
+        minute = scales.snapshot(now=later)[60][1]
+        hour = scales.snapshot(now=later)[3600][1]
+        day = scales.snapshot(now=later)[86400][1]
+        month = scales.snapshot(now=later)[2592000][1]
+        self.assertTrue(all(candle["v"] == 0 for candle in minute))
+        self.assertTrue(any(candle["v"] > 0 for candle in hour))
+        self.assertTrue(any(candle["v"] > 0 for candle in day))
+        self.assertTrue(any(candle["v"] > 0 for candle in month))
+
+    def test_month_candles_start_on_the_first_utc_day(self):
+        book = CandleBook([1], interval=2592000, limit=24, calendar_unit="month")
+        when = 1767225600  # 2026-01-01 00:00:00 UTC
+        book.add_fill(1, 1, 100, 4, when=when + 15 * 86400)
+        candle = book.snapshot(now=when + 15 * 86400)[1][0]
+        self.assertEqual(candle["t"], when)
 
 
 if __name__ == "__main__":

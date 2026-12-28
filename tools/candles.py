@@ -2,16 +2,48 @@
 
 from __future__ import annotations
 
+import calendar
 import time
 from collections import deque
 
 
-# Interval seconds, candle count, and the button label for each live scale.
+# Interval seconds, candle count, button label and chart title for each live scale.
 CANDLE_SCALES = (
-    {"interval": 5, "limit": 48, "label": "5s"},
-    {"interval": 15, "limit": 48, "label": "15s"},
-    {"interval": 60, "limit": 60, "label": "1m"},
+    {"interval": 5, "limit": 48, "label": "5s", "title": "Five-second candles"},
+    {"interval": 15, "limit": 48, "label": "15s", "title": "Fifteen-second candles"},
+    {"interval": 60, "limit": 60, "label": "1m", "title": "One-minute candles"},
+    {"interval": 900, "limit": 48, "label": "15m", "title": "Fifteen-minute candles"},
+    {"interval": 3600, "limit": 48, "label": "1h", "title": "One-hour candles"},
+    {"interval": 14400, "limit": 42, "label": "4h", "title": "Four-hour candles"},
+    {"interval": 86400, "limit": 30, "label": "1d", "title": "One-day candles"},
+    {"interval": 604800, "limit": 52, "label": "1w", "title": "One-week candles"},
+    {"interval": 2592000, "limit": 24, "label": "1M", "title": "One-month candles", "calendar": "month"},
 )
+
+
+def bucket_start(when: float, interval: int, calendar_unit: str | None = None) -> int:
+    if calendar_unit == "month":
+        stamp = time.gmtime(when)
+        return int(calendar.timegm((stamp.tm_year, stamp.tm_mon, 1, 0, 0, 0, 0, 0, 0)))
+    return int(when) // interval * interval
+
+
+def next_bucket(stamp: int, interval: int, calendar_unit: str | None = None) -> int:
+    if calendar_unit == "month":
+        current = time.gmtime(stamp)
+        year = current.tm_year + (1 if current.tm_mon == 12 else 0)
+        month = 1 if current.tm_mon == 12 else current.tm_mon + 1
+        return int(calendar.timegm((year, month, 1, 0, 0, 0, 0, 0, 0)))
+    return stamp + interval
+
+
+def shift_buckets(stamp: int, count: int, interval: int, calendar_unit: str | None = None) -> int:
+    if calendar_unit == "month":
+        current = time.gmtime(stamp)
+        month_index = current.tm_year * 12 + (current.tm_mon - 1) + count
+        year, month = divmod(month_index, 12)
+        return int(calendar.timegm((year, month + 1, 1, 0, 0, 0, 0, 0, 0)))
+    return stamp + count * interval
 
 
 class CandleBook:
@@ -24,11 +56,13 @@ class CandleBook:
         interval: int = 5,
         limit: int = 48,
         seen_limit: int = 4096,
+        calendar_unit: str | None = None,
     ):
         if interval < 1 or limit < 1 or seen_limit < 1:
             raise ValueError("candle interval, limit and seen_limit must be positive")
         self.interval = interval
         self.limit = limit
+        self.calendar_unit = calendar_unit
         self._series: dict[int, list[dict]] = {int(instrument): [] for instrument in instruments}
         self._seen: set[int] = set()
         self._seen_order: deque[int] = deque()
@@ -67,7 +101,7 @@ class CandleBook:
         price = int(price)
         quantity = int(quantity)
         when = time.time() if when is None else float(when)
-        bucket = int(when) // self.interval * self.interval
+        bucket = bucket_start(when, self.interval, self.calendar_unit)
         if series and bucket < series[-1]["t"]:
             self._insert_late(series, bucket, price, quantity)
             return
@@ -83,7 +117,7 @@ class CandleBook:
 
     def snapshot(self, now: float | None = None) -> dict[int, list[dict]]:
         now = time.time() if now is None else float(now)
-        current = int(now) // self.interval * self.interval
+        current = bucket_start(now, self.interval, self.calendar_unit)
         out: dict[int, list[dict]] = {}
         for instrument, series in self._series.items():
             out[instrument] = self._window(series, current)
@@ -102,14 +136,14 @@ class CandleBook:
         series.sort(key=lambda candle: candle["t"])
 
     def _trim(self, series: list[dict], bucket: int) -> None:
-        cutoff = bucket - (self.limit * 2 * self.interval)
+        cutoff = shift_buckets(bucket, -(self.limit * 2), self.interval, self.calendar_unit)
         while series and series[0]["t"] < cutoff:
             series.pop(0)
 
     def _window(self, series: list[dict], current: int) -> list[dict]:
         if not series:
             return []
-        start = max(series[0]["t"], current - (self.limit - 1) * self.interval)
+        start = max(series[0]["t"], shift_buckets(current, -(self.limit - 1), self.interval, self.calendar_unit))
         by_time = {candle["t"]: candle for candle in series}
         last_close = None
         for candle in series:
@@ -128,7 +162,7 @@ class CandleBook:
                 rows.append(
                     {"t": stamp, "o": last_close, "h": last_close, "l": last_close, "c": last_close, "v": 0}
                 )
-            stamp += self.interval
+            stamp = next_bucket(stamp, self.interval, self.calendar_unit)
         return rows[-self.limit :]
 
 
@@ -141,7 +175,10 @@ class CandleScales:
         self.scales = tuple(dict(scale) for scale in scales)
         self.books = {
             int(scale["interval"]): CandleBook(
-                instruments, interval=int(scale["interval"]), limit=int(scale["limit"])
+                instruments,
+                interval=int(scale["interval"]),
+                limit=int(scale["limit"]),
+                calendar_unit=scale.get("calendar"),
             )
             for scale in self.scales
         }

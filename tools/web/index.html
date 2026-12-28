@@ -191,15 +191,14 @@
 
     function scaleRows(data) {
       if (!data || !data.candle_scales || !data.candle_scales.length) {
-        return [{ interval: 5, limit: 48, label: "5s" }];
+        return [{ interval: 5, limit: 48, label: "5s", title: "Five-second candles" }];
       }
       return data.candle_scales;
     }
 
     function scaleLabel(interval) {
-      if (interval === 60) return "One-minute candles";
-      if (interval === 15) return "Fifteen-second candles";
-      return "Five-second candles";
+      const match = scaleRows(state.data).find((scale) => Number(scale.interval) === Number(interval));
+      return (match && match.title) || "Five-second candles";
     }
 
     function candlesFor(data, instrument) {
