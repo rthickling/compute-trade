@@ -22,8 +22,7 @@ these guides and the API pages.
 
 ## Run this now
 
-A demonstration instance is running at
-[https://kennel.hopto.org/compute-trade/](https://kennel.hopto.org/compute-trade/).
+A demonstration instance is running [here](https://kennel.hopto.org/compute-trade/).
 Sign up with an email and password, choose or create a [firm](docs/glossary.md#firm),
 then trade. If the books grow too large, the page sends buy and sell orders
 to reduce them.
